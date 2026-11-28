@@ -3,14 +3,21 @@
 //! A generator explores; it does not remember. The inputs that once broke the
 //! parser, the formatter or an edit are written down as fixtures and corpus
 //! files, and a property over generated documents alone never sees them again.
-//! [`SeedCorpus::mixed_strategy`] puts them back: it yields a seed most of the
-//! time and a generated document the rest, so every run replays the known
-//! inputs and still explores.
+//! Two entry points put them back, and a property test uses both:
+//!
+//! - [`SeedCorpus::replay`] (one dialect) and [`SeedCorpus::replay_all`] (every
+//!   dialect in the corpus) apply a property to every seed exactly once, in the
+//!   corpus's stable order. This is the guarantee: a run that passes has
+//!   checked each known input.
+//! - [`SeedCorpus::mixed_strategy`] yields a seed with a weight and a generated
+//!   document the rest of the time. This is for exploring: seeds are sampled,
+//!   so one run is not guaranteed to draw every seed, and it can make a
+//!   generated case start from a known-awkward input.
 //!
 //! [`SeedCorpus::builtin`] is the starter set. A phase that has inputs of its
 //! own (a lint rule's fixtures, say) adds them with [`SeedCorpus::with`] or
-//! [`SeedCorpus::add_dir`] and mixes the result, so the starter set is not the
-//! ceiling.
+//! [`SeedCorpus::add_dir`] and replays and mixes the result, so the starter set
+//! is not the ceiling.
 //!
 //! # Where the builtin seeds live
 //!
@@ -24,6 +31,7 @@
 //! must *refuse* are kept apart in [`SeedCorpus::builtin_invalid`] so they never
 //! reach a property that expects valid input.
 
+use std::fmt;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -46,6 +54,31 @@ pub struct Seed {
 pub struct SeedCorpus {
     seeds: Vec<Seed>,
 }
+
+/// The first seed a replayed property rejected.
+///
+/// Names the dialect and the seed so the failing known input can be found
+/// without rerunning, and carries the property's own message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplayFailure {
+    pub dialect: Dialect,
+    pub seed_name: String,
+    /// The property's error, rendered with `Display`.
+    pub message: String,
+}
+
+impl fmt::Display for ReplayFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            dialect,
+            seed_name,
+            message,
+        } = self;
+        write!(f, "{dialect} seed {seed_name:?} failed: {message}")
+    }
+}
+
+impl std::error::Error for ReplayFailure {}
 
 macro_rules! builtin_seed {
     ($dialect:ident, $dir:literal, $name:literal) => {
@@ -245,11 +278,91 @@ impl SeedCorpus {
         self.seeds.is_empty()
     }
 
-    /// A strategy that yields one of this corpus's seeds for `dialect` with
-    /// weight `seed_weight` and a `generated` document with weight 1.
+    /// Applies `property` to every seed written in `dialect`, once each, in
+    /// the corpus's stable order, and returns how many seeds it checked.
+    ///
+    /// This is the guarantee that every known input is checked on every run;
+    /// [`SeedCorpus::mixed_strategy`] only samples them. A property test does
+    /// both: `replay` for the known inputs, `mixed_strategy` to explore.
+    ///
+    /// Stops at the first failure and reports it as a [`ReplayFailure`] naming
+    /// the dialect and seed. Seeds after it are not run, so fix the failing seed
+    /// and rerun to see the next. A panic or `assert!` inside `property`
+    /// propagates unchanged. Any error type with `Display` works, including
+    /// proptest's `TestCaseError`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first seed for which `property` returned an error.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the corpus has no seed for `dialect`: a replay over nothing
+    /// would pass while checking nothing.
+    pub fn replay<E: fmt::Display>(
+        &self,
+        dialect: Dialect,
+        mut property: impl FnMut(&Seed) -> Result<(), E>,
+    ) -> Result<usize, ReplayFailure> {
+        let seeds = self.for_dialect(dialect);
+        assert!(
+            !seeds.is_empty(),
+            "replay: the corpus has no seed for dialect {dialect}; \
+             a replay without seeds passes while checking nothing"
+        );
+        for &seed in &seeds {
+            property(seed).map_err(|error| ReplayFailure {
+                dialect,
+                seed_name: seed.name.clone(),
+                message: error.to_string(),
+            })?;
+        }
+        Ok(seeds.len())
+    }
+
+    /// Applies `property` to every seed of every dialect the corpus holds, in
+    /// [`Dialect::ALL`] order and, within a dialect, in insertion order.
+    /// Returns the total number of seeds checked.
+    ///
+    /// Same guarantee, failure and panic behavior as [`SeedCorpus::replay`]; the
+    /// first failure ends the whole replay.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first seed for which `property` returned an error.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the corpus is empty.
+    pub fn replay_all<E: fmt::Display>(
+        &self,
+        mut property: impl FnMut(&Seed) -> Result<(), E>,
+    ) -> Result<usize, ReplayFailure> {
+        assert!(
+            !self.is_empty(),
+            "replay_all: the corpus has no seeds; \
+             a replay without seeds passes while checking nothing"
+        );
+        let mut checked = 0;
+        for dialect in Dialect::ALL {
+            if self.seeds.iter().any(|seed| seed.dialect == dialect) {
+                checked += self.replay(dialect, &mut property)?;
+            }
+        }
+        Ok(checked)
+    }
+
+    /// A strategy for exploring: it yields one of this corpus's seeds for
+    /// `dialect` with weight `seed_weight` and a `generated` document with
+    /// weight 1.
     ///
     /// With `seed_weight` 1 the two are even; with 3 a seed comes up three
     /// times in four.
+    ///
+    /// Seeds are sampled, so one run is not guaranteed to draw every seed. It
+    /// does not replace [`SeedCorpus::replay`]; a property test calls `replay`
+    /// (or [`SeedCorpus::replay_all`]) for the guarantee and this for
+    /// exploration.
     ///
     /// # Panics
     ///
@@ -289,7 +402,7 @@ mod tests {
 
     use paredit_core_syntax::sexpr::SyntaxTree;
     use proptest::strategy::{Just, ValueTree};
-    use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
+    use proptest::test_runner::{Config, RngAlgorithm, TestCaseError, TestRng, TestRunner};
 
     use super::*;
 
@@ -496,5 +609,217 @@ mod tests {
         let strategy =
             corpus.mixed_strategy(Dialect::Clojure, Just("(generated)".to_owned()).boxed(), 1);
         assert_eq!(sample(&strategy, 50), sample(&strategy, 50));
+    }
+
+    fn interleaved_corpus() -> SeedCorpus {
+        SeedCorpus::new()
+            .with(Dialect::Clojure, "c1", "[c1]")
+            .with(Dialect::Scheme, "s1", "(s1)")
+            .with(Dialect::Clojure, "c2", "[c2]")
+            .with(Dialect::Scheme, "s2", "(s2)")
+            .with(Dialect::Scheme, "s3", "(s3)")
+    }
+
+    #[test]
+    fn replay_visits_every_seed_of_the_dialect_once_in_order() {
+        let corpus = SeedCorpus::builtin();
+        for dialect in real_dialects() {
+            let mut visited = Vec::new();
+            let checked = corpus
+                .replay(dialect, |seed| {
+                    assert_eq!(seed.dialect, dialect, "another dialect's seed was replayed");
+                    visited.push(seed.name.clone());
+                    Ok::<(), String>(())
+                })
+                .expect("a property that always passes");
+
+            let expected: Vec<String> = corpus
+                .for_dialect(dialect)
+                .into_iter()
+                .map(|seed| seed.name.clone())
+                .collect();
+            assert!(!expected.is_empty(), "{dialect} has no builtin seed");
+            assert_eq!(visited, expected, "{dialect}");
+            assert_eq!(checked, expected.len(), "{dialect}");
+        }
+    }
+
+    #[test]
+    fn replay_skips_the_seeds_of_other_dialects() {
+        let mut visited = Vec::new();
+        let checked = interleaved_corpus()
+            .replay(Dialect::Scheme, |seed| {
+                visited.push(seed.name.clone());
+                Ok::<(), String>(())
+            })
+            .expect("pass");
+        assert_eq!(visited, ["s1", "s2", "s3"]);
+        assert_eq!(checked, 3);
+    }
+
+    #[test]
+    fn replay_stops_at_the_first_failure_and_names_the_dialect_and_seed() {
+        let mut visited = Vec::new();
+        let failure = interleaved_corpus()
+            .replay(Dialect::Scheme, |seed| {
+                visited.push(seed.name.clone());
+                if seed.name == "s2" {
+                    Err(format!("rejected {}", seed.text))
+                } else {
+                    Ok(())
+                }
+            })
+            .expect_err("s2 fails");
+
+        assert_eq!(visited, ["s1", "s2"], "s3 must not run after the failure");
+        assert_eq!(
+            failure,
+            ReplayFailure {
+                dialect: Dialect::Scheme,
+                seed_name: "s2".to_owned(),
+                message: "rejected (s2)".to_owned(),
+            }
+        );
+        let shown = failure.to_string();
+        assert!(
+            shown.contains("scheme") && shown.contains("s2") && shown.contains("rejected (s2)"),
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn replay_failure_is_a_std_error() {
+        let failure = ReplayFailure {
+            dialect: Dialect::Hy,
+            seed_name: "x".to_owned(),
+            message: "m".to_owned(),
+        };
+        let error: &dyn std::error::Error = &failure;
+        assert!(error.to_string().contains("hy"));
+    }
+
+    #[test]
+    fn replay_accepts_a_proptest_case_error() {
+        let corpus = interleaved_corpus();
+        assert_eq!(
+            corpus
+                .replay(Dialect::Clojure, |_| Ok::<(), TestCaseError>(()))
+                .expect("pass"),
+            2
+        );
+
+        let failure = corpus
+            .replay(Dialect::Clojure, |seed| {
+                if seed.name == "c2" {
+                    Err(TestCaseError::fail("round trip lost a byte"))
+                } else {
+                    Ok(())
+                }
+            })
+            .expect_err("c2 fails");
+        assert_eq!(failure.seed_name, "c2");
+        assert!(
+            failure.message.contains("round trip lost a byte"),
+            "{}",
+            failure.message
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "bad seed")]
+    fn replay_lets_a_panic_in_the_property_propagate() {
+        let _ = interleaved_corpus().replay(Dialect::Scheme, |seed| -> Result<(), String> {
+            assert_ne!(seed.name, "s2", "bad seed");
+            Ok(())
+        });
+    }
+
+    #[test]
+    #[should_panic(expected = "no seed for dialect hy")]
+    fn replay_without_a_seed_for_the_dialect_panics() {
+        let corpus = SeedCorpus::new().with(Dialect::Scheme, "only-scheme", "(x)");
+        let _ = corpus.replay(Dialect::Hy, |_| Ok::<(), String>(()));
+    }
+
+    #[test]
+    fn replay_all_covers_each_dialect_present_in_all_order_and_returns_the_total() {
+        let corpus = interleaved_corpus();
+        let mut visited = Vec::new();
+        let checked = corpus
+            .replay_all(|seed| {
+                visited.push((seed.dialect, seed.name.clone()));
+                Ok::<(), String>(())
+            })
+            .expect("pass");
+
+        // The corpus was built Clojure-first, but Scheme precedes Clojure in
+        // `Dialect::ALL`, and insertion order decides within a dialect.
+        let expected: Vec<(Dialect, String)> = [
+            (Dialect::Scheme, "s1"),
+            (Dialect::Scheme, "s2"),
+            (Dialect::Scheme, "s3"),
+            (Dialect::Clojure, "c1"),
+            (Dialect::Clojure, "c2"),
+        ]
+        .into_iter()
+        .map(|(dialect, name)| (dialect, name.to_owned()))
+        .collect();
+        assert_eq!(visited, expected);
+        assert_eq!(checked, corpus.len());
+    }
+
+    #[test]
+    fn replay_all_over_the_builtin_corpus_checks_every_seed() {
+        let corpus = SeedCorpus::builtin();
+        let mut count = 0;
+        let checked = corpus
+            .replay_all(|_| {
+                count += 1;
+                Ok::<(), String>(())
+            })
+            .expect("pass");
+        assert_eq!(count, corpus.len());
+        assert_eq!(checked, corpus.len());
+    }
+
+    #[test]
+    fn replay_all_reports_the_first_failure_across_dialects() {
+        let failure = interleaved_corpus()
+            .replay_all(|seed| {
+                if seed.name == "c1" {
+                    Err("nope")
+                } else {
+                    Ok(())
+                }
+            })
+            .expect_err("c1 fails");
+        assert_eq!(failure.dialect, Dialect::Clojure);
+        assert_eq!(failure.seed_name, "c1");
+        assert_eq!(failure.message, "nope");
+    }
+
+    #[test]
+    #[should_panic(expected = "the corpus has no seeds")]
+    fn replay_all_over_an_empty_corpus_panics() {
+        let _ = SeedCorpus::new().replay_all(|_| Ok::<(), String>(()));
+    }
+
+    #[test]
+    fn a_seed_added_with_with_is_replayed() {
+        let corpus = SeedCorpus::builtin().with(Dialect::Janet, "package-owned", "(extra)");
+        let builtin_janet = SeedCorpus::builtin().for_dialect(Dialect::Janet).len();
+
+        let mut names = Vec::new();
+        let checked = corpus
+            .replay(Dialect::Janet, |seed| {
+                names.push(seed.name.clone());
+                Ok::<(), String>(())
+            })
+            .expect("pass");
+
+        assert_eq!(checked, builtin_janet + 1);
+        assert_eq!(names.last().map(String::as_str), Some("package-owned"));
+        let total = corpus.replay_all(|_| Ok::<(), String>(())).expect("pass");
+        assert_eq!(total, SeedCorpus::builtin().len() + 1);
     }
 }

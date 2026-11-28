@@ -3,12 +3,16 @@
 //! For each of the ten dialects, three sources of documents are parsed and
 //! must be reproduced byte for byte by their tree:
 //!
-//! 1. every builtin seed (`SeedCorpus::builtin`), the known inputs;
+//! 1. every builtin seed (`SeedCorpus::builtin`), the known inputs, applied
+//!    exactly once each through `SeedCorpus::replay`, the replay pass. This is
+//!    what guarantees that a run checked every known input;
 //! 2. every S-expression the small lexicon enumerates, up to `MAX_NODES` nodes
 //!    where the count fits `EXHAUSTIVE_BUDGET` and at the largest size that
 //!    does otherwise, the exhaustive pass;
 //! 3. documents drawn from `SeedCorpus::mixed_strategy`, which interleaves the
-//!    seeds with `document_strategy`, the exploring pass.
+//!    seeds with `document_strategy`, the exploring pass. Seeds are sampled
+//!    there, so this pass alone could miss one; it adds to the replay pass and
+//!    does not replace it.
 //!
 //! Each parsed tree is counted in one shared `Coverage`. The final assertion
 //! is that the run reached every node kind, delimiter and reader prefix on the
@@ -58,8 +62,10 @@ const MAX_NODES: usize = 4;
 /// The most documents the exhaustive pass may enumerate for one dialect.
 const EXHAUSTIVE_BUDGET: u128 = 200_000;
 
-/// Seeds and generated documents are drawn equally often: each seed is replayed
-/// many times per run, and the generator still gets half the cases.
+/// Seeds and generated documents are drawn equally often: the exploring pass
+/// keeps starting from known inputs, and the generator still gets half the
+/// cases. Which seeds appear is left to chance; `SeedCorpus::replay` is what
+/// checks all of them.
 const SEED_WEIGHT: u32 = 1;
 
 /// Reader prefixes the builtin seeds are written to exercise, so this list
@@ -166,14 +172,9 @@ fn check_round_trip(dialect: Dialect, source: &str) -> Result<(), String> {
 }
 
 fn replay_seeds(corpus: &SeedCorpus, dialect: Dialect) -> usize {
-    let seeds = corpus.for_dialect(dialect);
-    assert!(!seeds.is_empty(), "no builtin seed for {dialect}");
-    for seed in &seeds {
-        if let Err(failure) = check_round_trip(dialect, &seed.text) {
-            panic!("builtin seed {}: {failure}", seed.name);
-        }
-    }
-    seeds.len()
+    corpus
+        .replay(dialect, |seed| check_round_trip(dialect, &seed.text))
+        .unwrap_or_else(|failure| panic!("{failure}"))
 }
 
 /// The largest node count up to [`MAX_NODES`] whose enumeration fits
