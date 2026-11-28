@@ -842,6 +842,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "paredit-dev-test-support"
+version = "1.6.3"
+dependencies = [
+ "paredit-core-lint-engine",
+ "paredit-core-syntax",
+ "proptest",
+ "proptest-state-machine",
+]
+
+[[package]]
 name = "paredit-feature-binding"
 version = "1.6.3"
 dependencies = [
@@ -937,6 +947,7 @@ dependencies = [
  "paredit-core-edit",
  "paredit-core-semantics",
  "paredit-core-syntax",
+ "paredit-dev-test-support",
  "proptest",
  "serde_json",
  "thiserror",
@@ -952,6 +963,7 @@ dependencies = [
  "paredit-core-semantics",
  "paredit-core-syntax",
  "paredit-core-workspace",
+ "paredit-dev-test-support",
  "proptest",
  "serde_json",
  "thiserror",
@@ -1111,6 +1123,7 @@ dependencies = [
  "paredit-core-semantics",
  "paredit-core-syntax",
  "paredit-core-workspace",
+ "paredit-dev-test-support",
  "proptest",
  "serde_json",
  "thiserror",
@@ -1137,6 +1150,7 @@ dependencies = [
  "paredit-core-semantics",
  "paredit-core-syntax",
  "paredit-core-workspace",
+ "paredit-dev-test-support",
  "proptest",
  "serde_json",
  "thiserror",
@@ -1228,6 +1242,7 @@ dependencies = [
  "paredit-core-semantics",
  "paredit-core-syntax",
  "paredit-core-workspace",
+ "paredit-dev-test-support",
  "paredit-feature-function-parameter",
  "proptest",
  "serde_json",
@@ -1316,6 +1331,7 @@ dependencies = [
  "paredit-core-semantics",
  "paredit-core-syntax",
  "paredit-core-workspace",
+ "paredit-dev-test-support",
  "proptest",
  "serde_json",
  "thiserror",
@@ -1423,6 +1439,7 @@ dependencies = [
  "paredit-core-semantics",
  "paredit-core-syntax",
  "paredit-core-workspace",
+ "paredit-dev-test-support",
  "proptest",
  "serde_json",
  "thiserror",
@@ -1438,6 +1455,7 @@ dependencies = [
  "paredit-core-semantics",
  "paredit-core-syntax",
  "paredit-core-workspace",
+ "paredit-dev-test-support",
  "proptest",
  "serde_json",
  "thiserror",
@@ -1494,6 +1512,7 @@ dependencies = [
  "paredit-core-semantics",
  "paredit-core-syntax",
  "paredit-core-workspace",
+ "paredit-dev-test-support",
  "proptest",
  "serde_json",
  "thiserror",
@@ -1509,6 +1528,7 @@ dependencies = [
  "paredit-core-semantics",
  "paredit-core-syntax",
  "paredit-core-workspace",
+ "paredit-dev-test-support",
  "paredit-feature-package",
  "paredit-feature-remove-unused",
  "proptest",
@@ -1586,6 +1606,7 @@ dependencies = [
  "paredit-core-semantics",
  "paredit-core-syntax",
  "paredit-core-workspace",
+ "paredit-dev-test-support",
  "proptest",
  "serde_json",
  "thiserror",
@@ -1749,6 +1770,15 @@ dependencies = [
  "rusty-fork",
  "tempfile",
  "unarray",
+]
+
+[[package]]
+name = "proptest-state-machine"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1675727965d66ff6f335e7d398e477184da08f4bed22f1a7f0dbf2f077f56f2e"
+dependencies = [
+ "proptest",
 ]
 
 [[package]]

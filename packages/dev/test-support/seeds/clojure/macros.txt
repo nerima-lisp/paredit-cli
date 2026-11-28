@@ -1,0 +1,6 @@
+(defmacro unless [test & body]
+  `(if ~test nil (do ~@body)))
+
+(def state (atom 0))
+(swap! state inc)
+(println @state 'sym)

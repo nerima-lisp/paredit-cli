@@ -1,0 +1,22 @@
+[package]
+name = "paredit-dev-test-support"
+description = "Dev-only shared property-test support: strategies, generators, seeds, coverage counters and an Emacs indent oracle"
+readme = "README.md"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+paredit-core-syntax = { path = "../../core/syntax" }
+paredit-core-lint-engine = { path = "../../core/lint-engine" }
+# Re-exported from lib.rs so downstream property tests pin one version.
+proptest.workspace = true
+proptest-state-machine.workspace = true
+
+# Mandatory: without it this package silently opts out of the workspace lint
+# table, including `unsafe_code = "deny"`, with no error at all.
+[lints]
+workspace = true

@@ -1,0 +1,6 @@
+(define-syntax-rule (swap! a b)
+  (let ([tmp a])
+    (set! a b)
+    (set! b tmp)))
+(define v #(1 2 3))
+(map #'list '(1 2))

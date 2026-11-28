@@ -1,0 +1,3 @@
+(setv items '(1 2 3))
+(defmacro twice [form]
+  `(do ~form ~form))

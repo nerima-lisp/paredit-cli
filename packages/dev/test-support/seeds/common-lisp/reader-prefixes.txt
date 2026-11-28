@@ -1,0 +1,4 @@
+(defmacro with-twice (form &body body)
+  `(let ((tmp ,form))
+     ,@body
+     (list #'identity tmp '(a b) #(1 2 3) #.(+ 1 2))))

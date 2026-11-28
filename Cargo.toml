@@ -264,6 +264,9 @@ unicode-width = "0.2"
 xattr = "1.6"
 # dev-dependencies shared with members
 proptest = "1.11"
+# Pinned to the 0.8 line: 0.9 raises the required toolchain above this
+# workspace's MSRV.
+proptest-state-machine = "0.8"
 
 [workspace.lints.rust]
 unsafe_code = "deny"
