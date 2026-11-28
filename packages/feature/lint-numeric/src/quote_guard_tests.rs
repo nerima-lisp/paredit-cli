@@ -56,8 +56,8 @@ macro_rules! guarded_rule_tests {
         inert $inert:literal;)*) => {
         $(
             mod $name {
-                use crate::support::run_rule_fixed;
                 use paredit_core_lint_engine::rule::RuleEntry;
+                use paredit_dev_test_support::lint::run_rule_fixed;
 
                 static ENTRIES: [RuleEntry; 1] = [RuleEntry::new(
                     &crate::$name::rule::META,
@@ -129,8 +129,8 @@ guarded_rule_tests! {
 /// produce; and it never puts the reader prefix on the matched form itself, so
 /// it says nothing about a fix region that would swallow that prefix.
 mod guard_edges {
-    use crate::support::run_rule_fixed;
     use paredit_core_lint_engine::rule::RuleEntry;
+    use paredit_dev_test_support::lint::run_rule_fixed;
 
     static SIGN: [RuleEntry; 1] = [RuleEntry::new(
         &crate::sign_comparison::rule::META,
@@ -233,8 +233,8 @@ mod guard_edges {
 /// is a decision to take deliberately and re-measure, not to arrive at by
 /// making the package uniform.
 mod deliberately_unguarded {
-    use crate::support::run_rule_fixed;
     use paredit_core_lint_engine::rule::RuleEntry;
+    use paredit_dev_test_support::lint::run_rule_fixed;
 
     static ENTRIES: [RuleEntry; 1] = [RuleEntry::new(
         &crate::single_operand_arithmetic::rule::META,

@@ -79,8 +79,8 @@ macro_rules! reader_prefix_tests {
         hard_quote $hard:literal => $hard_expected:expr;)*) => {
         $(
             mod $name {
-                use crate::support::run_rule_fixed;
                 use paredit_core_lint_engine::rule::RuleEntry;
+                use paredit_dev_test_support::lint::run_rule_fixed;
 
                 static ENTRIES: [RuleEntry; 1] = [RuleEntry::new(
                     &crate::$name::rule::META,
@@ -232,8 +232,8 @@ reader_prefix_tests! {
 /// This is the same shape `coerce-to-t` has in `lint-form-shape`, and it
 /// carries the same guard for the same reason.
 mod nthcdr_zero_spliced_operand {
-    use crate::support::run_rule_fixed;
     use paredit_core_lint_engine::rule::RuleEntry;
+    use paredit_dev_test_support::lint::run_rule_fixed;
 
     static ENTRIES: [RuleEntry; 1] = [RuleEntry::new(
         &crate::nthcdr_zero::rule::META,
