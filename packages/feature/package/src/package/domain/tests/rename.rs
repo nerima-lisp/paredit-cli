@@ -43,7 +43,7 @@ proptest! {
     fn pbt_rename_package_output_remains_parseable_and_skips_literals(
         from in package_name_strategy(),
         to in package_name_strategy(),
-        symbol in symbol_strategy(),
+        symbol in symbol_strategy_excluding(RESERVED_SYMBOLS),
     ) {
         prop_assume!(from != to);
         let input = format!(

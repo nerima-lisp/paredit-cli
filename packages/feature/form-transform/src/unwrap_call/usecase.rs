@@ -64,6 +64,7 @@ pub fn plan_unwrap_call(request: UnwrapCallRequest<'_>) -> FormTransformResult<U
 mod tests {
     use super::*;
     use paredit_core_syntax::sexpr::Path;
+    use paredit_dev_test_support::strategies::symbol_strategy;
     use proptest::prelude::*;
 
     fn target(input: &str, dialect: Dialect) -> ExpressionView {
@@ -171,15 +172,6 @@ mod tests {
         .expect_err("unknown dialect");
 
         assert_eq!(err.to_string(), "unwrap-call requires a known dialect");
-    }
-
-    fn symbol_strategy() -> impl Strategy<Value = String> {
-        "[a-z][a-z0-9-]{0,8}".prop_filter("reserved symbol", |name| {
-            !matches!(
-                name.as_str(),
-                "defun" | "false" | "fn" | "lambda" | "let" | "nil" | "t" | "true"
-            )
-        })
     }
 
     proptest! {

@@ -4,6 +4,7 @@ use proptest::prelude::*;
 
 use paredit_core_syntax::dialect::Dialect;
 use paredit_core_syntax::sexpr::SyntaxTree;
+use paredit_dev_test_support::strategies::symbol_strategy_unfiltered;
 
 use super::*;
 
@@ -29,8 +30,4 @@ fn source_with_dialect(input: &str, path: &str, dialect: Dialect) -> CallGraphRe
         dialect,
         tree: parse(input),
     }
-}
-
-fn symbol_strategy() -> impl Strategy<Value = String> {
-    "[a-z][a-z0-9-]{0,8}".prop_map(|symbol| symbol)
 }

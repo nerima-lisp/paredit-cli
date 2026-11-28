@@ -5,6 +5,7 @@ use proptest::prelude::*;
 use super::*;
 use paredit_core_syntax::dialect::Dialect;
 use paredit_core_syntax::sexpr::SyntaxTree;
+use paredit_dev_test_support::strategies::symbol_strategy;
 
 mod basics;
 mod definitions;
@@ -16,13 +17,4 @@ fn source(input: &str) -> SignatureReportSource {
         dialect: Dialect::CommonLisp,
         tree: SyntaxTree::parse(input).expect("test input should parse"),
     }
-}
-
-fn symbol_strategy() -> impl Strategy<Value = String> {
-    "[a-z][a-z0-9-]{0,8}".prop_filter("exclude definition heads", |symbol| {
-        !matches!(
-            symbol.as_str(),
-            "defun" | "fn" | "lambda" | "let" | "nil" | "t" | "true" | "false"
-        )
-    })
 }

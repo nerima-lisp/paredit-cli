@@ -82,7 +82,7 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
     #[test]
-    fn pbt_add_export_output_remains_parseable(package in package_name_strategy(), symbol in symbol_strategy()) {
+    fn pbt_add_export_output_remains_parseable(package in package_name_strategy(), symbol in symbol_strategy_excluding(RESERVED_SYMBOLS)) {
         let input = format!("(defpackage #:{package} (:use #:cl))\n");
         let export = format!("#:{symbol}");
         let package_name = SymbolName::new(package.clone()).unwrap();

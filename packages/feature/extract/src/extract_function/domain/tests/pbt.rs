@@ -2,26 +2,17 @@ use paredit_core_syntax::dialect::Dialect;
 use paredit_core_syntax::sexpr::Path;
 use paredit_core_syntax::sexpr::SymbolName;
 use paredit_core_syntax::sexpr::SyntaxTree;
+use paredit_dev_test_support::strategies::symbol_strategy_excluding;
 use proptest::prelude::*;
 
 use super::*;
 
+const RESERVED_SYMBOLS: &[&str] = &[
+    "let", "let*", "lambda", "fn", "defun", "defmacro", "nil", "t", "true", "false",
+];
+
 fn symbol_strategy() -> impl Strategy<Value = String> {
-    "[a-z][a-z0-9-]{0,8}".prop_filter("reserved symbol", |name| {
-        !matches!(
-            name.as_str(),
-            "let"
-                | "let*"
-                | "lambda"
-                | "fn"
-                | "defun"
-                | "defmacro"
-                | "nil"
-                | "t"
-                | "true"
-                | "false"
-        )
-    })
+    symbol_strategy_excluding(RESERVED_SYMBOLS)
 }
 
 proptest! {
