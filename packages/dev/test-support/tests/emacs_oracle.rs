@@ -1,23 +1,42 @@
 //! Integration tests for the Emacs `indent-region` oracle.
 //!
-//! The first two tests run in every environment. The rest use a real Emacs and
-//! run only when `PAREDIT_EMACS_ORACLE` asks for it; once it does, they must
-//! assert, so an unavailable Emacs is a failure, not a skip.
+//! The first two tests need no Emacs and run in every environment. The rest
+//! use a real Emacs: they are `#[ignore]`d, so a normal run lists them as
+//! ignored instead of reporting a pass that verified nothing. Run them with
+//!
+//! ```text
+//! PAREDIT_EMACS_ORACLE=1 cargo nextest run -p paredit-dev-test-support --run-ignored only
+//! ```
+//!
+//! Each starts with `assert!(oracle_requested(), ..)`, so un-ignoring them
+//! without `PAREDIT_EMACS_ORACLE` fails with that instruction. Past that, a
+//! missing Emacs or major mode is a failure, never a skip.
 
 use std::ffi::OsStr;
 
 use paredit_core_syntax::dialect::Dialect;
 use paredit_dev_test_support::emacs_oracle::{
-    ENV_REQUESTED, OracleError, indent_region_if_requested, indent_region_with, mode_for,
-    oracle_requested,
+    ENV_EMACS, OracleError, indent_region, indent_region_with, mode_for, oracle_requested,
 };
 
-/// Runs the oracle for a test that was asked for it. Panics on every failure:
-/// a requested oracle that cannot run must not look like a pass.
-fn requested_output(input: &str, dialect: Dialect) -> String {
-    indent_region_if_requested(input, dialect)
+/// Dialects for which no Emacs major mode is known to exist in nixpkgs, so the
+/// oracle may report `ModeUnavailable` for them. Every other dialect with a
+/// mode in the table must work.
+const DIALECTS_WITHOUT_MODE: [Dialect; 1] = [Dialect::Carp];
+
+/// Message of the assertion every Emacs-using test starts with.
+const REQUEST_HINT: &str = "set PAREDIT_EMACS_ORACLE=1 to run the Emacs oracle tests: \
+    PAREDIT_EMACS_ORACLE=1 cargo nextest run -p paredit-dev-test-support --run-ignored only";
+
+/// Runs the oracle and panics on every failure.
+fn expect_indent(input: &str, dialect: Dialect) -> String {
+    indent_region(input, dialect)
         .unwrap_or_else(|error| panic!("{dialect:?}: oracle failed: {error}"))
-        .unwrap_or_else(|| panic!("{dialect:?}: oracle was requested but returned no output"))
+}
+
+/// The lines of `text` without their leading whitespace.
+fn unindented(text: &str) -> Vec<&str> {
+    text.lines().map(str::trim_start).collect()
 }
 
 #[test]
@@ -54,34 +73,17 @@ fn unknown_dialect_is_unsupported() {
     );
 }
 
-#[test]
-fn oracle_not_requested_returns_none() {
-    let result = indent_region_if_requested("(a)\n", Dialect::EmacsLisp);
-    if oracle_requested() {
-        // Someone enabled the oracle for this run: it must have run, so the
-        // outcome is a value or an error, never "not requested".
-        assert!(
-            !matches!(result, Ok(None)),
-            "{ENV_REQUESTED} is set but the oracle reported it was not requested"
-        );
-    } else {
-        assert!(matches!(result, Ok(None)), "{result:?}");
-    }
-}
-
 // Expected strings were derived by running GNU Emacs 31.1.90 with
 // `emacs --batch -Q`; they use only long-standing rules (`defun`, `let`, `if`,
 // extended `loop`) so they are stable across Emacs versions.
 #[test]
+#[ignore = "needs Emacs: PAREDIT_EMACS_ORACLE=1 cargo nextest run -p paredit-dev-test-support --run-ignored only"]
 fn common_lisp_and_emacs_lisp_expected_output() {
-    if !oracle_requested() {
-        eprintln!("skipped: set {ENV_REQUESTED}=1 to run the Emacs oracle");
-        return;
-    }
+    assert!(oracle_requested(), "{REQUEST_HINT}");
 
     // Common Lisp (`common-lisp-indent-function`): both branches of `if` align,
     // and `do` lines up under `for` in an extended `loop`.
-    let common_lisp = requested_output(
+    let common_lisp = expect_indent(
         "(defun f (x)\n(if x\n1\n2)\n(loop for i below 3\ndo (print i)))",
         Dialect::CommonLisp,
     );
@@ -91,7 +93,7 @@ fn common_lisp_and_emacs_lisp_expected_output() {
     );
 
     // Emacs Lisp: the else branch of `if` is a body form indented by two.
-    let emacs_lisp = requested_output(
+    let emacs_lisp = expect_indent(
         "(defun f (x)\n(if x\n1\n2)\n(let ((a 1))\na))",
         Dialect::EmacsLisp,
     );
@@ -102,46 +104,61 @@ fn common_lisp_and_emacs_lisp_expected_output() {
 }
 
 #[test]
+#[ignore = "needs Emacs: PAREDIT_EMACS_ORACLE=1 cargo nextest run -p paredit-dev-test-support --run-ignored only"]
 fn trailing_newlines_and_tabs_are_handled_exactly() {
-    if !oracle_requested() {
-        eprintln!("skipped: set {ENV_REQUESTED}=1 to run the Emacs oracle");
-        return;
-    }
+    assert!(oracle_requested(), "{REQUEST_HINT}");
 
     // No newline is added or removed, and tabs in the input become spaces.
-    assert_eq!(requested_output("(a\nb)", Dialect::EmacsLisp), "(a\n b)");
+    assert_eq!(expect_indent("(a\nb)", Dialect::EmacsLisp), "(a\n b)");
     assert_eq!(
-        requested_output("(a\nb)\n\n", Dialect::EmacsLisp),
+        expect_indent("(a\nb)\n\n", Dialect::EmacsLisp),
         "(a\n b)\n\n"
     );
-    assert_eq!(requested_output("(a\n\tb)", Dialect::EmacsLisp), "(a\n b)");
+    assert_eq!(expect_indent("(a\n\tb)", Dialect::EmacsLisp), "(a\n b)");
 }
 
+// Every dialect with a mode in the table must work. Only the dialects listed in
+// `DIALECTS_WITHOUT_MODE` may report a missing mode; for any other dialect a
+// missing mode means the Emacs under test lacks a package, which is a failure
+// to fix by pointing `PAREDIT_EMACS` at an Emacs that has it.
 #[test]
-fn every_dialect_mode_reports_missing_or_works() {
-    if !oracle_requested() {
-        eprintln!("skipped: set {ENV_REQUESTED}=1 to run the Emacs oracle");
-        return;
-    }
+#[ignore = "needs Emacs: PAREDIT_EMACS_ORACLE=1 cargo nextest run -p paredit-dev-test-support --run-ignored only"]
+fn every_dialect_mode_works() {
+    assert!(oracle_requested(), "{REQUEST_HINT}");
 
     let sample = "(define (f x)\n(foo\n(bar 1)\n2))\n";
+    let mut failures = Vec::new();
     for dialect in Dialect::ALL {
-        if mode_for(dialect).is_none() {
+        let Some(spec) = mode_for(dialect) else {
             continue;
-        }
-        let result = indent_region_if_requested(sample, dialect);
-        match result {
-            Ok(Some(output)) => eprintln!("{dialect:?}: ok ({} bytes)", output.len()),
-            Ok(None) => panic!("{dialect:?}: oracle was requested but returned no output"),
-            Err(OracleError::ModeUnavailable { mode, detail, .. }) => {
-                // Emacs's own modes are always present, so they may not be missing.
-                assert!(
-                    !matches!(dialect, Dialect::CommonLisp | Dialect::EmacsLisp),
-                    "{dialect:?}: built-in mode {mode} unavailable: {detail}"
-                );
-                eprintln!("{dialect:?}: mode {mode} unavailable: {detail}");
+        };
+        match indent_region(sample, dialect) {
+            Ok(output) => {
+                // Indentation changes leading whitespace and nothing else.
+                if unindented(&output) == unindented(sample) && output.ends_with('\n') {
+                    eprintln!("{dialect:?}: ok");
+                } else {
+                    failures.push(format!(
+                        "{dialect:?}: output changed more than indentation: {output:?}"
+                    ));
+                }
             }
-            Err(error) => panic!("{dialect:?}: unexpected oracle error: {error}"),
+            Err(OracleError::ModeUnavailable { mode, detail, .. })
+                if DIALECTS_WITHOUT_MODE.contains(&dialect) =>
+            {
+                eprintln!("{dialect:?}: mode {mode} unavailable, allowed: {detail}");
+            }
+            Err(OracleError::ModeUnavailable { mode, detail, .. }) => failures.push(format!(
+                "{dialect:?}: Emacs major mode `{mode}` (library `{}`) is unavailable: {detail}. \
+                 Set {ENV_EMACS} to an Emacs that provides it.",
+                spec.library
+            )),
+            Err(error) => failures.push(format!("{dialect:?}: unexpected oracle error: {error}")),
         }
     }
+    assert!(
+        failures.is_empty(),
+        "dialects without a working oracle:\n{}",
+        failures.join("\n")
+    );
 }

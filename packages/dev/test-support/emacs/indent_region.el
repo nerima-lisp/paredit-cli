@@ -4,6 +4,8 @@
 ;;   PAREDIT_ORACLE_INPUT    path of the file holding the buffer text
 ;;   PAREDIT_ORACLE_OUTPUT   path the indented text is written to
 ;;   PAREDIT_ORACLE_LIBRARY  library to `require' (provides the mode)
+;;   PAREDIT_ORACLE_EXTRA_LIBRARIES  optional; space-separated further
+;;                           libraries to `require' after LIBRARY
 ;;   PAREDIT_ORACLE_MODE     major-mode function to call
 ;;   PAREDIT_ORACLE_INDENT_FUNCTION  optional; value for `lisp-indent-function'
 ;;
@@ -18,12 +20,18 @@
 (let* ((input (paredit-oracle--env "PAREDIT_ORACLE_INPUT"))
        (output (paredit-oracle--env "PAREDIT_ORACLE_OUTPUT"))
        (library (paredit-oracle--env "PAREDIT_ORACLE_LIBRARY"))
+       (extra-libraries (split-string (or (getenv "PAREDIT_ORACLE_EXTRA_LIBRARIES") "")))
        (mode (intern (paredit-oracle--env "PAREDIT_ORACLE_MODE")))
        (indent-function (getenv "PAREDIT_ORACLE_INDENT_FUNCTION")))
   (unless (require (intern library) nil t)
     (message "PAREDIT-ORACLE-MODE-MISSING: library %s (for mode %s) not found in load-path"
              library mode)
     (kill-emacs 3))
+  (dolist (extra extra-libraries)
+    (unless (require (intern extra) nil t)
+      (message "PAREDIT-ORACLE-MODE-MISSING: library %s (for mode %s) not found in load-path"
+               extra mode)
+      (kill-emacs 3)))
   (unless (fboundp mode)
     (message "PAREDIT-ORACLE-MODE-MISSING: library %s loaded but mode %s is not defined"
              library mode)

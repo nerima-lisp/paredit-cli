@@ -6,18 +6,31 @@
 //!
 //! # Gating
 //!
-//! The oracle must not run in a normal test run, and it must never be skipped
-//! silently once someone asked for it. The request is the environment variable
-//! [`ENV_REQUESTED`] (`PAREDIT_EMACS_ORACLE`): any non-empty value other than
-//! `0` asks for it. An environment variable rather than a cargo feature keeps
-//! the default build compiling and testing the same code.
+//! The oracle must not run in a normal test run, and a test that runs must
+//! never pass without having asked Emacs. A test that returns early when the
+//! oracle is off reports PASS although nothing was verified, so there is no
+//! "skip" path in this API. Every test that needs Emacs follows one pattern:
 //!
-//! - [`oracle_requested`] tells a test whether to use the oracle at all.
-//! - [`indent_region_if_requested`] returns `Ok(None)` only when it was not
-//!   requested. A requested oracle that cannot run (no Emacs, no major mode, a
-//!   crash, a timeout) is an `Err`, never `None`.
-//! - [`indent_region`] and [`indent_region_with`] run unconditionally: calling
-//!   them is the request.
+//! ```text
+//! #[test]
+//! #[ignore = "needs Emacs: PAREDIT_EMACS_ORACLE=1 cargo nextest run -p paredit-dev-test-support --run-ignored only"]
+//! fn my_oracle_test() {
+//!     assert!(oracle_requested(), "set PAREDIT_EMACS_ORACLE=1 to run the Emacs oracle");
+//!     let output = indent_region(input, dialect).expect("Emacs oracle failed");
+//!     // compare `output` with what the formatter produced
+//! }
+//! ```
+//!
+//! - `#[ignore = "..."]` keeps the test out of a normal run; the runner lists
+//!   it as ignored instead of reporting a pass.
+//! - `assert!(oracle_requested(), ..)` makes a run that un-ignores the test
+//!   without [`ENV_REQUESTED`] (`PAREDIT_EMACS_ORACLE`, any non-empty value
+//!   other than `0`) fail with an instruction. The variable is an environment
+//!   variable rather than a cargo feature so the default build compiles and
+//!   tests the same code.
+//! - [`indent_region`] and [`indent_region_with`] run unconditionally and
+//!   return `Err` for everything that can go wrong (no Emacs, no major mode, a
+//!   crash, a timeout); `expect` turns that into a failure.
 //!
 //! The Emacs executable is `emacs` resolved through `PATH`, or the value of
 //! [`ENV_EMACS`] (`PAREDIT_EMACS`).
@@ -35,6 +48,17 @@
 //! init file would not be visible to this oracle; those modes then report
 //! [`OracleError::ModeUnavailable`].
 //!
+//! # Mode provisioning
+//!
+//! Only Common Lisp, Emacs Lisp and Scheme use modes that ship with Emacs. The
+//! other dialects need packages (`clojure-mode`, `racket-mode`, `hy-mode`,
+//! `lfe-mode`, `fennel-mode`, `janet-mode`); no Emacs major mode for Carp is
+//! known to exist in nixpkgs. This module does not install any of them:
+//! pinning an Emacs that provides them (in the flake) is a separate change. A
+//! host without a package gets [`OracleError::ModeUnavailable`] for that
+//! dialect, which a test must treat as a failure and fix by pointing
+//! [`ENV_EMACS`] at an Emacs that has the mode.
+//!
 //! The indentation function is the mode's default. The one deliberate
 //! setting is Common Lisp: it uses `lisp-mode` with `lisp-indent-function`
 //! set to `common-lisp-indent-function` (library `cl-indent`), the baseline
@@ -47,7 +71,7 @@
 //! The input is written to a uniquely named temporary file with a neutral
 //! `.txt` extension (never a compressed-looking one such as `.gz`, which Emacs
 //! would transparently decompress). The embedded script `indent_region.el` is
-//! written beside it and receives the paths, library and mode through
+//! written beside it and receives the paths, libraries and mode through
 //! environment variables. Every temporary file is removed on every exit path.
 //! Emacs's stderr goes to a file, so a chatty child cannot deadlock on a full
 //! pipe. A missing library or mode makes the script exit with status 3 and a
@@ -90,11 +114,24 @@ const SCRIPT: &str = include_str!("../emacs/indent_region.el");
 const MODE_MISSING_EXIT: i32 = 3;
 const MODE_MISSING_MARKER: &str = "PAREDIT-ORACLE-MODE-MISSING:";
 
+/// Environment variables the driver sets and `emacs/indent_region.el` reads.
+/// A unit test checks that the script mentions every one of them.
+const SCRIPT_ENV_INPUT: &str = "PAREDIT_ORACLE_INPUT";
+const SCRIPT_ENV_OUTPUT: &str = "PAREDIT_ORACLE_OUTPUT";
+const SCRIPT_ENV_LIBRARY: &str = "PAREDIT_ORACLE_LIBRARY";
+const SCRIPT_ENV_EXTRA_LIBRARIES: &str = "PAREDIT_ORACLE_EXTRA_LIBRARIES";
+const SCRIPT_ENV_MODE: &str = "PAREDIT_ORACLE_MODE";
+const SCRIPT_ENV_INDENT_FUNCTION: &str = "PAREDIT_ORACLE_INDENT_FUNCTION";
+
 /// The Emacs major mode the oracle uses for one dialect.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ModeSpec {
     /// Library passed to `require`; it must provide `mode`.
     pub library: &'static str,
+    /// Further libraries `require`d after `library` and before `mode` is
+    /// called. A mode whose indentation lives in a separate library (LFE) needs
+    /// it here. A missing one is reported like a missing `library`.
+    pub extra_libraries: &'static [&'static str],
     /// Major-mode function called on the buffer before indenting.
     pub mode: &'static str,
     /// When set, `lisp-indent-function` is set to this after the mode runs.
@@ -104,6 +141,7 @@ pub struct ModeSpec {
 const fn plain(library: &'static str, mode: &'static str) -> ModeSpec {
     ModeSpec {
         library,
+        extra_libraries: &[],
         mode,
         indent_function: None,
     }
@@ -112,14 +150,16 @@ const fn plain(library: &'static str, mode: &'static str) -> ModeSpec {
 /// Returns the major mode (and the library to `require`) the oracle uses for
 /// `dialect`, or `None` for [`Dialect::Unknown`].
 ///
-/// Only Emacs's own modes (Common Lisp, Emacs Lisp, Scheme) are guaranteed to
-/// exist; the others come from packages and may be absent on a host, which
-/// shows up as [`OracleError::ModeUnavailable`] when the oracle runs.
+/// Only Emacs's own modes (Common Lisp, Emacs Lisp, Scheme) ship with Emacs;
+/// the others come from packages and may be absent on a host, which shows up
+/// as [`OracleError::ModeUnavailable`] when the oracle runs. That is a failure
+/// for every dialect that has such a package.
 #[must_use]
 pub const fn mode_for(dialect: Dialect) -> Option<ModeSpec> {
     Some(match dialect {
         Dialect::CommonLisp => ModeSpec {
             library: "cl-indent",
+            extra_libraries: &[],
             mode: "lisp-mode",
             indent_function: Some("common-lisp-indent-function"),
         },
@@ -128,7 +168,14 @@ pub const fn mode_for(dialect: Dialect) -> Option<ModeSpec> {
         Dialect::Clojure => plain("clojure-mode", "clojure-mode"),
         Dialect::Racket => plain("racket-mode", "racket-mode"),
         Dialect::Hy => plain("hy-mode", "hy-mode"),
-        Dialect::Lfe => plain("lfe-mode", "lfe-mode"),
+        // `lfe-mode` does not load its indentation; without `lfe-indent`,
+        // `indent-region` fails with a void `lfe-indent-function`.
+        Dialect::Lfe => ModeSpec {
+            library: "lfe-mode",
+            extra_libraries: &["lfe-indent"],
+            mode: "lfe-mode",
+            indent_function: None,
+        },
         Dialect::Fennel => plain("fennel-mode", "fennel-mode"),
         Dialect::Janet => plain("janet-mode", "janet-mode"),
         Dialect::Carp => plain("carp-mode", "carp-mode"),
@@ -247,7 +294,8 @@ pub fn oracle_requested() -> bool {
 ///
 /// The executable is the value of [`ENV_EMACS`] when set and non-empty,
 /// otherwise `emacs`. This works whether or not [`ENV_REQUESTED`] is set:
-/// calling it is the explicit request.
+/// calling it is the explicit request. A test that calls it should first
+/// `assert!(oracle_requested())` (see the module documentation).
 ///
 /// # Errors
 ///
@@ -271,24 +319,6 @@ pub fn indent_region_with(
     dialect: Dialect,
 ) -> Result<String, OracleError> {
     run(emacs, input, dialect, DEFAULT_TIMEOUT)
-}
-
-/// For tests: `Ok(None)` when the oracle was not requested, otherwise runs it.
-///
-/// A requested oracle that fails is an `Err`, never `None`.
-///
-/// # Errors
-///
-/// See [`OracleError`]; only returned when the oracle was requested.
-pub fn indent_region_if_requested(
-    input: &str,
-    dialect: Dialect,
-) -> Result<Option<String>, OracleError> {
-    if oracle_requested() {
-        indent_region(input, dialect).map(Some)
-    } else {
-        Ok(None)
-    }
 }
 
 /// Temporary files of one run. Removed on drop, so every exit path cleans up.
@@ -380,12 +410,13 @@ fn run(
     command
         .args(["--batch", "-Q", "--load"])
         .arg(&script)
-        .env("PAREDIT_ORACLE_INPUT", &input_path)
-        .env("PAREDIT_ORACLE_OUTPUT", &output_path)
-        .env("PAREDIT_ORACLE_LIBRARY", spec.library)
-        .env("PAREDIT_ORACLE_MODE", spec.mode)
+        .env(SCRIPT_ENV_INPUT, &input_path)
+        .env(SCRIPT_ENV_OUTPUT, &output_path)
+        .env(SCRIPT_ENV_LIBRARY, spec.library)
+        .env(SCRIPT_ENV_EXTRA_LIBRARIES, spec.extra_libraries.join(" "))
+        .env(SCRIPT_ENV_MODE, spec.mode)
         .env(
-            "PAREDIT_ORACLE_INDENT_FUNCTION",
+            SCRIPT_ENV_INDENT_FUNCTION,
             spec.indent_function.unwrap_or(""),
         )
         .stdin(Stdio::null())
@@ -445,21 +476,47 @@ mod tests {
 
     #[test]
     fn mode_table_names() {
+        let no_extras: &[&str] = &[];
         let expected = [
-            (Dialect::CommonLisp, "cl-indent", "lisp-mode"),
-            (Dialect::EmacsLisp, "elisp-mode", "emacs-lisp-mode"),
-            (Dialect::Scheme, "scheme", "scheme-mode"),
-            (Dialect::Clojure, "clojure-mode", "clojure-mode"),
-            (Dialect::Racket, "racket-mode", "racket-mode"),
-            (Dialect::Hy, "hy-mode", "hy-mode"),
-            (Dialect::Lfe, "lfe-mode", "lfe-mode"),
-            (Dialect::Fennel, "fennel-mode", "fennel-mode"),
-            (Dialect::Janet, "janet-mode", "janet-mode"),
-            (Dialect::Carp, "carp-mode", "carp-mode"),
+            (Dialect::CommonLisp, "cl-indent", no_extras, "lisp-mode"),
+            (
+                Dialect::EmacsLisp,
+                "elisp-mode",
+                no_extras,
+                "emacs-lisp-mode",
+            ),
+            (Dialect::Scheme, "scheme", no_extras, "scheme-mode"),
+            (Dialect::Clojure, "clojure-mode", no_extras, "clojure-mode"),
+            (Dialect::Racket, "racket-mode", no_extras, "racket-mode"),
+            (Dialect::Hy, "hy-mode", no_extras, "hy-mode"),
+            (Dialect::Lfe, "lfe-mode", &["lfe-indent"][..], "lfe-mode"),
+            (Dialect::Fennel, "fennel-mode", no_extras, "fennel-mode"),
+            (Dialect::Janet, "janet-mode", no_extras, "janet-mode"),
+            (Dialect::Carp, "carp-mode", no_extras, "carp-mode"),
         ];
-        for (dialect, library, mode) in expected {
+        for (dialect, library, extras, mode) in expected {
             let spec = mode_for(dialect).expect("dialect has a mode");
-            assert_eq!((spec.library, spec.mode), (library, mode), "{dialect:?}");
+            assert_eq!(
+                (spec.library, spec.extra_libraries, spec.mode),
+                (library, extras, mode),
+                "{dialect:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn extra_libraries_are_single_words() {
+        // The driver joins them with spaces and the script splits on whitespace.
+        for dialect in Dialect::ALL {
+            let Some(spec) = mode_for(dialect) else {
+                continue;
+            };
+            for library in spec.extra_libraries {
+                assert!(
+                    !library.is_empty() && !library.contains(char::is_whitespace),
+                    "{dialect:?}: bad extra library {library:?}"
+                );
+            }
         }
     }
 
@@ -495,6 +552,23 @@ mod tests {
     }
 
     #[test]
+    fn script_reads_every_variable_the_driver_sets() {
+        for name in [
+            SCRIPT_ENV_INPUT,
+            SCRIPT_ENV_OUTPUT,
+            SCRIPT_ENV_LIBRARY,
+            SCRIPT_ENV_EXTRA_LIBRARIES,
+            SCRIPT_ENV_MODE,
+            SCRIPT_ENV_INDENT_FUNCTION,
+        ] {
+            assert!(
+                SCRIPT.contains(&format!("\"{name}\"")),
+                "emacs/indent_region.el never reads {name}"
+            );
+        }
+    }
+
+    #[test]
     fn mode_missing_exit_maps_to_mode_unavailable() {
         let spec = mode_for(Dialect::Lfe).expect("lfe has a mode");
         let stderr = format!("noise\n{MODE_MISSING_MARKER} library lfe-mode not found\n");
@@ -508,6 +582,25 @@ mod tests {
                 assert_eq!(dialect, Dialect::Lfe);
                 assert_eq!(mode, "lfe-mode");
                 assert_eq!(detail, "library lfe-mode not found");
+            }
+            other => panic!("expected ModeUnavailable, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn missing_extra_library_maps_to_mode_unavailable() {
+        let spec = mode_for(Dialect::Lfe).expect("lfe has a mode");
+        assert_eq!(spec.extra_libraries, ["lfe-indent"]);
+        let stderr = format!(
+            "{MODE_MISSING_MARKER} library lfe-indent (for mode lfe-mode) not found in load-path\n"
+        );
+        let error = classify_failure(Some(MODE_MISSING_EXIT), stderr, Dialect::Lfe, spec);
+        match error {
+            OracleError::ModeUnavailable {
+                dialect, detail, ..
+            } => {
+                assert_eq!(dialect, Dialect::Lfe);
+                assert!(detail.contains("lfe-indent"), "{detail}");
             }
             other => panic!("expected ModeUnavailable, got {other:?}"),
         }
