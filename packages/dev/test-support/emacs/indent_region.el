@@ -14,8 +14,9 @@
 
 (defun paredit-oracle--env (name)
   (or (getenv name)
-      (progn (message "PAREDIT-ORACLE-BAD-ENV: %s is unset" name)
-             (kill-emacs 2))))
+      (progn
+        (message "PAREDIT-ORACLE-BAD-ENV: %s is unset" name)
+        (kill-emacs 2))))
 
 (let* ((input (paredit-oracle--env "PAREDIT_ORACLE_INPUT"))
        (output (paredit-oracle--env "PAREDIT_ORACLE_OUTPUT"))
