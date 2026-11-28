@@ -46,6 +46,10 @@
 //!
 //! * Hy `~` and `~@` are generated as parts of atoms (`~name`), because the
 //!   reader does not model them as prefixes.
+//! * Hy `~(f x)` unquote and Carp `%`/`%@` unquote, because the current reader
+//!   does not recognise them as unquotes (`sexpr/reader_policy.rs`: the Hy `~`
+//!   comment near line 948 and the Carp `%` bullet near line 1056), so a
+//!   property conditioned on unquote has no such inputs in those dialects.
 //! * Common Lisp `[]` and `{}`, and Emacs Lisp and Scheme `{}`, because the
 //!   reader treats them as constituents or refuses them.
 //! * Carp and Janet datum comments, which those dialects do not have.
