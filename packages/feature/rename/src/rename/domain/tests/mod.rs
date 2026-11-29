@@ -12,13 +12,5 @@ use super::*;
 
 pub use paredit_core_syntax::sexpr::Path;
 
+pub use paredit_dev_test_support::strategies::symbol_strategy;
 pub use proptest::prelude::*;
-
-pub fn symbol_strategy() -> impl Strategy<Value = String> {
-    "[a-z][a-z0-9-]{0,8}".prop_filter("not reserved", |symbol| {
-        !matches!(
-            symbol.as_str(),
-            "defun" | "fn" | "lambda" | "let" | "nil" | "t" | "true" | "false"
-        )
-    })
-}

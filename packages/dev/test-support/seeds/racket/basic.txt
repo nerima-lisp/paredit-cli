@@ -1,0 +1,4 @@
+#lang racket/base
+(define (greet name)
+  (string-append "hello, " name))
+(provide greet)

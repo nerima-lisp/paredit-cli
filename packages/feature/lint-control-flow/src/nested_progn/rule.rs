@@ -79,8 +79,8 @@ impl LintRule for Rule {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::support::run_rule_fixed;
     use paredit_core_lint_engine::rule::RuleEntry;
+    use paredit_dev_test_support::lint::run_rule_fixed;
 
     static ENTRIES: [RuleEntry; 1] = [RuleEntry::new(&META, &RULE)];
 

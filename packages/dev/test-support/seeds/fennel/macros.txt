@@ -1,0 +1,4 @@
+(macro twice [form]
+  `(do ,form ,form))
+(local inc #(+ $1 1))
+(print 'sym)

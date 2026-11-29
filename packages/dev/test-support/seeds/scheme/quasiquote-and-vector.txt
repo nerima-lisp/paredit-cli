@@ -1,0 +1,4 @@
+(define (wrap x)
+  `(item ,x ,@(list 1 2)))
+(define v #(1 2 3))
+(display 'done)

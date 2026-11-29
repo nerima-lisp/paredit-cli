@@ -1,0 +1,5 @@
+(defmacro twice (form)
+  `(progn ,form ,form))
+
+(defun splice (xs)
+  `(list ,@xs 'tail))

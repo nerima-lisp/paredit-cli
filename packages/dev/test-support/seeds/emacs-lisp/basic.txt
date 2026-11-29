@@ -1,0 +1,4 @@
+;;; sample.el --- sample  -*- lexical-binding: t; -*-
+(defun add-one (x)
+  "Return X plus one."
+  (+ x 1))

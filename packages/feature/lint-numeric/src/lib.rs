@@ -1434,7 +1434,7 @@ mod equality_arity_key_and_binding_tests {
 mod fixable_quote_guard_tests {
     use paredit_core_lint_engine::rule::RuleEntry;
 
-    use crate::support::run_rule_fixed;
+    use paredit_dev_test_support::lint::run_rule_fixed;
 
     /// The rewritten source each fix produces, or an empty vector when the rule
     /// declined to fire at all.

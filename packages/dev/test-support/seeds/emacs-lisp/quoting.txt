@@ -1,0 +1,6 @@
+(defvar my-list '(a b c))
+(defmacro my-when (cond &rest body)
+  `(if ,cond (progn ,@body)))
+(mapcar #'car my-list)
+(let ((v [1 2 3]))
+  (aref v 0))

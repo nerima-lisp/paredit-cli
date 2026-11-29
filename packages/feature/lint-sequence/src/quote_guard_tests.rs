@@ -56,8 +56,8 @@ macro_rules! guarded_rule_tests {
         inert $inert:literal;)*) => {
         $(
             mod $name {
-                use crate::support::run_rule_fixed;
                 use paredit_core_lint_engine::rule::RuleEntry;
+                use paredit_dev_test_support::lint::run_rule_fixed;
 
                 static ENTRIES: [RuleEntry; 1] = [RuleEntry::new(
                     &crate::$name::rule::META,
@@ -180,8 +180,8 @@ guarded_rule_tests! {
 /// nothing about the long-hand `(quote …)` that macro output and hand-written
 /// code both produce.
 mod guard_edges {
-    use crate::support::run_rule_fixed;
     use paredit_core_lint_engine::rule::RuleEntry;
+    use paredit_dev_test_support::lint::run_rule_fixed;
 
     static NTHCDR: [RuleEntry; 1] = [RuleEntry::new(
         &crate::nthcdr_zero::rule::META,

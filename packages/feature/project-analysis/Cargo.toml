@@ -23,6 +23,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+paredit-dev-test-support = { path = "../../dev/test-support" }
 proptest.workspace = true
 
 # Mandatory: without it this package silently opts out of the workspace lint

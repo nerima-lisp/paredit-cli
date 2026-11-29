@@ -116,7 +116,7 @@ proptest! {
     #[test]
     fn pbt_sort_package_exports_output_remains_parseable_and_ordered(
         package in package_name_strategy(),
-        mut symbols in prop::collection::vec(symbol_strategy(), 2..8),
+        mut symbols in prop::collection::vec(symbol_strategy_excluding(RESERVED_SYMBOLS), 2..8),
     ) {
         symbols.sort();
         symbols.dedup();

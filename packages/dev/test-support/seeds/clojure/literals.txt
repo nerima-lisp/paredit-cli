@@ -1,0 +1,6 @@
+(def m {:a 1, :b 2})
+(def s #{1 2 3})
+(def ^:private limit 10)
+(map #(inc %) [1 2 3])
+#_(ignored form)
+(println \a \( \))

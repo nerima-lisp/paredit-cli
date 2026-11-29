@@ -61,8 +61,8 @@ macro_rules! reader_prefix_tests {
         hard_quote $hard:literal;)*) => {
         $(
             mod $name {
-                use crate::support::run_rule_fixed;
                 use paredit_core_lint_engine::rule::RuleEntry;
+                use paredit_dev_test_support::lint::run_rule_fixed;
 
                 static ENTRIES: [RuleEntry; 1] = [RuleEntry::new(
                     &crate::$name::rule::META,
@@ -206,8 +206,8 @@ reader_prefix_tests! {
 /// `carries_a_splicing_unquote` rows above are the evidence for that, and they
 /// are why this module is not a fifth entry in the table.
 mod coerce_to_t_spliced_operand {
-    use crate::support::run_rule_fixed;
     use paredit_core_lint_engine::rule::RuleEntry;
+    use paredit_dev_test_support::lint::run_rule_fixed;
 
     static ENTRIES: [RuleEntry; 1] = [RuleEntry::new(
         &crate::coerce_to_t::rule::META,

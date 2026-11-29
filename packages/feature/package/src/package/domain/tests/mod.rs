@@ -1,5 +1,6 @@
 use super::*;
 
+use paredit_dev_test_support::strategies::symbol_strategy_excluding;
 use proptest::prelude::*;
 
 mod add_export;
@@ -24,14 +25,7 @@ fn package_name_strategy() -> impl Strategy<Value = String> {
     })
 }
 
-fn symbol_strategy() -> impl Strategy<Value = String> {
-    "[a-z][a-z0-9-]{0,8}".prop_filter("not reserved", |symbol| {
-        !matches!(
-            symbol.as_str(),
-            "defpackage" | "in-package" | "use" | "export"
-        )
-    })
-}
+const RESERVED_SYMBOLS: &[&str] = &["defpackage", "in-package", "use", "export"];
 
 fn option_fixture(index: usize) -> &'static str {
     match index {

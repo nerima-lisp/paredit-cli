@@ -1,0 +1,6 @@
+#| greeter module |#
+(defmodule greeter
+  (export (greet 1)))
+
+(defun greet (name)
+  (io:format "hello ~s~n" (list name)))

@@ -93,8 +93,8 @@ fn in_package_forms_do_not_count_as_package_definitions() {
 proptest! {
     #[test]
     fn pbt_internal_edges_preserve_generated_callee_and_arity(
-        caller in symbol_strategy(),
-        callee in symbol_strategy(),
+        caller in symbol_strategy_unfiltered(),
+        callee in symbol_strategy_unfiltered(),
         arity in 0usize..6,
     ) {
         prop_assume!(caller != callee);

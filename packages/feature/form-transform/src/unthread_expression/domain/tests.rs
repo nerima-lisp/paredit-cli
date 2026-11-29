@@ -2,6 +2,7 @@ use super::*;
 use paredit_core_syntax::dialect::Dialect;
 use paredit_core_syntax::sexpr::SyntaxTree;
 use paredit_core_syntax::sexpr::{ExpressionView, Path, SymbolName};
+use paredit_dev_test_support::strategies::symbol_strategy;
 use proptest::prelude::*;
 
 fn parsed(input: &str, dialect: Dialect) -> (SyntaxTree, ExpressionView) {
@@ -11,15 +12,6 @@ fn parsed(input: &str, dialect: Dialect) -> (SyntaxTree, ExpressionView) {
         .expect("select fixture")
         .view();
     (tree, target)
-}
-
-fn symbol_strategy() -> impl Strategy<Value = String> {
-    "[a-z][a-z0-9-]{0,8}".prop_filter("reserved symbol", |name| {
-        !matches!(
-            name.as_str(),
-            "defun" | "false" | "fn" | "lambda" | "let" | "nil" | "t" | "true"
-        )
-    })
 }
 
 #[test]
