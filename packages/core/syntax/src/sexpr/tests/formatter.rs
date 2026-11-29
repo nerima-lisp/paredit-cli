@@ -2737,6 +2737,8 @@ fn scheme_and_racket_indentation_matches_emacs() {
         ),
         (
             Dialect::Racket,
+            // The body now fits after its indentation moves left; the original
+            // Emacs fixture preserves the old, wider layout for comparison.
             "racket-for-list-short",
             include_str!("fixtures/indent/racket-for-list-short.in"),
             include_str!("fixtures/indent/racket-for-list-short-current.emacs"),
@@ -2777,5 +2779,33 @@ fn scheme_body_uses_general_width_profile() {
             .expect("general width profile")
             .format(&tree);
         assert_eq!(formatted, "(define x\n  123456789)\n", "{dialect:?}");
+    }
+}
+
+#[test]
+fn dialect_mode_heads_match_emacs() {
+    for (dialect, input, expected) in [
+        (
+            Dialect::Scheme,
+            include_str!("fixtures/indent/scheme-mode-heads.in"),
+            include_str!("fixtures/indent/scheme-mode-heads.emacs"),
+        ),
+        (
+            Dialect::Racket,
+            include_str!("fixtures/indent/racket-mode-heads.in"),
+            include_str!("fixtures/indent/racket-mode-heads.emacs"),
+        ),
+    ] {
+        let tree = SyntaxTree::parse_with_dialect(input, dialect).expect("valid fixture");
+        let actual = Formatter::with_dialect(2, dialect)
+            .with_max_width(80)
+            .format(&tree);
+        let actual_forms: Vec<_> = actual.trim_end().split("\n\n").collect();
+        let expected_forms: Vec<_> = expected.trim_end().split("\n\n").collect();
+        assert_eq!(actual_forms.len(), expected_forms.len(), "{dialect:?}");
+        for (actual, expected) in actual_forms.iter().zip(expected_forms) {
+            assert_eq!(*actual, expected, "{dialect:?}");
+        }
+        assert_eq!(actual, expected);
     }
 }
