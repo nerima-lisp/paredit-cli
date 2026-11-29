@@ -220,7 +220,10 @@ fn exhaustive_journal_sequences() {
                     }
                 }
             } else if matches!(action, Action::External) {
-                external_since_write = true;
+                external_since_write |= model
+                    .journal
+                    .as_ref()
+                    .is_some_and(|(_, after)| model.text == *after);
                 previous_undo_succeeded = false;
             } else {
                 external_since_write = false;
@@ -258,7 +261,7 @@ fn exhaustive_journal_sequences() {
 
 #[test]
 fn counted_random_journal_sequences() {
-    use proptest::test_runner::{Config, RngSeed, TestRunner};
+    use proptest::test_runner::{Config, RngAlgorithm, RngSeed, TestRunner};
     use std::cell::RefCell;
 
     const CASES: u32 = 256;
@@ -272,13 +275,17 @@ fn counted_random_journal_sequences() {
         refusals: usize,
     }
 
-    let counts = RefCell::new(Counts::default());
+    let cases = RefCell::new(Vec::new());
     let config = Config {
         cases: CASES,
         rng_seed: RngSeed::Fixed(SEED),
-        failure_persistence: Some(Box::new(proptest::test_runner::FileFailurePersistence::Direct(concat!(
-            env!("CARGO_MANIFEST_DIR"), "/proptest-regressions/journal_counted_state_machine.txt"
-        )))),
+        rng_algorithm: RngAlgorithm::ChaCha,
+        failure_persistence: Some(Box::new(
+            proptest::test_runner::FileFailurePersistence::Direct(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/proptest-regressions/journal_counted_state_machine.txt"
+            )),
+        )),
         ..Config::default()
     };
     let mut runner = TestRunner::new(config.clone());
@@ -310,7 +317,10 @@ fn counted_random_journal_sequences() {
                             }
                         }
                         Action::External => {
-                            external_since_write = true;
+                            external_since_write |= model
+                                .journal
+                                .as_ref()
+                                .is_some_and(|(_, after)| model.text == *after);
                             successful_undo = false;
                         }
                         _ => {
@@ -321,21 +331,28 @@ fn counted_random_journal_sequences() {
                     model.step(*action);
                 }
                 JournalMachine::test_sequential(config.clone(), initial, transitions, seen);
-                let mut total = counts.borrow_mut();
-                total.sequences += 1;
-                total.success += case.success;
-                total.double += case.double;
-                total.external += case.external;
-                total.refusals += case.refusals;
+                cases.borrow_mut().push(case);
                 Ok(())
             },
         )
         .expect("generated journal sequences");
-    let counts = counts.into_inner();
-    assert!(counts.sequences >= CASES as usize);
+    // Proptest replays persisted failures before generating the configured cases.
+    let cases = cases.into_inner();
+    let replayed = cases
+        .len()
+        .checked_sub(CASES as usize)
+        .expect("generated cases");
+    let mut counts = Counts::default();
+    for case in &cases[replayed..] {
+        counts.sequences += 1;
+        counts.success += case.success;
+        counts.double += case.double;
+        counts.external += case.external;
+        counts.refusals += case.refusals;
+    }
     assert!(counts.success > 0 && counts.double > 0 && counts.external > 0 && counts.refusals > 0);
     eprintln!(
-        "seed {SEED}, {} sequences: {} successful undo, {} double undo refusals, {} external edit refusals, {} total refusals",
+        "ChaCha seed {SEED}, {} generated sequences, {replayed} replayed: {} successful undo, {} double undo refusals, {} external edit refusals, {} total refusals",
         counts.sequences, counts.success, counts.double, counts.external, counts.refusals
     );
 }
