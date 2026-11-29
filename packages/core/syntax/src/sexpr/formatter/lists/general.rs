@@ -70,7 +70,7 @@ impl Formatter {
                         }
                     } else {
                         let element_column = match style {
-                            Some(ListStyle::SchemeBody {
+                            Some(ListStyle::DistinguishedBody {
                                 first_arg_offset: offset,
                                 ..
                             }) => base_column.saturating_add(offset),
@@ -82,15 +82,15 @@ impl Formatter {
                 }
                 _ => {
                     let element_column = match style {
-                        Some(ListStyle::SchemeBody {
+                        Some(ListStyle::DistinguishedBody {
                             distinguished_args: 0,
                             ..
                         }) => first_arg_column.unwrap_or_else(|| self.add_indent(base_column)),
-                        Some(ListStyle::SchemeBody {
+                        Some(ListStyle::DistinguishedBody {
                             distinguished_args: prefix,
                             ..
                         }) if position > prefix => self.add_indent(base_column),
-                        Some(ListStyle::SchemeBody {
+                        Some(ListStyle::DistinguishedBody {
                             first_arg_offset: 4,
                             ..
                         }) => base_column.saturating_add(4),

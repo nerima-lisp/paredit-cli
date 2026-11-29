@@ -52,7 +52,7 @@ pub(super) enum ListStyle {
     /// the clauses and stay on the head line.
     ClojurePairClauses(usize),
     /// A body form that retains general-list line breaking.
-    SchemeBody {
+    DistinguishedBody {
         /// Number of arguments preceding the body.
         distinguished_args: usize,
         /// Offset from the opening delimiter when the first argument breaks.
@@ -63,7 +63,7 @@ pub(super) enum ListStyle {
 
 impl ListStyle {
     pub(super) const fn can_compact(self) -> bool {
-        matches!(self, Self::General | Self::SchemeBody { .. })
+        matches!(self, Self::General | Self::DistinguishedBody { .. })
     }
 }
 
@@ -213,7 +213,9 @@ impl Formatter {
             | "cl-etypecase" => ListStyle::CaseClauses,
             "cl-loop" => ListStyle::Loop(9, false),
             "throw" => ListStyle::General,
-            "ignore-errors" | "eval-when-compile" | "with-no-warnings" => Self::scheme_body(0, 2),
+            "ignore-errors" | "eval-when-compile" | "with-no-warnings" => {
+                Self::distinguished_body(0, 2)
+            }
             "cl-block"
             | "cl-return-from"
             | "cl-dolist"
@@ -225,11 +227,11 @@ impl Formatter {
             | "with-suppressed-warnings"
             | "let-alist"
             | "cl-defstruct"
-            | "def-edebug-elem-spec" => Self::scheme_body(1, 4),
+            | "def-edebug-elem-spec" => Self::distinguished_body(1, 4),
             "use-package"
             | "pcase-lambda"
             | "define-button-type"
-            | "define-obsolete-function-alias" => Self::scheme_body(1, 2),
+            | "define-obsolete-function-alias" => Self::distinguished_body(1, 2),
             "cl-destructuring-bind"
             | "cl-callf"
             | "cl-define-compiler-macro"
@@ -244,9 +246,9 @@ impl Formatter {
             | "cl-do"
             | "named-let"
             | "seq-let"
-            | "map-let" => Self::scheme_body(2, 4),
-            "macroexp-let2" | "cl-callf2" => Self::scheme_body(3, 4),
-            "defface" => Self::scheme_body(1, 2),
+            | "map-let" => Self::distinguished_body(2, 4),
+            "macroexp-let2" | "cl-callf2" => Self::distinguished_body(3, 4),
+            "defface" => Self::distinguished_body(1, 2),
             _ => Self::common_lisp_style_for_head(head),
         }
     }
@@ -254,7 +256,7 @@ impl Formatter {
     fn scheme_style_for_head(head: &str) -> ListStyle {
         match head {
             "cond" => ListStyle::CondClauses,
-            "define" | "define-syntax" | "syntax-rules" => Self::scheme_body(1, 2),
+            "define" | "define-syntax" | "syntax-rules" => Self::distinguished_body(1, 2),
             "define-values"
             | "define-record-type"
             | "define-library"
@@ -322,20 +324,20 @@ impl Formatter {
             | "sequence-components"
             | "unassigned?-components"
             | "unbound?-components"
-            | "variable-components" => Self::scheme_body(1, 4),
+            | "variable-components" => Self::distinguished_body(1, 4),
             "syntax-case"
             | "receive"
             | "let-optionals"
             | "let-optionals*"
-            | "syntax-table-define" => Self::scheme_body(2, 4),
-            "dynamic-wind" => Self::scheme_body(3, 4),
+            | "syntax-table-define" => Self::distinguished_body(2, 4),
+            "dynamic-wind" => Self::distinguished_body(3, 4),
             "begin" | "delay" | "sequence" | "match-lambda" | "match-lambda*"
-            | "make-environment" => Self::scheme_body(0, 2),
+            | "make-environment" => Self::distinguished_body(0, 2),
             _ if head.starts_with("def")
                 && head.len() > 3
                 && Self::common_lisp_style_for_head(head) == ListStyle::General =>
             {
-                Self::scheme_body(1, 2)
+                Self::distinguished_body(1, 2)
             }
             _ => Self::common_lisp_style_for_head(head),
         }
@@ -347,11 +349,11 @@ impl Formatter {
             "catch" | "case" | "fn" | "let*" | "letrec" | "unless" | "when"
                 if head != plain_head =>
             {
-                Self::scheme_body(1, 4)
+                Self::distinguished_body(1, 4)
             }
-            "lambda" | "λ" | "lambda/kw" if head != plain_head => Self::scheme_body(1, 2),
-            "do" if head != plain_head => Self::scheme_body(2, 4),
-            "cond" if head != plain_head => Self::scheme_body(0, 2),
+            "lambda" | "λ" | "lambda/kw" if head != plain_head => Self::distinguished_body(1, 2),
+            "do" if head != plain_head => Self::distinguished_body(2, 4),
+            "cond" if head != plain_head => Self::distinguished_body(0, 2),
             "define"
             | "define-syntax"
             | "define-values"
@@ -369,7 +371,7 @@ impl Formatter {
             | "λ"
             | "lambda/kw"
             | "struct"
-            | "unit" => Self::scheme_body(1, 2),
+            | "unit" => Self::distinguished_body(1, 2),
             "begin0"
             | "interface"
             | "letrec-values"
@@ -420,13 +422,13 @@ impl Formatter {
             | "syntax-parameterize"
             | "syntax/loc"
             | "test-case"
-            | "while" => Self::scheme_body(1, 4),
+            | "while" => Self::distinguished_body(1, 4),
             "c-lambda" | "instantiate" | "mixin" | "module" | "module*" | "receive"
-            | "syntax-case" | "unit/sig" => Self::scheme_body(2, 4),
-            "syntax-case*" => Self::scheme_body(3, 4),
+            | "syntax-case" | "unit/sig" => Self::distinguished_body(2, 4),
+            "syntax-case*" => Self::distinguished_body(3, 4),
             "c-declare" | "case-lambda" | "compound-unit/sig" | "delay" | "dynamic-wind"
             | "match-lambda" | "match-lambda*" | "syntax-parser" | "test-begin" => {
-                Self::scheme_body(0, 2)
+                Self::distinguished_body(0, 2)
             }
             // Racket aligns negative-spec distinguished forms. When the first
             // argument breaks, its initial one-column indentation is an Emacs
@@ -438,22 +440,24 @@ impl Formatter {
             | "for*/fold"
             | "for*/foldr"
             | "letrec-syntaxes+values"
-            | "splicing-letrec-syntaxes+values" => Self::scheme_body(2, 1),
-            "for" | "for*" => Self::scheme_body(1, 1),
-            _ if head.starts_with("for/") || head.starts_with("for*/") => Self::scheme_body(1, 1),
+            | "splicing-letrec-syntaxes+values" => Self::distinguished_body(2, 1),
+            "for" | "for*" => Self::distinguished_body(1, 1),
+            _ if head.starts_with("for/") || head.starts_with("for*/") => {
+                Self::distinguished_body(1, 1)
+            }
             _ if (head.starts_with("def")
                 || head.starts_with("with-")
                 || head.starts_with("begin"))
                 && Self::common_lisp_style_for_head(head) == ListStyle::General =>
             {
-                Self::scheme_body(if head.starts_with("begin") { 0 } else { 1 }, 2)
+                Self::distinguished_body(if head.starts_with("begin") { 0 } else { 1 }, 2)
             }
             _ => Self::common_lisp_style_for_head(head),
         }
     }
 
-    const fn scheme_body(distinguished_args: usize, first_arg_offset: usize) -> ListStyle {
-        ListStyle::SchemeBody {
+    const fn distinguished_body(distinguished_args: usize, first_arg_offset: usize) -> ListStyle {
+        ListStyle::DistinguishedBody {
             distinguished_args,
             first_arg_offset,
         }
@@ -493,7 +497,7 @@ impl Formatter {
             _ => {}
         }
         match head.map(|head| self.style_for_head(head)) {
-            Some(ListStyle::SchemeBody {
+            Some(ListStyle::DistinguishedBody {
                 distinguished_args,
                 first_arg_offset,
             }) => {
