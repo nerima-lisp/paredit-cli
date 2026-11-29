@@ -67,9 +67,10 @@ impl Formatter {
                         }
                     } else {
                         let element_column = match style {
-                            Some(ListStyle::SchemeBody(_, offset)) => {
-                                base_column.saturating_add(offset)
-                            }
+                            Some(ListStyle::SchemeBody {
+                                first_arg_offset: offset,
+                                ..
+                            }) => base_column.saturating_add(offset),
                             _ => base_column.saturating_add(1),
                         };
                         Self::break_to_column(element_column, output);
@@ -78,9 +79,18 @@ impl Formatter {
                 }
                 _ => {
                     let element_column = match style {
-                        Some(ListStyle::SchemeBody(prefix, _)) if position > prefix => {
-                            self.add_indent(base_column)
-                        }
+                        Some(ListStyle::SchemeBody {
+                            distinguished_args: 0,
+                            ..
+                        }) => first_arg_column.unwrap_or_else(|| self.add_indent(base_column)),
+                        Some(ListStyle::SchemeBody {
+                            distinguished_args: prefix,
+                            ..
+                        }) if position > prefix => self.add_indent(base_column),
+                        Some(ListStyle::SchemeBody {
+                            first_arg_offset: 4,
+                            ..
+                        }) => base_column.saturating_add(4),
                         _ => first_arg_column.unwrap_or(base_column.saturating_add(1)),
                     };
                     Self::break_to_column(element_column, output);

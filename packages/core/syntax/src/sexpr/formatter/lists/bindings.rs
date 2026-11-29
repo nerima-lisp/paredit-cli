@@ -1,4 +1,3 @@
-use crate::dialect::Dialect;
 use crate::sexpr::formatter::Formatter;
 use crate::sexpr::tree::{NodeKind, SyntaxTree};
 use crate::sexpr::types::NodeId;
@@ -19,8 +18,9 @@ impl Formatter {
         }
         let base_column = Self::last_line_width(output);
         let body_column = self.add_indent(base_column);
-        let named_let = matches!(self.dialect, Dialect::Scheme | Dialect::Racket)
-            && self.head_text(tree, node_id) == Some("let")
+        let named_let = self
+            .head_text(tree, node_id)
+            .is_some_and(|head| self.uses_named_let_indent(head))
             && node
                 .children
                 .get(1)

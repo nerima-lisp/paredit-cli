@@ -976,7 +976,7 @@ impl Formatter {
                                 tree, node_id, depth, prefix_len, output,
                             );
                         }
-                        ListStyle::General | ListStyle::SchemeBody(..) => {
+                        ListStyle::General | ListStyle::SchemeBody { .. } => {
                             self.format_general_list(tree, node_id, depth, output);
                         }
                     }
@@ -1182,7 +1182,7 @@ impl Formatter {
             return self.max_width;
         };
         let style = match self.style_for_head(head) {
-            ListStyle::SchemeBody(..) => ListStyle::General,
+            ListStyle::SchemeBody { .. } => ListStyle::General,
             style => style,
         };
         // Reverse search, matching `Formatter::style_for_head`: per this
