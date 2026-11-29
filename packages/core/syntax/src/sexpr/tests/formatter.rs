@@ -2861,6 +2861,54 @@ fn clojure_hy_fennel_indentation_matches_emacs() {
             include_str!("fixtures/indent/clojure-letfn-bindings.in"),
             include_str!("fixtures/indent/clojure-letfn-bindings.emacs"),
         ),
+        (
+            Dialect::Hy,
+            "hy-cond-nested",
+            include_str!("fixtures/indent/hy-cond-nested.in"),
+            include_str!("fixtures/indent/hy-cond-nested.emacs"),
+        ),
+        (
+            Dialect::Hy,
+            "hy-defn-general",
+            include_str!("fixtures/indent/hy-defn-general.in"),
+            include_str!("fixtures/indent/hy-defn-general.emacs"),
+        ),
+        (
+            Dialect::Hy,
+            "hy-except-body",
+            include_str!("fixtures/indent/hy-except-body.in"),
+            include_str!("fixtures/indent/hy-except-body.emacs"),
+        ),
+        (
+            Dialect::Hy,
+            "hy-fn-lambda",
+            include_str!("fixtures/indent/hy-fn-lambda.in"),
+            include_str!("fixtures/indent/hy-fn-lambda.emacs"),
+        ),
+        (
+            Dialect::Hy,
+            "hy-for-binding",
+            include_str!("fixtures/indent/hy-for-binding.in"),
+            include_str!("fixtures/indent/hy-for-binding.emacs"),
+        ),
+        (
+            Dialect::Hy,
+            "hy-while-body",
+            include_str!("fixtures/indent/hy-while-body.in"),
+            include_str!("fixtures/indent/hy-while-body.emacs"),
+        ),
+        (
+            Dialect::Hy,
+            "hy-with-binding",
+            include_str!("fixtures/indent/hy-with-binding.in"),
+            include_str!("fixtures/indent/hy-with-binding.emacs"),
+        ),
+        (
+            Dialect::Hy,
+            "hy-with-fuzzy-name",
+            include_str!("fixtures/indent/hy-with-fuzzy-name.in"),
+            include_str!("fixtures/indent/hy-with-fuzzy-name.emacs"),
+        ),
     ];
     for (dialect, name, input, expected) in cases {
         let tree = SyntaxTree::parse_with_dialect(input, dialect).expect("valid fixture");
@@ -2870,3 +2918,4 @@ fn clojure_hy_fennel_indentation_matches_emacs() {
         assert_eq!(actual, expected, "{name}");
     }
 }
+

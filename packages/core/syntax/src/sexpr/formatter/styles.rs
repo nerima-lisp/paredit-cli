@@ -1,3 +1,5 @@
+mod hy;
+
 use super::Formatter;
 use crate::clojure::{ClojureIndentStyle, clojure_indent_style_for_head};
 use crate::common_lisp::{CommonLispOperator, normalize_common_lisp_operator_head};
@@ -65,13 +67,14 @@ pub(super) enum ListStyle {
         distinguished_args: usize,
         /// Offset from the opening delimiter when the first argument breaks.
         first_arg_offset: usize,
+        compact: bool,
     },
     General,
 }
 
 impl ListStyle {
     pub(super) const fn can_compact(self) -> bool {
-        matches!(self, Self::General | Self::DistinguishedBody { .. })
+        matches!(self, Self::General | Self::DistinguishedBody { compact: true, .. })
     }
 }
 
@@ -160,6 +163,7 @@ impl Formatter {
         }
         match self.dialect {
             Dialect::Clojure => Self::clojure_style_for_head(head),
+            Dialect::Hy => hy::style(head).unwrap_or_else(|| Self::common_lisp_style_for_head(head)),
             Dialect::EmacsLisp => Self::elisp_style_for_head(head),
             Dialect::Scheme => Self::scheme_style_for_head(head),
             Dialect::Racket => Self::racket_style_for_head(head),
@@ -487,9 +491,18 @@ impl Formatter {
     }
 
     const fn distinguished_body(distinguished_args: usize, first_arg_offset: usize) -> ListStyle {
+        Self::distinguished_body_with_compact(distinguished_args, first_arg_offset, true)
+    }
+
+    const fn distinguished_body_with_compact(
+        distinguished_args: usize,
+        first_arg_offset: usize,
+        compact: bool,
+    ) -> ListStyle {
         ListStyle::DistinguishedBody {
             distinguished_args,
             first_arg_offset,
+            compact,
         }
     }
 
@@ -511,7 +524,7 @@ impl Formatter {
     }
 
     pub(super) const fn body_clause_offset(&self) -> Option<usize> {
-        if matches!(self.dialect, Dialect::EmacsLisp) {
+        if matches!(self.dialect, Dialect::EmacsLisp | Dialect::Hy) {
             Some(1)
         } else {
             None
@@ -520,6 +533,12 @@ impl Formatter {
 
     pub(super) fn body_clause_child_offset(&self, head: Option<&str>, position: usize) -> usize {
         let spec = head.and_then(|head| {
+            if matches!(self.dialect, Dialect::Hy) {
+                if !matches!(self.style_for_head(head), ListStyle::DistinguishedBody { .. }) {
+                    return None;
+                }
+                return hy::indent_spec(head);
+            }
             if matches!(
                 Self::elisp_style_for_head(head),
                 ListStyle::DistinguishedBody { .. }
@@ -542,6 +561,7 @@ impl Formatter {
                 first_arg_offset
             }
             Some(_) => 2,
+            None if matches!(self.dialect, Dialect::Hy) => 2,
             None => 1,
         }
     }
