@@ -94,7 +94,7 @@ impl Formatter {
                 self.format_node(tree, *child, depth + 1, output);
             } else {
                 Self::break_to_column(body_column, output);
-                self.format_body_clause(tree, *child, depth + 1, output);
+                self.format_body_clause(tree, *child, depth + 1, self.body_clause_offset(), output);
             }
         }
 
@@ -122,7 +122,13 @@ impl Formatter {
                 }
                 _ => {
                     Self::break_to_column(body_column, output);
-                    self.format_body_clause(tree, *child, depth + 1, output);
+                    self.format_body_clause(
+                        tree,
+                        *child,
+                        depth + 1,
+                        self.body_clause_offset(),
+                        output,
+                    );
                 }
             }
         }
@@ -135,6 +141,7 @@ impl Formatter {
         tree: &SyntaxTree,
         node_id: NodeId,
         depth: usize,
+        offset: Option<usize>,
         output: &mut String,
     ) {
         let node = tree.node(node_id);
@@ -147,12 +154,22 @@ impl Formatter {
         }
 
         let delimiter = self.list_delimiter(node);
-        let body_column = self.add_indent(Self::last_line_width(output));
+        let base_column = Self::last_line_width(output);
         output.push(delimiter.open());
         for (position, child) in node.children.iter().enumerate() {
             match position {
                 0 => self.format_inline_or_node(tree, *child, depth + 1, output),
                 _ => {
+                    let body_column =
+                        offset.map_or_else(
+                            || self.add_indent(base_column),
+                            |_| {
+                                base_column.saturating_add(self.body_clause_child_offset(
+                                    self.head_text(tree, node_id),
+                                    position,
+                                ))
+                            },
+                        );
                     Self::break_to_column(body_column, output);
                     self.format_node(tree, *child, depth + 1, output);
                 }
@@ -213,7 +230,7 @@ impl Formatter {
                         body_column
                     };
                     Self::break_to_column(column, output);
-                    self.format_body_clause(tree, *child, depth + 1, output);
+                    self.format_body_clause(tree, *child, depth + 1, None, output);
                 }
                 _ => {
                     Self::break_to_column(body_column, output);

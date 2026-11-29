@@ -24,7 +24,7 @@ pub(super) enum ListStyle {
     Prog,
     Declaration,
     PairAssignment,
-    Loop,
+    Loop(usize, bool),
     HeadBody,
     If,
     ElispIf,
@@ -209,8 +209,44 @@ impl Formatter {
             | "prog2" => ListStyle::OneArgumentBody,
             "condition-case" | "condition-case-unless-debug" => ListStyle::ConditionCase,
             "if" | "if-let" | "if-let*" => ListStyle::ElispIf,
-            "pcase" => ListStyle::CaseClauses,
-            "cl-loop" => ListStyle::Loop,
+            "pcase" | "pcase-exhaustive" | "cl-case" | "cl-ecase" | "cl-typecase"
+            | "cl-etypecase" => ListStyle::CaseClauses,
+            "cl-loop" => ListStyle::Loop(9, false),
+            "throw" => ListStyle::General,
+            "ignore-errors" | "eval-when-compile" | "with-no-warnings" => Self::scheme_body(0, 2),
+            "cl-block"
+            | "cl-return-from"
+            | "cl-dolist"
+            | "cl-dotimes"
+            | "cl-once-only"
+            | "cl-letf"
+            | "seq-doseq"
+            | "eval-after-load"
+            | "with-suppressed-warnings"
+            | "let-alist"
+            | "cl-defstruct"
+            | "def-edebug-elem-spec" => Self::scheme_body(1, 4),
+            "use-package"
+            | "pcase-lambda"
+            | "define-button-type"
+            | "define-obsolete-function-alias" => Self::scheme_body(1, 2),
+            "cl-destructuring-bind"
+            | "cl-callf"
+            | "cl-define-compiler-macro"
+            | "gv-letplace"
+            | "macroexp-let2*"
+            | "defsubst"
+            | "cl-defun"
+            | "cl-defmacro"
+            | "cl-defgeneric"
+            | "pcase-defmacro"
+            | "ert-deftest"
+            | "cl-do"
+            | "named-let"
+            | "seq-let"
+            | "map-let" => Self::scheme_body(2, 4),
+            "macroexp-let2" | "cl-callf2" => Self::scheme_body(3, 4),
+            "defface" => Self::scheme_body(1, 2),
             _ => Self::common_lisp_style_for_head(head),
         }
     }
@@ -436,6 +472,41 @@ impl Formatter {
         }
     }
 
+    pub(super) fn is_symbol_head(&self, head: &str, opaque: bool) -> bool {
+        self.dialect != Dialect::EmacsLisp || (!opaque && !head.starts_with('"'))
+    }
+
+    pub(super) const fn body_clause_offset(&self) -> Option<usize> {
+        if matches!(self.dialect, Dialect::EmacsLisp) {
+            Some(1)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn body_clause_child_offset(&self, head: Option<&str>, position: usize) -> usize {
+        match head {
+            Some("if") if position <= 2 => return 4,
+            Some("if") => return 2,
+            Some("when" | "unless" | "let") if position == 1 => return 4,
+            Some("when" | "unless" | "let" | "save-excursion") => return 2,
+            _ => {}
+        }
+        match head.map(|head| self.style_for_head(head)) {
+            Some(ListStyle::SchemeBody {
+                distinguished_args,
+                first_arg_offset,
+            }) => {
+                if position <= distinguished_args {
+                    first_arg_offset
+                } else {
+                    2
+                }
+            }
+            _ => 1,
+        }
+    }
+
     pub(super) const fn do_end_has_extra_indent(&self) -> bool {
         matches!(self.dialect, Dialect::Scheme | Dialect::Racket)
     }
@@ -483,7 +554,7 @@ impl Formatter {
                 operator if operator.is_clause_binding() => return ListStyle::ClauseForm,
                 operator if operator.is_do_binding() => return ListStyle::Do,
                 operator if operator.is_prog_binding() => return ListStyle::Prog,
-                CommonLispOperator::Loop => return ListStyle::Loop,
+                CommonLispOperator::Loop => return ListStyle::Loop(6, true),
                 _ => {}
             }
         }

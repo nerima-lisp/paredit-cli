@@ -26,10 +26,13 @@ impl Formatter {
         // delimiter — the same fallback `reindent.rs` uses.
         let mut first_arg_column: Option<usize> = None;
         let mut head_line_count: Option<usize> = None;
-        let has_symbol_head = node
-            .children
-            .first()
-            .is_some_and(|child| tree.node(*child).kind == NodeKind::Atom);
+        let has_symbol_head = node.children.first().is_some_and(|child| {
+            tree.node(*child).kind == NodeKind::Atom
+                && self.is_symbol_head(
+                    tree.node(*child).span.slice(&tree.source),
+                    self.is_opaque_reader_form(tree.node(*child)),
+                )
+        });
 
         for (position, child) in node.children.iter().enumerate() {
             match position {
