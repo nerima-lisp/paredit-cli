@@ -1,0 +1,1 @@
+(do ((i 0 (+ i 1)) (sum 0 (+ sum (vector-ref vec i)))) ((= i (vector-length vec)) sum) (display i) (newline))
