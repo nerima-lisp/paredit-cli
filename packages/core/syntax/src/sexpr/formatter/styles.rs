@@ -1,3 +1,4 @@
+mod fennel;
 mod hy;
 
 use super::Formatter;
@@ -164,6 +165,9 @@ impl Formatter {
         match self.dialect {
             Dialect::Clojure => Self::clojure_style_for_head(head),
             Dialect::Hy => hy::style(head).unwrap_or_else(|| Self::common_lisp_style_for_head(head)),
+            Dialect::Fennel => {
+                fennel::style(head).unwrap_or_else(|| Self::common_lisp_style_for_head(head))
+            }
             Dialect::EmacsLisp => Self::elisp_style_for_head(head),
             Dialect::Scheme => Self::scheme_style_for_head(head),
             Dialect::Racket => Self::racket_style_for_head(head),
@@ -512,7 +516,7 @@ impl Formatter {
     }
 
     pub(super) const fn cond_clause_offset(&self) -> Option<usize> {
-        if matches!(self.dialect, Dialect::EmacsLisp | Dialect::Scheme) {
+        if matches!(self.dialect, Dialect::EmacsLisp | Dialect::Scheme | Dialect::Fennel) {
             Some(1)
         } else {
             None
@@ -524,7 +528,7 @@ impl Formatter {
     }
 
     pub(super) const fn body_clause_offset(&self) -> Option<usize> {
-        if matches!(self.dialect, Dialect::EmacsLisp | Dialect::Hy) {
+        if matches!(self.dialect, Dialect::EmacsLisp | Dialect::Hy | Dialect::Fennel) {
             Some(1)
         } else {
             None
@@ -533,11 +537,18 @@ impl Formatter {
 
     pub(super) fn body_clause_child_offset(&self, head: Option<&str>, position: usize) -> usize {
         let spec = head.and_then(|head| {
-            if matches!(self.dialect, Dialect::Hy) {
-                if !matches!(self.style_for_head(head), ListStyle::DistinguishedBody { .. }) {
-                    return None;
+            match self.dialect {
+                Dialect::Hy | Dialect::Fennel => {
+                    if !matches!(self.style_for_head(head), ListStyle::DistinguishedBody { .. }) {
+                        return None;
+                    }
+                    return match self.dialect {
+                        Dialect::Hy => hy::indent_spec(head),
+                        Dialect::Fennel => fennel::indent_spec(head),
+                        _ => None,
+                    };
                 }
-                return hy::indent_spec(head);
+                _ => {}
             }
             if matches!(
                 Self::elisp_style_for_head(head),

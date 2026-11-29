@@ -2862,6 +2862,78 @@ fn clojure_hy_fennel_indentation_matches_emacs() {
             include_str!("fixtures/indent/clojure-letfn-bindings.emacs"),
         ),
         (
+            Dialect::Fennel,
+            "fennel-accumulate-body",
+            include_str!("fixtures/indent/fennel-accumulate-body.in"),
+            include_str!("fixtures/indent/fennel-accumulate-body.emacs"),
+        ),
+        (
+            Dialect::Fennel,
+            "fennel-case-clauses",
+            include_str!("fixtures/indent/fennel-case-clauses.in"),
+            include_str!("fixtures/indent/fennel-case-clauses.emacs"),
+        ),
+        (
+            Dialect::Fennel,
+            "fennel-cond-nested",
+            include_str!("fixtures/indent/fennel-cond-nested.in"),
+            include_str!("fixtures/indent/fennel-cond-nested.emacs"),
+        ),
+        (
+            Dialect::Fennel,
+            "fennel-doto-body",
+            include_str!("fixtures/indent/fennel-doto-body.in"),
+            include_str!("fixtures/indent/fennel-doto-body.emacs"),
+        ),
+        (
+            Dialect::Fennel,
+            "fennel-each-binding",
+            include_str!("fixtures/indent/fennel-each-binding.in"),
+            include_str!("fixtures/indent/fennel-each-binding.emacs"),
+        ),
+        (
+            Dialect::Fennel,
+            "fennel-fn-defun",
+            include_str!("fixtures/indent/fennel-fn-defun.in"),
+            include_str!("fixtures/indent/fennel-fn-defun.emacs"),
+        ),
+        (
+            Dialect::Fennel,
+            "fennel-for-binding",
+            include_str!("fixtures/indent/fennel-for-binding.in"),
+            include_str!("fixtures/indent/fennel-for-binding.emacs"),
+        ),
+        (
+            Dialect::Fennel,
+            "fennel-icollect-body",
+            include_str!("fixtures/indent/fennel-icollect-body.in"),
+            include_str!("fixtures/indent/fennel-icollect-body.emacs"),
+        ),
+        (
+            Dialect::Fennel,
+            "fennel-macro-defun",
+            include_str!("fixtures/indent/fennel-macro-defun.in"),
+            include_str!("fixtures/indent/fennel-macro-defun.emacs"),
+        ),
+        (
+            Dialect::Fennel,
+            "fennel-match-clauses",
+            include_str!("fixtures/indent/fennel-match-clauses.in"),
+            include_str!("fixtures/indent/fennel-match-clauses.emacs"),
+        ),
+        (
+            Dialect::Fennel,
+            "fennel-while-body",
+            include_str!("fixtures/indent/fennel-while-body.in"),
+            include_str!("fixtures/indent/fennel-while-body.emacs"),
+        ),
+        (
+            Dialect::Fennel,
+            "fennel-with-open-body",
+            include_str!("fixtures/indent/fennel-with-open-body.in"),
+            include_str!("fixtures/indent/fennel-with-open-body.emacs"),
+        ),
+        (
             Dialect::Hy,
             "hy-cond-nested",
             include_str!("fixtures/indent/hy-cond-nested.in"),
@@ -2919,3 +2991,25 @@ fn clojure_hy_fennel_indentation_matches_emacs() {
     }
 }
 
+#[test]
+fn nested_cond_clause_honors_indent_override() {
+    for (dialect, input, expected) in [
+        (
+            Dialect::Hy,
+            include_str!("fixtures/indent/hy-cond-nested.in"),
+            "(cond\n  (for\n    [x xs]\n    (foo x)\n    (bar x))\n  True\n  (baz))\n",
+        ),
+        (
+            Dialect::Fennel,
+            include_str!("fixtures/indent/fennel-cond-nested.in"),
+            "(cond\n (for\n  [x 1 3]\n  (foo x)\n  (bar x))\n true\n (baz))\n",
+        ),
+    ] {
+        let tree = SyntaxTree::parse_with_dialect(input, dialect).expect("valid fixture");
+        let actual = Formatter::with_dialect(2, dialect)
+            .with_indent_overrides(&[("for".to_owned(), "general".to_owned())])
+            .expect("valid override")
+            .format(&tree);
+        assert_eq!(actual, expected, "{dialect:?}");
+    }
+}
