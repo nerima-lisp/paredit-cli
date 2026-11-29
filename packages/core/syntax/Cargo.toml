@@ -20,6 +20,7 @@ unicode-width.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
+paredit-dev-test-support = { path = "../../dev/test-support" }
 
 # Mandatory. Without it this package silently opts out of the workspace lint
 # table, including `unsafe_code = "deny"`, with no error of any kind.

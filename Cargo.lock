@@ -823,6 +823,7 @@ dependencies = [
 name = "paredit-core-syntax"
 version = "1.6.3"
 dependencies = [
+ "paredit-dev-test-support",
  "proptest",
  "thiserror",
  "unicode-width",
