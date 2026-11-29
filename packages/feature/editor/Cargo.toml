@@ -9,5 +9,9 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[dev-dependencies]
+paredit-dev-test-support = { path = "../../dev/test-support" }
+proptest.workspace = true
+
 [lints]
 workspace = true

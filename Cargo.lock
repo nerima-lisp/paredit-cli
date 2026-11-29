@@ -917,6 +917,10 @@ dependencies = [
 [[package]]
 name = "paredit-feature-editor"
 version = "1.7.1"
+dependencies = [
+ "paredit-dev-test-support",
+ "proptest",
+]
 
 [[package]]
 name = "paredit-feature-emacs-lisp"
