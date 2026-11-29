@@ -168,7 +168,7 @@ paredit-feature-generate = { path = "packages/feature/generate" }
 paredit-feature-data-report = { path = "packages/feature/data-report" }
 paredit-feature-schema-check = { path = "packages/feature/schema-check" }
 blake3 = "1.8"
-cap-std = "4.0"
+cap-std = "4.0.3"
 clap = { version = "4.6", features = ["derive"] }
 clap_complete = "4.5"
 libc = "0.2"
@@ -253,7 +253,7 @@ repository = "https://github.com/nerima-lisp/paredit-cli"
 # apart. Verify with `cargo tree --duplicates` when adding one.
 [workspace.dependencies]
 blake3 = "1.8"
-cap-std = "4.0"
+cap-std = "4.0.3"
 clap = { version = "4.6", features = ["derive"] }
 clap_complete = "4.5"
 encoding_rs = "0.8"
