@@ -46,6 +46,7 @@ pub(super) enum ListStyle {
     ClojureDefinition,
     /// `(fn [params]` or `(fn name [params]` with the body indented below.
     ClojureFunction,
+    ClojureLetfn,
     /// The head plus this many children share the head line and every remaining
     /// child is indented one per line.
     ///
@@ -180,6 +181,7 @@ impl Formatter {
             // binding list: the vector stays on the head line with one
             // name/value pair per line, and the body is indented below it.
             ClojureIndentStyle::BindingVector => ListStyle::Binding,
+            ClojureIndentStyle::LocalFunctions => ListStyle::ClojureLetfn,
             ClojureIndentStyle::Threading(prefix) => ListStyle::ClojureThreading(prefix),
             ClojureIndentStyle::PairClauses(prefix) => ListStyle::ClojurePairClauses(prefix),
             ClojureIndentStyle::Body(prefix) => ListStyle::ClojurePrefixBody(prefix),

@@ -973,6 +973,9 @@ impl Formatter {
                         ListStyle::ClojureFunction => {
                             self.format_clojure_function(tree, node_id, depth, output);
                         }
+                        ListStyle::ClojureLetfn => {
+                            self.format_clojure_letfn(tree, node_id, depth, output);
+                        }
                         ListStyle::ClojurePrefixBody(prefix_len) => {
                             self.format_clojure_prefix_body(
                                 tree, node_id, depth, prefix_len, output,

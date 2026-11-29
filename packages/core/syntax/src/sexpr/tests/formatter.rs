@@ -2839,3 +2839,34 @@ fn emacs_lisp_indentation_matches_emacs() {
         assert_eq!(actual, expected, "{name}");
     }
 }
+
+#[test]
+fn clojure_hy_fennel_indentation_matches_emacs() {
+    let cases = [
+        (
+            Dialect::Clojure,
+            "clojure-cond-thread-first",
+            include_str!("fixtures/indent/clojure-cond-thread-first.in"),
+            include_str!("fixtures/indent/clojure-cond-thread-first.emacs"),
+        ),
+        (
+            Dialect::Clojure,
+            "clojure-cond-thread-last",
+            include_str!("fixtures/indent/clojure-cond-thread-last.in"),
+            include_str!("fixtures/indent/clojure-cond-thread-last.emacs"),
+        ),
+        (
+            Dialect::Clojure,
+            "clojure-letfn-bindings",
+            include_str!("fixtures/indent/clojure-letfn-bindings.in"),
+            include_str!("fixtures/indent/clojure-letfn-bindings.emacs"),
+        ),
+    ];
+    for (dialect, name, input, expected) in cases {
+        let tree = SyntaxTree::parse_with_dialect(input, dialect).expect("valid fixture");
+        let actual = Formatter::with_dialect(2, dialect)
+            .with_max_width(80)
+            .format(&tree);
+        assert_eq!(actual, expected, "{name}");
+    }
+}

@@ -3,6 +3,75 @@ use crate::sexpr::tree::{Node, NodeKind, ReaderPrefix, SyntaxTree};
 use crate::sexpr::types::{Delimiter, NodeId};
 
 impl Formatter {
+    pub(in crate::sexpr::formatter) fn format_clojure_letfn(
+        &self,
+        tree: &SyntaxTree,
+        node_id: NodeId,
+        depth: usize,
+        output: &mut String,
+    ) {
+        let node = tree.node(node_id);
+        let delimiter = self.list_delimiter(node);
+        let body_column = self.add_indent(Self::last_line_width(output));
+        output.push(delimiter.open());
+        for (position, child) in node.children.iter().enumerate() {
+            match position {
+                0 => self.format_node(tree, *child, depth + 1, output),
+                1 => {
+                    output.push(' ');
+                    self.format_clojure_letfn_bindings(tree, *child, depth + 1, output);
+                }
+                _ => {
+                    self.break_between_nodes(
+                        tree,
+                        node.children[position - 1],
+                        *child,
+                        body_column,
+                        output,
+                    );
+                    self.format_node(tree, *child, depth + 1, output);
+                }
+            }
+        }
+        output.push(delimiter.close());
+    }
+
+    fn format_clojure_letfn_bindings(
+        &self,
+        tree: &SyntaxTree,
+        node_id: NodeId,
+        depth: usize,
+        output: &mut String,
+    ) {
+        let node = tree.node(node_id);
+        if node.kind != NodeKind::List
+            || node.children.is_empty()
+            || Self::carries_reader_prefix(node)
+        {
+            self.format_inline_or_node(tree, node_id, depth, output);
+            return;
+        }
+        let delimiter = self.list_delimiter(node);
+        let entry_column = Self::last_line_width(output).saturating_add(1);
+        output.push(delimiter.open());
+        let paired = delimiter == Delimiter::Bracket && node.children.len() % 2 == 0;
+        for (position, child) in node.children.iter().enumerate() {
+            if position > 0 {
+                if paired && position % 2 == 1 {
+                    output.push(' ');
+                } else {
+                    Self::break_to_column(entry_column, output);
+                }
+            }
+            if let Some(inline) = self.compact_node(tree, *child, Self::last_line_width(output)) {
+                output.push_str(&inline);
+            } else {
+                self.format_local_callable_binding(tree, *child, depth + 1, output);
+            }
+        }
+        output.push(delimiter.close());
+    }
+
     /// Formats `defn`, `defn-`, and `defmacro`.
     ///
     /// `(defn name [params]` keeps the parameter vector on the head line. When

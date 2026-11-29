@@ -20,10 +20,12 @@ pub enum ClojureIndentStyle {
     /// `(let [bindings]` on the head line with one binding pair per line inside
     /// the vector, then body forms indented.
     BindingVector,
+    /// Local function specifications inside a binding vector.
+    LocalFunctions,
     /// `(-> value` on the head line, then one threading step per line.
     ///
     /// The payload is how many children share the head line, which is 2 for
-    /// `as->` (the value and the name) and 1 for every other threading macro.
+    /// `as->` (the value and the name) and 1 for the remaining forms.
     Threading(usize),
     /// One test/result pair per line.
     ///
@@ -47,8 +49,8 @@ impl ClojureOperator {
             Self::Defn | Self::DefnPrivate | Self::Defmacro => ClojureIndentStyle::Definition,
             Self::Fn => ClojureIndentStyle::Function,
 
+            Self::Letfn => ClojureIndentStyle::LocalFunctions,
             Self::Let
-            | Self::Letfn
             | Self::Loop
             | Self::Binding
             | Self::WithLocalVars
@@ -66,9 +68,8 @@ impl ClojureOperator {
             Self::Thread
             | Self::ThreadLast
             | Self::SomeThread
-            | Self::SomeThreadLast
-            | Self::CondThread
-            | Self::CondThreadLast => ClojureIndentStyle::Threading(1),
+            | Self::SomeThreadLast => ClojureIndentStyle::Threading(1),
+            Self::CondThread | Self::CondThreadLast => ClojureIndentStyle::Body(1),
             // `(as-> value name step ...)` keeps the rebinding name with the
             // value, so the steps below it line up the same way as `->`.
             Self::AsThread => ClojureIndentStyle::Threading(2),
