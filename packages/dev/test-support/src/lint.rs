@@ -93,6 +93,89 @@ pub fn run_catalog(
     .expect("lint pass")
 }
 
+/// Builds the shared lint corpus from named golden examples and rule fixtures.
+#[must_use]
+pub fn lint_corpus(
+    catalog: paredit_core_lint_engine::rule::RuleCatalog,
+    broad: &str,
+    emacs: &str,
+) -> crate::seeds::SeedCorpus {
+    use paredit_core_syntax::dialect::Dialect;
+    let mut corpus = crate::seeds::SeedCorpus::builtin()
+        .with(Dialect::CommonLisp, "lint-golden-common-lisp", broad)
+        .with(Dialect::EmacsLisp, "lint-golden-emacs-lisp", emacs);
+    for line in broad.lines() {
+        let Some((source, label)) = line.rsplit_once(';') else {
+            continue;
+        };
+        let source = source.trim();
+        let Some(rule) = label.split_whitespace().next() else {
+            continue;
+        };
+        if source.is_empty() || !catalog.names().any(|name| name == rule) {
+            continue;
+        }
+        corpus = corpus.with(Dialect::CommonLisp, rule, source);
+    }
+    for (dialect, rule, source) in [
+        (
+            Dialect::CommonLisp,
+            "unnecessary-copy",
+            "(length (copy-list xs))",
+        ),
+        (
+            Dialect::CommonLisp,
+            "copy-before-destructive",
+            "(nreverse (copy-list xs))",
+        ),
+        (Dialect::CommonLisp, "ascii-code-char", "(code-char 65)"),
+        (
+            Dialect::CommonLisp,
+            "leftover-break-call",
+            "(defun f ()\n  (break)\n  (+ 1 2))",
+        ),
+        (Dialect::EmacsLisp, "elisp-quoted-lambda", "'(lambda (n) n)"),
+        (
+            Dialect::Scheme,
+            "scheme-begin-single-form",
+            "(begin (display x))",
+        ),
+        (
+            Dialect::Scheme,
+            "scheme-let-star-independent-bindings",
+            "(let* ((x 1) (y 2)) (+ x y))",
+        ),
+        (
+            Dialect::Scheme,
+            "scheme-memq-assq-literal-key",
+            "(memq 101 '(100 101 102))",
+        ),
+        (
+            Dialect::Scheme,
+            "scheme-named-let-never-recurs",
+            "(let loop ((i 0)) (display i))",
+        ),
+        (
+            Dialect::Racket,
+            "racket-begin0-single-form",
+            "(begin0 (compute))",
+        ),
+        (
+            Dialect::Racket,
+            "racket-case-lambda-single-clause",
+            "(case-lambda [(x) (* x 2)])",
+        ),
+        (
+            Dialect::Carp,
+            "carp-deprecated-thread-macro",
+            "(=> state (update-pos) (draw))",
+        ),
+    ] {
+        corpus = corpus.with(dialect, rule, source);
+    }
+    corpus
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

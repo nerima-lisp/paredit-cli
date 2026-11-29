@@ -661,6 +661,7 @@ dependencies = [
  "paredit-core-semantics",
  "paredit-core-syntax",
  "paredit-core-workspace",
+ "paredit-dev-test-support",
  "paredit-feature-binding",
  "paredit-feature-change-summary",
  "paredit-feature-code-metrics",
