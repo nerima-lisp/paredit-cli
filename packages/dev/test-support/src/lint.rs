@@ -25,44 +25,59 @@ pub fn run_rule_fixed(
     entries: &'static [paredit_core_lint_engine::rule::RuleEntry],
     source: &str,
 ) -> Vec<(String, String)> {
-    use paredit_core_lint_engine::engine::{build_head_index, collect_lint_outcomes};
-    use paredit_core_lint_engine::policy::RuleSelection;
+    use paredit_core_lint_engine::engine::build_head_index;
     use paredit_core_lint_engine::rule::RuleCatalog;
     use paredit_core_syntax::dialect::Dialect;
 
     let catalog = RuleCatalog::new(entries);
     let index = build_head_index(catalog);
-    let tree = SyntaxTree::parse_with_dialect(source, Dialect::CommonLisp).expect("parse");
-    collect_lint_outcomes(
-        catalog,
-        &index,
-        std::path::Path::new("app.lisp"),
-        Dialect::CommonLisp,
-        &tree,
-        source,
-        RuleSelection::All,
-    )
-    .expect("lint pass")
-    .into_iter()
-    .map(|outcome| {
-        let (finding, fix) = outcome.into_parts();
-        let mut fixed = source.to_owned();
-        if let Some(fix) = fix {
-            // Highest offset first, so an earlier edit's span stays valid.
-            let mut edits: Vec<_> = fix.replacements().collect();
-            edits.sort_by_key(|edit| std::cmp::Reverse(edit.span().start().get()));
-            for edit in edits {
-                fixed.replace_range(
-                    edit.span().start().get()..edit.span().end().get(),
-                    edit.text(),
-                );
-            }
-        }
-        (finding.message, fixed)
-    })
-    .collect()
+    run_catalog_fixed(catalog, &index, Dialect::CommonLisp, source)
+        .into_iter()
+        .map(|(finding, fix)| {
+            (
+                finding.message,
+                fix.map_or_else(|| source.to_owned(), |(_, fixed)| fixed),
+            )
+        })
+        .collect()
 }
 
+/// Runs a catalogue in a dialect and applies each finding's fix independently.
+///
+/// # Panics
+///
+/// Panics if parsing or linting fails, or a fix has invalid byte spans.
+#[must_use]
+pub fn run_catalog_fixed(
+    catalog: paredit_core_lint_engine::rule::RuleCatalog,
+    index: &paredit_core_lint_engine::engine::HeadIndex,
+    dialect: paredit_core_syntax::dialect::Dialect,
+    source: &str,
+) -> Vec<(
+    paredit_core_lint_engine::model::LintFinding,
+    Option<(Vec<(paredit_core_syntax::sexpr::ByteSpan, String)>, String)>,
+)> {
+    run_catalog(catalog, index, dialect, source)
+        .into_iter()
+        .map(|outcome| {
+            let (finding, fix) = outcome.into_parts();
+            let fixed = fix.map(|fix| {
+                let edits: Vec<_> = fix
+                    .replacements()
+                    .map(|edit| (edit.span(), edit.text().to_owned()))
+                    .collect();
+                let mut ordered = edits.clone();
+                ordered.sort_by_key(|(span, _)| std::cmp::Reverse(span.start().get()));
+                let mut fixed = source.to_owned();
+                for (span, text) in ordered {
+                    fixed.replace_range(span.as_range(), &text);
+                }
+                (edits, fixed)
+            });
+            (finding, fixed)
+        })
+        .collect()
+}
 /// Runs a catalogue through the engine in the chosen dialect, retaining the
 /// original findings and fix spans for property tests. The index must be built
 /// from the same catalogue and can be reused across generated inputs.
@@ -91,89 +106,6 @@ pub fn run_catalog(
         RuleSelection::All,
     )
     .expect("lint pass")
-}
-
-/// Builds the shared lint corpus from named golden examples and rule fixtures.
-#[must_use]
-pub fn lint_corpus(
-    catalog: paredit_core_lint_engine::rule::RuleCatalog,
-    broad: &str,
-    emacs: &str,
-) -> crate::seeds::SeedCorpus {
-    use paredit_core_syntax::dialect::Dialect;
-    let mut corpus = crate::seeds::SeedCorpus::builtin()
-        .with(Dialect::CommonLisp, "lint-golden-common-lisp", broad)
-        .with(Dialect::EmacsLisp, "lint-golden-emacs-lisp", emacs);
-    for line in broad.lines() {
-        let Some((source, label)) = line.rsplit_once(';') else {
-            continue;
-        };
-        let source = source.trim();
-        let Some(rule) = label.split_whitespace().next() else {
-            continue;
-        };
-        if source.is_empty() || !catalog.names().any(|name| name == rule) {
-            continue;
-        }
-        corpus = corpus.with(Dialect::CommonLisp, rule, source);
-    }
-    for (dialect, rule, source) in [
-        (
-            Dialect::CommonLisp,
-            "unnecessary-copy",
-            "(length (copy-list xs))",
-        ),
-        (
-            Dialect::CommonLisp,
-            "copy-before-destructive",
-            "(nreverse (copy-list xs))",
-        ),
-        (Dialect::CommonLisp, "ascii-code-char", "(code-char 65)"),
-        (
-            Dialect::CommonLisp,
-            "leftover-break-call",
-            "(defun f ()\n  (break)\n  (+ 1 2))",
-        ),
-        (Dialect::EmacsLisp, "elisp-quoted-lambda", "'(lambda (n) n)"),
-        (
-            Dialect::Scheme,
-            "scheme-begin-single-form",
-            "(begin (display x))",
-        ),
-        (
-            Dialect::Scheme,
-            "scheme-let-star-independent-bindings",
-            "(let* ((x 1) (y 2)) (+ x y))",
-        ),
-        (
-            Dialect::Scheme,
-            "scheme-memq-assq-literal-key",
-            "(memq 101 '(100 101 102))",
-        ),
-        (
-            Dialect::Scheme,
-            "scheme-named-let-never-recurs",
-            "(let loop ((i 0)) (display i))",
-        ),
-        (
-            Dialect::Racket,
-            "racket-begin0-single-form",
-            "(begin0 (compute))",
-        ),
-        (
-            Dialect::Racket,
-            "racket-case-lambda-single-clause",
-            "(case-lambda [(x) (* x 2)])",
-        ),
-        (
-            Dialect::Carp,
-            "carp-deprecated-thread-macro",
-            "(=> state (update-pos) (draw))",
-        ),
-    ] {
-        corpus = corpus.with(dialect, rule, source);
-    }
-    corpus
 }
 
 #[cfg(test)]

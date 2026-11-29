@@ -1,19 +1,12 @@
-use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use paredit_cli::lint::{CATALOG, head_index};
-use paredit_core_cli::shared::apply_byte_span_edits;
 use paredit_core_semantics::semantics::value::service::literal_value;
 use paredit_core_syntax::{
     dialect::Dialect,
     sexpr::{ByteSpan, ExpressionKind, ExpressionView, ReaderPrefix, SyntaxTree},
 };
-use paredit_dev_test_support::{
-    enumerate::{Lexicon, enumerate_sexprs},
-    generate::document_strategy,
-    lint::{lint_corpus, run_catalog},
-};
-use proptest::test_runner::{Config, FileFailurePersistence, TestCaseError, TestRunner};
+use paredit_dev_test_support::lint::run_catalog_fixed;
 
 const PREFIX_REMOVAL_RULES: &[(&str, ReaderPrefix, &str, &str)] = &[
     (
@@ -68,20 +61,23 @@ fn views(root: &ExpressionView) -> Vec<&ExpressionView> {
 // reader-prefix property cannot classify those spellings as code escapes.
 fn code_escapes(root: &ExpressionView) -> Vec<ByteSpan> {
     let mut escapes = Vec::new();
-    let mut pending = vec![(root, false)];
-    while let Some((view, inherited_data)) = pending.pop() {
-        let mut data = inherited_data;
+    let mut pending = vec![(root, false, 0_u32)];
+    while let Some((view, inherited_hard, inherited_quasi)) = pending.pop() {
+        let mut hard = inherited_hard;
+        let mut quasi = inherited_quasi;
         let mut escaped = false;
         for prefix in &view.reader_prefixes {
             match prefix {
-                ReaderPrefix::Quote | ReaderPrefix::Quasiquote | ReaderPrefix::Function => {
-                    data = true;
+                ReaderPrefix::Quote | ReaderPrefix::Function => hard = true,
+                ReaderPrefix::Quasiquote => quasi += 1,
+                ReaderPrefix::Unquote | ReaderPrefix::UnquoteSplicing if !hard && quasi > 0 => {
+                    quasi -= 1;
+                    escaped = quasi == 0;
                 }
-                ReaderPrefix::Unquote | ReaderPrefix::UnquoteSplicing | ReaderPrefix::ReadEval
-                    if data =>
-                {
+                ReaderPrefix::ReadEval => {
                     escaped = true;
-                    data = false;
+                    hard = false;
+                    quasi = 0;
                 }
                 _ => {}
             }
@@ -89,7 +85,7 @@ fn code_escapes(root: &ExpressionView) -> Vec<ByteSpan> {
         if escaped {
             escapes.push(view.span);
         }
-        pending.extend(view.children.iter().map(|child| (child, data)));
+        pending.extend(view.children.iter().map(|child| (child, hard, quasi)));
     }
     escapes
 }
@@ -178,10 +174,9 @@ fn check_preservation(
         if view.reader_prefixes.is_empty() {
             continue;
         }
-        if escapes.iter().any(|escape| escape.contains_span(view.span)) {
+        if escapes.iter().any(|escape| *escape == view.span) {
             continue;
         }
-        checked += 1;
         let relevant: Vec<_> = edits
             .iter()
             .filter(|(edit, _)| {
@@ -198,6 +193,32 @@ fn check_preservation(
         {
             continue;
         }
+        if (view.reader_prefixes.as_slice() == [ReaderPrefix::Quasiquote]
+            || (dialect == Dialect::Carp
+                && view.reader_prefixes.as_slice() == [ReaderPrefix::Copy]))
+            && relevant
+                .iter()
+                .all(|(edit, _)| view.span.contains_span(*edit) && !edit.contains_span(view.span))
+        {
+            let shift: isize = ordered
+                .iter()
+                .filter(|(edit, _)| edit.end().get() <= view.span.start().get())
+                .map(|(edit, text)| text.len() as isize - edit.len() as isize)
+                .sum();
+            let start = view
+                .span
+                .start()
+                .get()
+                .checked_add_signed(shift)
+                .ok_or("invalid prefix offset")?;
+            if !after_views.iter().any(|node| {
+                node.span.start().get() == start && node.reader_prefixes == view.reader_prefixes
+            }) {
+                return Err(format!("{rule} removed a reader prefix"));
+            }
+            checked += 1;
+            continue;
+        }
         // The measured exception only permits edits inside the reported expression.
         // Prefixes wholly contained by an edit still receive the normal checks.
         if MEASURED_QUOTED_RULES
@@ -211,6 +232,7 @@ fn check_preservation(
         {
             continue;
         }
+        checked += 1;
         let quoted_argument = view.reader_prefixes.as_slice() == [ReaderPrefix::Quote]
             && QUOTED_ARGUMENT_RULES
                 .iter()
@@ -218,8 +240,46 @@ fn check_preservation(
             && edits.iter().any(|(edit, _)| edit.contains_span(view.span))
             && all_views.iter().any(|parent| {
                 (parent.span == finding || parent.content_span == finding)
-                    && parent.children.iter().any(|child| child.span == view.span)
+                    && parent
+                        .children
+                        .get(2)
+                        .is_some_and(|child| child.span == view.span)
             });
+        if quoted_argument {
+            let parent = all_views
+                .iter()
+                .find(|parent| {
+                    (parent.span == finding || parent.content_span == finding)
+                        && parent
+                            .children
+                            .get(2)
+                            .is_some_and(|child| child.span == view.span)
+                })
+                .unwrap();
+            let object = &source[parent.children[1].span.as_range()];
+            let valid = edits.iter().any(|(span, text)| {
+                if !span.contains_span(view.span) {
+                    return false;
+                }
+                let Ok(tree) = SyntaxTree::parse_with_dialect(text, dialect) else {
+                    return false;
+                };
+                let root = tree.root_view();
+                let Some(call) = root.children.first() else {
+                    return false;
+                };
+                root.children.len() == 1
+                    && call.children.len() == 2
+                    && call.children[0].kind == ExpressionKind::Atom
+                    && call.children[0].reader_prefixes.is_empty()
+                    && &text[call.children[1].span.as_range()] == object
+            });
+            if !valid {
+                return Err(format!(
+                    "{rule} did not preserve its object in a predicate call"
+                ));
+            }
+        }
         let full = &source[view.span.as_range()];
         if new_prefixed.get(full).copied().unwrap_or(0) >= old_prefixed[full] {
             continue;
@@ -285,26 +345,38 @@ fn check_preservation(
     Ok(checked)
 }
 
-fn check_source(dialect: Dialect, source: &str) -> Result<usize, String> {
-    let mut count = 0;
-    for outcome in run_catalog(CATALOG, head_index(), dialect, source) {
-        let (finding, fix) = outcome.into_parts();
-        let Some(fix) = fix else { continue };
-        let edits: Vec<_> = fix
-            .replacements()
-            .map(|edit| (edit.span(), edit.text().to_owned()))
-            .collect();
-        let fixed =
-            apply_byte_span_edits(source, edits.clone()).map_err(|error| error.to_string())?;
-        count += check_preservation(dialect, source, &fixed, finding.rule, finding.span, &edits)
+fn check_one_source(dialect: Dialect, source: &str) -> Result<Vec<&'static str>, String> {
+    let mut checked = Vec::new();
+    for (finding, fix) in run_catalog_fixed(CATALOG, head_index(), dialect, source) {
+        let Some((edits, fixed)) = fix else { continue };
+        let count = check_preservation(dialect, source, &fixed, finding.rule, finding.span, &edits)
             .map_err(|error| {
                 format!(
                     "{} {dialect:?} finding {:?}, edits {edits:?}: {error}",
                     finding.rule, finding.span
                 )
             })?;
+        if count > 0 {
+            checked.push(finding.rule);
+        }
     }
-    Ok(count)
+    Ok(checked)
+}
+
+fn check_source(dialect: Dialect, source: &str) -> Result<Vec<&'static str>, String> {
+    let mut checked = check_one_source(dialect, source)?;
+    let prefix = match dialect {
+        Dialect::CommonLisp | Dialect::Scheme | Dialect::Racket => Some("`"),
+        Dialect::Carp => Some("@"),
+        _ => None,
+    };
+    if let Some(prefix) = prefix {
+        let wrapped = format!("{prefix}(\n{source}\n)");
+        if SyntaxTree::parse_with_dialect(&wrapped, dialect).is_ok() {
+            checked.extend(check_one_source(dialect, &wrapped)?);
+        }
+    }
+    Ok(checked)
 }
 
 #[test]
@@ -492,6 +564,78 @@ fn preservation_controls() {
         )
         .is_err()
     );
+    let template = "`(progn (+ x 1))";
+    let start = template.find("(+ x 1)").unwrap();
+    let edit = ByteSpan::new(
+        ByteOffset::new(start),
+        ByteOffset::new(start + "(+ x 1)".len()),
+    );
+    assert!(
+        check_preservation(
+            Dialect::CommonLisp,
+            template,
+            "`(progn (1+ x))",
+            "one-step-arithmetic",
+            edit,
+            &[(edit, "(1+ x)".to_owned())],
+        )
+        .is_ok()
+    );
+    let whole = span(template.len());
+    assert!(
+        check_preservation(
+            Dialect::CommonLisp,
+            template,
+            "(progn (1+ x))",
+            "one-step-arithmetic",
+            whole,
+            &[(whole, "(progn (1+ x))".to_owned())],
+        )
+        .is_err()
+    );
+    let carp = "@((=> state (draw)))";
+    let start = carp.find("=>").unwrap();
+    let edit = ByteSpan::new(ByteOffset::new(start), ByteOffset::new(start + 2));
+    assert!(
+        check_preservation(
+            Dialect::Carp,
+            carp,
+            "@((-> state (draw)))",
+            "carp-deprecated-thread-macro",
+            edit,
+            &[(edit, "->".to_owned())],
+        )
+        .is_ok()
+    );
+    let whole = span(carp.len());
+    assert!(
+        check_preservation(
+            Dialect::Carp,
+            carp,
+            "((-> state (draw)))",
+            "carp-deprecated-thread-macro",
+            whole,
+            &[(whole, "((-> state (draw)))".to_owned())],
+        )
+        .is_err()
+    );
+    let quoted_value = "(typep '(a b) 'string)";
+    let whole = span(quoted_value.len());
+    assert!(
+        check_preservation(
+            Dialect::CommonLisp,
+            quoted_value,
+            "(stringp (a b))",
+            "typep-predicate",
+            whole,
+            &[(whole, "(stringp (a b))".to_owned())]
+        )
+        .is_err()
+    );
+    let hard = SyntaxTree::parse_with_dialect("'(a ,(+ 1 2))", Dialect::CommonLisp).unwrap();
+    let quasi = SyntaxTree::parse_with_dialect("`(a ,(+ 1 2))", Dialect::CommonLisp).unwrap();
+    assert!(code_escapes(&hard.root_view()).is_empty());
+    assert_eq!(code_escapes(&quasi.root_view()).len(), 1);
     let typep = "(typep x 'string)";
     let whole = span(typep.len());
     assert!(
@@ -504,6 +648,34 @@ fn preservation_controls() {
             &[(whole, "(stringp x)".to_owned())]
         )
         .is_ok()
+    );
+    assert!(
+        check_preservation(
+            Dialect::CommonLisp,
+            typep,
+            "(stringp y)",
+            "typep-predicate",
+            whole,
+            &[(whole, "(stringp y)".to_owned())]
+        )
+        .is_err()
+    );
+    let escaped = "`(a ,(f '(a b)))";
+    let start = escaped.find("'(a b)").unwrap();
+    let edit = ByteSpan::new(
+        ByteOffset::new(start),
+        ByteOffset::new(start + "'(a b)".len()),
+    );
+    assert!(
+        check_preservation(
+            Dialect::CommonLisp,
+            escaped,
+            "`(a ,(f (a b)))",
+            "any",
+            edit,
+            &[(edit, "(a b)".to_owned())]
+        )
+        .is_err()
     );
     let nested = "(typep x (foo 'string))";
     let whole = span(nested.len());
@@ -543,61 +715,24 @@ fn preservation_controls() {
 }
 
 #[test]
-fn preservation_on_seeds() {
-    let mut cases = 0;
-    let mut checked = 0;
-    lint_corpus(
-        CATALOG,
-        include_str!("fixtures/lint_golden/broad.lisp"),
-        include_str!("fixtures/lint_golden/emacs-lisp.el"),
-    )
-    .replay_all(|seed| {
-        checked += check_source(seed.dialect, &seed.text)?;
-        cases += 1;
-        Ok::<_, String>(())
-    })
-    .unwrap();
-    let seeds = cases;
-    for dialect in Dialect::ALL {
-        let lexicon = Lexicon::small(dialect);
-        for source in enumerate_sexprs(&lexicon, 1) {
-            checked += check_source(dialect, &source).unwrap();
-            cases += 1;
-        }
-    }
-    println!(
-        "prefix preservation: {seeds} seeds, {} enumerated, {checked} prefix occurrences",
-        cases - seeds
-    );
-    println!("prefix removal rules: {PREFIX_REMOVAL_RULES:?}");
-    println!("quoted argument rules: {QUOTED_ARGUMENT_RULES:?}");
-    println!("measured quoted code rules: {MEASURED_QUOTED_RULES:?}");
-}
-
-#[test]
-fn preservation_on_generated_inputs() {
-    let cases = Cell::new(0);
-    let checked = Cell::new(0);
-    for dialect in Dialect::ALL {
-        let mut runner = TestRunner::new(Config {
-            failure_persistence: Some(Box::new(FileFailurePersistence::Direct(
-                "proptest-regressions/lint_prefix_properties.txt",
-            ))),
-            ..Config::default()
-        });
-        runner
-            .run(&document_strategy(dialect), |source| {
-                checked.set(
-                    checked.get() + check_source(dialect, &source).map_err(TestCaseError::fail)?,
-                );
-                cases.set(cases.get() + 1);
-                Ok(())
-            })
-            .unwrap();
-    }
-    println!(
-        "prefix preservation: {} generated, {} prefix occurrences",
-        cases.get(),
-        checked.get()
+fn prefix_preservation() {
+    const UNREACHED: &[(&str, &str)] = &[
+        (
+            "scheme-let-star-independent-bindings",
+            "edits only the head; the code escape view is excluded",
+        ),
+        (
+            "scheme-memq-assq-literal-key",
+            "edits only the head; the code escape view is excluded",
+        ),
+        (
+            "scheme-named-let-never-recurs",
+            "deletes only the loop name; the code escape view is excluded",
+        ),
+    ];
+    super::support::run_property_with_unreached(
+        "proptest-regressions/lint_prefix_properties.txt",
+        check_source,
+        UNREACHED,
     );
 }

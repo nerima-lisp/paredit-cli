@@ -4,6 +4,4 @@
 #
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
-cc 194abd41665c6553f9f29bb1d89e8870ebe26baf4ec97d7dec9baccbb1bbd7eb # shrinks to "a\n; TODO: (fix\n\n"
-cc ccf457547ac515c6c6c16ed13ffe2796cf57c602af89d0a24bb54a476e5d8d49 # shrinks to "\na\n"
-cc b15f7fa6ab0256fbd133edf7adf4dd25450d2fccc7a7692e5b22f9176e8eef3b # shrinks to "a ; note\n\n"
+cc 549e7ee652dbed946a6e82576727ba9dbe80b225dfbd74e63545031c8a6e5681 # shrinks to "(,.\" \")\n(* a)\n"
