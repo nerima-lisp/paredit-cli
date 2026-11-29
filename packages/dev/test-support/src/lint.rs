@@ -63,6 +63,36 @@ pub fn run_rule_fixed(
     .collect()
 }
 
+/// Runs a catalogue through the engine in the chosen dialect, retaining the
+/// original findings and fix spans for property tests. The index must be built
+/// from the same catalogue and can be reused across generated inputs.
+///
+/// # Panics
+///
+/// Panics if the source cannot be parsed or the lint pass fails.
+#[must_use]
+pub fn run_catalog(
+    catalog: paredit_core_lint_engine::rule::RuleCatalog,
+    index: &paredit_core_lint_engine::engine::HeadIndex,
+    dialect: paredit_core_syntax::dialect::Dialect,
+    source: &str,
+) -> Vec<paredit_core_lint_engine::model::LintOutcome> {
+    use paredit_core_lint_engine::engine::collect_lint_outcomes;
+    use paredit_core_lint_engine::policy::RuleSelection;
+
+    let tree = SyntaxTree::parse_with_dialect(source, dialect).expect("parse");
+    collect_lint_outcomes(
+        catalog,
+        index,
+        std::path::Path::new("app.lisp"),
+        dialect,
+        &tree,
+        source,
+        RuleSelection::All,
+    )
+    .expect("lint pass")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,6 +148,27 @@ mod tests {
         let sources: Vec<&str> = results.iter().map(|(_, fixed)| fixed.as_str()).collect();
         assert!(sources.contains(&"(keep) new (old 2)"), "{sources:?}");
         assert!(sources.contains(&"(keep) (old 1) new"), "{sources:?}");
+    }
+
+    #[test]
+    fn catalog_preserves_fixes_and_respects_dialect_scope() {
+        use paredit_core_lint_engine::engine::build_head_index;
+        use paredit_core_lint_engine::rule::RuleCatalog;
+        use paredit_core_syntax::dialect::Dialect;
+
+        let catalog = RuleCatalog::new(&ENTRIES);
+        let index = build_head_index(catalog);
+        let outcomes = run_catalog(catalog, &index, Dialect::CommonLisp, "(keep) (old 1)");
+        assert_eq!(outcomes.len(), 1);
+        let (finding, fix) = outcomes.into_iter().next().unwrap().into_parts();
+        assert_eq!(finding.message, "old form");
+        let fix = fix.expect("fix");
+        let replacements: Vec<_> = fix.replacements().collect();
+        assert_eq!(replacements.len(), 1);
+        assert_eq!(replacements[0].span().start().get(), 7);
+        assert_eq!(replacements[0].span().end().get(), 14);
+        assert_eq!(replacements[0].text(), "new");
+        assert!(run_catalog(catalog, &index, Dialect::Scheme, "(keep) (old 1)").is_empty());
     }
 
     #[test]
