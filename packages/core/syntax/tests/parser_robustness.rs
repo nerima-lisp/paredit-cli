@@ -5,7 +5,7 @@ use paredit_core_syntax::sexpr::{
     ExpressionView, Formatter, ReaderPrefix, ReaderPrefixStyle, SyntaxTree,
 };
 use paredit_dev_test_support::coverage::Coverage;
-use paredit_dev_test_support::enumerate::{enumerate_sexprs, Lexicon};
+use paredit_dev_test_support::enumerate::{Lexicon, enumerate_sexprs};
 use paredit_dev_test_support::generate::{document_strategy, expression_strategy};
 use paredit_dev_test_support::seeds::SeedCorpus;
 use proptest::test_runner::{Config, FileFailurePersistence, TestCaseError, TestRunner};
