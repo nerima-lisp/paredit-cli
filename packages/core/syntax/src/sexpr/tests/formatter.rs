@@ -2554,12 +2554,12 @@ fn a_reader_prefix_on_a_shape_specific_child_survives_formatting() {
         (
             Dialect::Janet,
             "(do x ~(def a b))",
-            "(do x\n  ~(def a b))\n",
+            "(do x\n    ~(def a b))\n",
         ),
         (
             Dialect::Janet,
             "(do x ,(def a b))",
-            "(do x\n  ,(def a b))\n",
+            "(do x\n    ,(def a b))\n",
         ),
         (Dialect::Fennel, "(do x `(fn a b))", "(do x\n  `(fn a b))\n"),
         // Clojure's binding *vector* resolves to the same `ListStyle::Binding`.

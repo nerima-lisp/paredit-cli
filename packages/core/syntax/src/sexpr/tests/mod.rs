@@ -3,6 +3,7 @@ use super::*;
 mod edit;
 mod error;
 mod formatter;
+mod janet_indent;
 mod parser;
 mod property;
 mod tree;

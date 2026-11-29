@@ -1,5 +1,6 @@
 mod fennel;
 mod hy;
+mod janet;
 
 use super::Formatter;
 use crate::clojure::{ClojureIndentStyle, clojure_indent_style_for_head};
@@ -168,6 +169,7 @@ impl Formatter {
             Dialect::Fennel => {
                 fennel::style(head).unwrap_or_else(|| Self::common_lisp_style_for_head(head))
             }
+            Dialect::Janet => Self::janet_style_for_head(head),
             Dialect::EmacsLisp => Self::elisp_style_for_head(head),
             Dialect::Scheme => Self::scheme_style_for_head(head),
             Dialect::Racket => Self::racket_style_for_head(head),
@@ -528,7 +530,7 @@ impl Formatter {
     }
 
     pub(super) const fn body_clause_offset(&self) -> Option<usize> {
-        if matches!(self.dialect, Dialect::EmacsLisp | Dialect::Hy | Dialect::Fennel) {
+        if matches!(self.dialect, Dialect::EmacsLisp | Dialect::Hy | Dialect::Fennel | Dialect::Janet) {
             Some(1)
         } else {
             None
@@ -538,13 +540,14 @@ impl Formatter {
     pub(super) fn body_clause_child_offset(&self, head: Option<&str>, position: usize) -> usize {
         let spec = head.and_then(|head| {
             match self.dialect {
-                Dialect::Hy | Dialect::Fennel => {
+                Dialect::Hy | Dialect::Fennel | Dialect::Janet => {
                     if !matches!(self.style_for_head(head), ListStyle::DistinguishedBody { .. }) {
                         return None;
                     }
                     return match self.dialect {
                         Dialect::Hy => hy::indent_spec(head),
                         Dialect::Fennel => fennel::indent_spec(head),
+                        Dialect::Janet => Self::janet_indent_spec(head),
                         _ => None,
                     };
                 }
