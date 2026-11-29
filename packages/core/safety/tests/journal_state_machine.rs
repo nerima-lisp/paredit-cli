@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 
+use paredit_core_cli::shared::apply_byte_span_edits;
 use paredit_core_safety::journal::UndoJournalFile;
 use paredit_core_syntax::sexpr::{ByteOffset, ByteSpan};
 use paredit_dev_test_support::proptest_state_machine::{
@@ -117,10 +118,10 @@ impl StateMachineTest for JournalMachine {
         let before = fs::read_to_string(&subject.path).expect("read file");
         match action {
             Action::Append | Action::Replace | Action::MultiReplace => {
-                let after = &model.text;
                 let (start, replacement) = match action {
                     Action::Append | Action::MultiReplace => (before.len(), "λ".to_owned()),
-                    Action::Replace => (0, after.clone()),
+                    Action::Replace if before == "(b)\n" => (0, "(a)\n".to_owned()),
+                    Action::Replace => (0, "(b)\n".to_owned()),
                     _ => unreachable!(),
                 };
                 let span = ByteSpan::new(ByteOffset::new(start), ByteOffset::new(before.len()));
@@ -139,6 +140,8 @@ impl StateMachineTest for JournalMachine {
                     UndoJournalFile::record(subject.path.clone(), &before, &edits)
                         .expect("record valid edit"),
                 );
+                let after = apply_byte_span_edits(&before, edits).expect("apply valid edits");
+                assert_eq!(after, model.text, "forward edit");
                 fs::write(&subject.path, after).expect("write edit");
             }
             Action::Undo => {

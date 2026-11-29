@@ -18,6 +18,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+paredit-core-cli = { path = "../cli" }
 paredit-dev-test-support = { path = "../../dev/test-support" }
 proptest.workspace = true
 tempfile = "3"
