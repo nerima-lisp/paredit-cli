@@ -2554,12 +2554,12 @@ fn a_reader_prefix_on_a_shape_specific_child_survives_formatting() {
         (
             Dialect::Janet,
             "(do x ~(def a b))",
-            "(do x\n  ~(def a b))\n",
+            "(do x\n    ~(def a b))\n",
         ),
         (
             Dialect::Janet,
             "(do x ,(def a b))",
-            "(do x\n  ,(def a b))\n",
+            "(do x\n    ,(def a b))\n",
         ),
         (Dialect::Fennel, "(do x `(fn a b))", "(do x\n  `(fn a b))\n"),
         // Clojure's binding *vector* resolves to the same `ListStyle::Binding`.
@@ -2837,5 +2837,179 @@ fn emacs_lisp_indentation_matches_emacs() {
             .with_max_blank_lines(1)
             .format(&tree);
         assert_eq!(actual, expected, "{name}");
+    }
+}
+
+#[test]
+fn clojure_hy_fennel_indentation_matches_emacs() {
+    let cases = [
+        (
+            Dialect::Clojure,
+            "clojure-cond-thread-first",
+            include_str!("fixtures/indent/clojure-cond-thread-first.in"),
+            include_str!("fixtures/indent/clojure-cond-thread-first.emacs"),
+        ),
+        (
+            Dialect::Clojure,
+            "clojure-cond-thread-last",
+            include_str!("fixtures/indent/clojure-cond-thread-last.in"),
+            include_str!("fixtures/indent/clojure-cond-thread-last.emacs"),
+        ),
+        (
+            Dialect::Clojure,
+            "clojure-letfn-bindings",
+            include_str!("fixtures/indent/clojure-letfn-bindings.in"),
+            include_str!("fixtures/indent/clojure-letfn-bindings.emacs"),
+        ),
+        (
+            Dialect::Fennel,
+            "fennel-accumulate-body",
+            include_str!("fixtures/indent/fennel-accumulate-body.in"),
+            include_str!("fixtures/indent/fennel-accumulate-body.emacs"),
+        ),
+        (
+            Dialect::Fennel,
+            "fennel-case-clauses",
+            include_str!("fixtures/indent/fennel-case-clauses.in"),
+            include_str!("fixtures/indent/fennel-case-clauses.emacs"),
+        ),
+        (
+            Dialect::Fennel,
+            "fennel-cond-nested",
+            include_str!("fixtures/indent/fennel-cond-nested.in"),
+            include_str!("fixtures/indent/fennel-cond-nested.emacs"),
+        ),
+        (
+            Dialect::Fennel,
+            "fennel-doto-body",
+            include_str!("fixtures/indent/fennel-doto-body.in"),
+            include_str!("fixtures/indent/fennel-doto-body.emacs"),
+        ),
+        (
+            Dialect::Fennel,
+            "fennel-each-binding",
+            include_str!("fixtures/indent/fennel-each-binding.in"),
+            include_str!("fixtures/indent/fennel-each-binding.emacs"),
+        ),
+        (
+            Dialect::Fennel,
+            "fennel-fn-defun",
+            include_str!("fixtures/indent/fennel-fn-defun.in"),
+            include_str!("fixtures/indent/fennel-fn-defun.emacs"),
+        ),
+        (
+            Dialect::Fennel,
+            "fennel-for-binding",
+            include_str!("fixtures/indent/fennel-for-binding.in"),
+            include_str!("fixtures/indent/fennel-for-binding.emacs"),
+        ),
+        (
+            Dialect::Fennel,
+            "fennel-icollect-body",
+            include_str!("fixtures/indent/fennel-icollect-body.in"),
+            include_str!("fixtures/indent/fennel-icollect-body.emacs"),
+        ),
+        (
+            Dialect::Fennel,
+            "fennel-macro-defun",
+            include_str!("fixtures/indent/fennel-macro-defun.in"),
+            include_str!("fixtures/indent/fennel-macro-defun.emacs"),
+        ),
+        (
+            Dialect::Fennel,
+            "fennel-match-clauses",
+            include_str!("fixtures/indent/fennel-match-clauses.in"),
+            include_str!("fixtures/indent/fennel-match-clauses.emacs"),
+        ),
+        (
+            Dialect::Fennel,
+            "fennel-while-body",
+            include_str!("fixtures/indent/fennel-while-body.in"),
+            include_str!("fixtures/indent/fennel-while-body.emacs"),
+        ),
+        (
+            Dialect::Fennel,
+            "fennel-with-open-body",
+            include_str!("fixtures/indent/fennel-with-open-body.in"),
+            include_str!("fixtures/indent/fennel-with-open-body.emacs"),
+        ),
+        (
+            Dialect::Hy,
+            "hy-cond-nested",
+            include_str!("fixtures/indent/hy-cond-nested.in"),
+            include_str!("fixtures/indent/hy-cond-nested.emacs"),
+        ),
+        (
+            Dialect::Hy,
+            "hy-defn-general",
+            include_str!("fixtures/indent/hy-defn-general.in"),
+            include_str!("fixtures/indent/hy-defn-general.emacs"),
+        ),
+        (
+            Dialect::Hy,
+            "hy-except-body",
+            include_str!("fixtures/indent/hy-except-body.in"),
+            include_str!("fixtures/indent/hy-except-body.emacs"),
+        ),
+        (
+            Dialect::Hy,
+            "hy-fn-lambda",
+            include_str!("fixtures/indent/hy-fn-lambda.in"),
+            include_str!("fixtures/indent/hy-fn-lambda.emacs"),
+        ),
+        (
+            Dialect::Hy,
+            "hy-for-binding",
+            include_str!("fixtures/indent/hy-for-binding.in"),
+            include_str!("fixtures/indent/hy-for-binding.emacs"),
+        ),
+        (
+            Dialect::Hy,
+            "hy-while-body",
+            include_str!("fixtures/indent/hy-while-body.in"),
+            include_str!("fixtures/indent/hy-while-body.emacs"),
+        ),
+        (
+            Dialect::Hy,
+            "hy-with-binding",
+            include_str!("fixtures/indent/hy-with-binding.in"),
+            include_str!("fixtures/indent/hy-with-binding.emacs"),
+        ),
+        (
+            Dialect::Hy,
+            "hy-with-fuzzy-name",
+            include_str!("fixtures/indent/hy-with-fuzzy-name.in"),
+            include_str!("fixtures/indent/hy-with-fuzzy-name.emacs"),
+        ),
+    ];
+    for (dialect, name, input, expected) in cases {
+        let tree = SyntaxTree::parse_with_dialect(input, dialect).expect("valid fixture");
+        let actual = Formatter::with_dialect(2, dialect)
+            .with_max_width(80)
+            .format(&tree);
+        assert_eq!(actual, expected, "{name}");
+    }
+}
+
+#[test]
+fn nested_cond_clause_honors_indent_override() {
+    for (dialect, input, expected) in [
+        (
+            Dialect::Hy,
+            include_str!("fixtures/indent/hy-cond-nested.in"),
+            "(cond\n  (for\n    [x xs]\n    (foo x)\n    (bar x))\n  True\n  (baz))\n",
+        ),
+        (
+            Dialect::Fennel,
+            include_str!("fixtures/indent/fennel-cond-nested.in"),
+            "(cond\n (for\n  [x 1 3]\n  (foo x)\n  (bar x))\n true\n (baz))\n",
+        ),
+    ] {
+        let tree = SyntaxTree::parse_with_dialect(input, dialect).expect("valid fixture");
+        let actual = Formatter::with_dialect(2, dialect)
+            .with_indent_overrides(&[("for".to_owned(), "general".to_owned())])
+            .expect("valid override")
+            .format(&tree);
+        assert_eq!(actual, expected, "{dialect:?}");
     }
 }

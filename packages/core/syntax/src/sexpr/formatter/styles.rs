@@ -1,3 +1,7 @@
+mod fennel;
+mod hy;
+mod janet;
+
 use super::Formatter;
 use crate::clojure::{ClojureIndentStyle, clojure_indent_style_for_head};
 use crate::common_lisp::{CommonLispOperator, normalize_common_lisp_operator_head};
@@ -46,6 +50,7 @@ pub(super) enum ListStyle {
     ClojureDefinition,
     /// `(fn [params]` or `(fn name [params]` with the body indented below.
     ClojureFunction,
+    ClojureLetfn,
     /// The head plus this many children share the head line and every remaining
     /// child is indented one per line.
     ///
@@ -64,13 +69,17 @@ pub(super) enum ListStyle {
         distinguished_args: usize,
         /// Offset from the opening delimiter when the first argument breaks.
         first_arg_offset: usize,
+        compact: bool,
     },
     General,
 }
 
 impl ListStyle {
     pub(super) const fn can_compact(self) -> bool {
-        matches!(self, Self::General | Self::DistinguishedBody { .. })
+        matches!(
+            self,
+            Self::General | Self::DistinguishedBody { compact: true, .. }
+        )
     }
 }
 
@@ -159,6 +168,13 @@ impl Formatter {
         }
         match self.dialect {
             Dialect::Clojure => Self::clojure_style_for_head(head),
+            Dialect::Hy => {
+                hy::style(head).unwrap_or_else(|| Self::common_lisp_style_for_head(head))
+            }
+            Dialect::Fennel => {
+                fennel::style(head).unwrap_or_else(|| Self::common_lisp_style_for_head(head))
+            }
+            Dialect::Janet => Self::janet_style_for_head(head),
             Dialect::EmacsLisp => Self::elisp_style_for_head(head),
             Dialect::Scheme => Self::scheme_style_for_head(head),
             Dialect::Racket => Self::racket_style_for_head(head),
@@ -180,6 +196,7 @@ impl Formatter {
             // binding list: the vector stays on the head line with one
             // name/value pair per line, and the body is indented below it.
             ClojureIndentStyle::BindingVector => ListStyle::Binding,
+            ClojureIndentStyle::LocalFunctions => ListStyle::ClojureLetfn,
             ClojureIndentStyle::Threading(prefix) => ListStyle::ClojureThreading(prefix),
             ClojureIndentStyle::PairClauses(prefix) => ListStyle::ClojurePairClauses(prefix),
             ClojureIndentStyle::Body(prefix) => ListStyle::ClojurePrefixBody(prefix),
@@ -485,9 +502,18 @@ impl Formatter {
     }
 
     const fn distinguished_body(distinguished_args: usize, first_arg_offset: usize) -> ListStyle {
+        Self::distinguished_body_with_compact(distinguished_args, first_arg_offset, true)
+    }
+
+    const fn distinguished_body_with_compact(
+        distinguished_args: usize,
+        first_arg_offset: usize,
+        compact: bool,
+    ) -> ListStyle {
         ListStyle::DistinguishedBody {
             distinguished_args,
             first_arg_offset,
+            compact,
         }
     }
 
@@ -497,7 +523,10 @@ impl Formatter {
     }
 
     pub(super) const fn cond_clause_offset(&self) -> Option<usize> {
-        if matches!(self.dialect, Dialect::EmacsLisp | Dialect::Scheme) {
+        if matches!(
+            self.dialect,
+            Dialect::EmacsLisp | Dialect::Scheme | Dialect::Fennel
+        ) {
             Some(1)
         } else {
             None
@@ -509,7 +538,10 @@ impl Formatter {
     }
 
     pub(super) const fn body_clause_offset(&self) -> Option<usize> {
-        if matches!(self.dialect, Dialect::EmacsLisp) {
+        if matches!(
+            self.dialect,
+            Dialect::EmacsLisp | Dialect::Hy | Dialect::Fennel | Dialect::Janet
+        ) {
             Some(1)
         } else {
             None
@@ -518,6 +550,23 @@ impl Formatter {
 
     pub(super) fn body_clause_child_offset(&self, head: Option<&str>, position: usize) -> usize {
         let spec = head.and_then(|head| {
+            match self.dialect {
+                Dialect::Hy | Dialect::Fennel | Dialect::Janet => {
+                    if !matches!(
+                        self.style_for_head(head),
+                        ListStyle::DistinguishedBody { .. }
+                    ) {
+                        return None;
+                    }
+                    return match self.dialect {
+                        Dialect::Hy => hy::indent_spec(head),
+                        Dialect::Fennel => fennel::indent_spec(head),
+                        Dialect::Janet => Self::janet_indent_spec(head),
+                        _ => None,
+                    };
+                }
+                _ => {}
+            }
             if matches!(
                 Self::elisp_style_for_head(head),
                 ListStyle::DistinguishedBody { .. }
@@ -540,6 +589,7 @@ impl Formatter {
                 first_arg_offset
             }
             Some(_) => 2,
+            None if matches!(self.dialect, Dialect::Hy) => 2,
             None => 1,
         }
     }
