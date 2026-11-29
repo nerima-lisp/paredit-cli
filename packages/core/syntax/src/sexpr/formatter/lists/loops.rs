@@ -8,6 +8,8 @@ impl Formatter {
         tree: &SyntaxTree,
         node_id: NodeId,
         depth: usize,
+        offset: usize,
+        indent_nested: bool,
         output: &mut String,
     ) {
         let node = tree.node(node_id);
@@ -15,9 +17,7 @@ impl Formatter {
         let base_column = Self::last_line_width(output);
         output.push(delimiter.open());
         self.format_node(tree, node.children[0], depth + 1, output);
-        // Emacs default `lisp-loop-keyword-indentation`: keywords and
-        // body forms at six columns from the opening delimiter.
-        let continuation_column = base_column.saturating_add(6);
+        let continuation_column = base_column.saturating_add(offset);
 
         let mut position = 1;
         let mut conditional_clause_open = false;
@@ -28,7 +28,7 @@ impl Formatter {
 
             if position == 1 {
                 output.push(' ');
-            } else if nested_action {
+            } else if nested_action && indent_nested {
                 Self::break_to_column(self.add_indent(continuation_column), output);
             } else {
                 Self::break_to_column(continuation_column, output);

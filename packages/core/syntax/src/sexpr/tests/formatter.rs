@@ -2809,3 +2809,33 @@ fn dialect_mode_heads_match_emacs() {
         assert_eq!(actual, expected);
     }
 }
+
+#[test]
+fn emacs_lisp_indentation_matches_emacs() {
+    let cases = [
+        (
+            "behaviors",
+            include_str!("fixtures/indent/elisp-behaviors.in"),
+            include_str!("fixtures/indent/elisp-behaviors.emacs"),
+        ),
+        (
+            "quoted",
+            include_str!("fixtures/indent/elisp-quoted.in"),
+            include_str!("fixtures/indent/elisp-quoted.emacs"),
+        ),
+        (
+            "macro-heads",
+            include_str!("fixtures/indent/elisp-macro-heads.in"),
+            include_str!("fixtures/indent/elisp-macro-heads.emacs"),
+        ),
+    ];
+    for (name, input, expected) in cases {
+        let tree =
+            SyntaxTree::parse_with_dialect(input, Dialect::EmacsLisp).expect("valid fixture");
+        let actual = Formatter::with_dialect(2, Dialect::EmacsLisp)
+            .with_max_width(80)
+            .with_max_blank_lines(1)
+            .format(&tree);
+        assert_eq!(actual, expected, "{name}");
+    }
+}

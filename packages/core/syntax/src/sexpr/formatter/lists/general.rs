@@ -26,10 +26,13 @@ impl Formatter {
         // delimiter — the same fallback `reindent.rs` uses.
         let mut first_arg_column: Option<usize> = None;
         let mut head_line_count: Option<usize> = None;
-        let has_symbol_head = node
-            .children
-            .first()
-            .is_some_and(|child| tree.node(*child).kind == NodeKind::Atom);
+        let has_symbol_head = node.children.first().is_some_and(|child| {
+            tree.node(*child).kind == NodeKind::Atom
+                && self.is_symbol_head(
+                    tree.node(*child).span.slice(&tree.source),
+                    self.is_opaque_reader_form(tree.node(*child)),
+                )
+        });
 
         for (position, child) in node.children.iter().enumerate() {
             match position {
@@ -67,7 +70,7 @@ impl Formatter {
                         }
                     } else {
                         let element_column = match style {
-                            Some(ListStyle::SchemeBody {
+                            Some(ListStyle::DistinguishedBody {
                                 first_arg_offset: offset,
                                 ..
                             }) => base_column.saturating_add(offset),
@@ -79,15 +82,15 @@ impl Formatter {
                 }
                 _ => {
                     let element_column = match style {
-                        Some(ListStyle::SchemeBody {
+                        Some(ListStyle::DistinguishedBody {
                             distinguished_args: 0,
                             ..
                         }) => first_arg_column.unwrap_or_else(|| self.add_indent(base_column)),
-                        Some(ListStyle::SchemeBody {
+                        Some(ListStyle::DistinguishedBody {
                             distinguished_args: prefix,
                             ..
                         }) if position > prefix => self.add_indent(base_column),
-                        Some(ListStyle::SchemeBody {
+                        Some(ListStyle::DistinguishedBody {
                             first_arg_offset: 4,
                             ..
                         }) => base_column.saturating_add(4),

@@ -942,8 +942,18 @@ impl Formatter {
                         ListStyle::PairAssignment => {
                             self.format_pair_assignment_form(tree, node_id, depth, output);
                         }
-                        ListStyle::Loop => {
-                            self.format_loop_form(tree, node_id, depth, output);
+                        ListStyle::Loop {
+                            continuation_offset,
+                            indent_nested,
+                        } => {
+                            self.format_loop_form(
+                                tree,
+                                node_id,
+                                depth,
+                                continuation_offset,
+                                indent_nested,
+                                output,
+                            );
                         }
                         ListStyle::HeadBody => {
                             self.format_head_body(tree, node_id, depth, output);
@@ -976,7 +986,7 @@ impl Formatter {
                                 tree, node_id, depth, prefix_len, output,
                             );
                         }
-                        ListStyle::General | ListStyle::SchemeBody { .. } => {
+                        ListStyle::General | ListStyle::DistinguishedBody { .. } => {
                             self.format_general_list(tree, node_id, depth, output);
                         }
                     }
@@ -1185,7 +1195,7 @@ impl Formatter {
             return self.max_width;
         };
         let style = match self.style_for_head(head) {
-            ListStyle::SchemeBody { .. } => ListStyle::General,
+            ListStyle::DistinguishedBody { .. } => ListStyle::General,
             style => style,
         };
         // Reverse search, matching `Formatter::style_for_head`: per this

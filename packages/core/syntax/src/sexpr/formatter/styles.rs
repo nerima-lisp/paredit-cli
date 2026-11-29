@@ -24,7 +24,14 @@ pub(super) enum ListStyle {
     Prog,
     Declaration,
     PairAssignment,
-    Loop,
+    Loop {
+        /// Columns from the opening delimiter to subsequent clauses. Emacs
+        /// `cl-indent.el` defaults `lisp-loop-keyword-indentation` to 6;
+        /// Emacs Lisp aligns under the first argument of `(cl-loop ` at 9.
+        continuation_offset: usize,
+        /// Indent actions nested under conditional clauses by one indent step.
+        indent_nested: bool,
+    },
     HeadBody,
     If,
     ElispIf,
@@ -52,7 +59,7 @@ pub(super) enum ListStyle {
     /// the clauses and stay on the head line.
     ClojurePairClauses(usize),
     /// A body form that retains general-list line breaking.
-    SchemeBody {
+    DistinguishedBody {
         /// Number of arguments preceding the body.
         distinguished_args: usize,
         /// Offset from the opening delimiter when the first argument breaks.
@@ -63,7 +70,7 @@ pub(super) enum ListStyle {
 
 impl ListStyle {
     pub(super) const fn can_compact(self) -> bool {
-        matches!(self, Self::General | Self::SchemeBody { .. })
+        matches!(self, Self::General | Self::DistinguishedBody { .. })
     }
 }
 
@@ -209,16 +216,75 @@ impl Formatter {
             | "prog2" => ListStyle::OneArgumentBody,
             "condition-case" | "condition-case-unless-debug" => ListStyle::ConditionCase,
             "if" | "if-let" | "if-let*" => ListStyle::ElispIf,
-            "pcase" => ListStyle::CaseClauses,
-            "cl-loop" => ListStyle::Loop,
-            _ => Self::common_lisp_style_for_head(head),
+            "pcase" | "pcase-exhaustive" | "cl-case" | "cl-ecase" | "cl-typecase"
+            | "cl-etypecase" => ListStyle::CaseClauses,
+            // With no indent property, Emacs aligns clauses under the first
+            // argument of `(cl-loop `, nine columns after the opening paren.
+            "cl-loop" => ListStyle::Loop {
+                continuation_offset: 9,
+                indent_nested: false,
+            },
+            "throw" => ListStyle::General,
+            "when" | "unless" | "let" => Self::common_lisp_style_for_head(head),
+            _ => Self::elisp_indent_spec(&normalized_head.to_ascii_lowercase()).map_or_else(
+                || Self::common_lisp_style_for_head(head),
+                |(args, offset)| Self::distinguished_body(args, offset),
+            ),
+        }
+    }
+
+    fn elisp_indent_spec(head: &str) -> Option<(usize, usize)> {
+        match head {
+            // Emacs lisp-mode.el sets save-excursion to indent 0; a broken
+            // first argument starts two columns after the opening delimiter.
+            "ignore-errors" | "eval-when-compile" | "with-no-warnings" | "save-excursion" => {
+                Some((0, 2))
+            }
+            "when"
+            | "unless"
+            | "let"
+            | "cl-block"
+            | "cl-return-from"
+            | "cl-dolist"
+            | "cl-dotimes"
+            | "cl-once-only"
+            | "cl-letf"
+            | "seq-doseq"
+            | "eval-after-load"
+            | "with-suppressed-warnings"
+            | "let-alist"
+            | "cl-defstruct"
+            | "def-edebug-elem-spec" => Some((1, 4)),
+            "use-package"
+            | "pcase-lambda"
+            | "define-button-type"
+            | "define-obsolete-function-alias"
+            | "defface" => Some((1, 2)),
+            "if"
+            | "cl-destructuring-bind"
+            | "cl-callf"
+            | "cl-define-compiler-macro"
+            | "gv-letplace"
+            | "macroexp-let2*"
+            | "defsubst"
+            | "cl-defun"
+            | "cl-defmacro"
+            | "cl-defgeneric"
+            | "pcase-defmacro"
+            | "ert-deftest"
+            | "cl-do"
+            | "named-let"
+            | "seq-let"
+            | "map-let" => Some((2, 4)),
+            "macroexp-let2" | "cl-callf2" => Some((3, 4)),
+            _ => None,
         }
     }
 
     fn scheme_style_for_head(head: &str) -> ListStyle {
         match head {
             "cond" => ListStyle::CondClauses,
-            "define" | "define-syntax" | "syntax-rules" => Self::scheme_body(1, 2),
+            "define" | "define-syntax" | "syntax-rules" => Self::distinguished_body(1, 2),
             "define-values"
             | "define-record-type"
             | "define-library"
@@ -286,20 +352,20 @@ impl Formatter {
             | "sequence-components"
             | "unassigned?-components"
             | "unbound?-components"
-            | "variable-components" => Self::scheme_body(1, 4),
+            | "variable-components" => Self::distinguished_body(1, 4),
             "syntax-case"
             | "receive"
             | "let-optionals"
             | "let-optionals*"
-            | "syntax-table-define" => Self::scheme_body(2, 4),
-            "dynamic-wind" => Self::scheme_body(3, 4),
+            | "syntax-table-define" => Self::distinguished_body(2, 4),
+            "dynamic-wind" => Self::distinguished_body(3, 4),
             "begin" | "delay" | "sequence" | "match-lambda" | "match-lambda*"
-            | "make-environment" => Self::scheme_body(0, 2),
+            | "make-environment" => Self::distinguished_body(0, 2),
             _ if head.starts_with("def")
                 && head.len() > 3
                 && Self::common_lisp_style_for_head(head) == ListStyle::General =>
             {
-                Self::scheme_body(1, 2)
+                Self::distinguished_body(1, 2)
             }
             _ => Self::common_lisp_style_for_head(head),
         }
@@ -311,11 +377,11 @@ impl Formatter {
             "catch" | "case" | "fn" | "let*" | "letrec" | "unless" | "when"
                 if head != plain_head =>
             {
-                Self::scheme_body(1, 4)
+                Self::distinguished_body(1, 4)
             }
-            "lambda" | "λ" | "lambda/kw" if head != plain_head => Self::scheme_body(1, 2),
-            "do" if head != plain_head => Self::scheme_body(2, 4),
-            "cond" if head != plain_head => Self::scheme_body(0, 2),
+            "lambda" | "λ" | "lambda/kw" if head != plain_head => Self::distinguished_body(1, 2),
+            "do" if head != plain_head => Self::distinguished_body(2, 4),
+            "cond" if head != plain_head => Self::distinguished_body(0, 2),
             "define"
             | "define-syntax"
             | "define-values"
@@ -333,7 +399,7 @@ impl Formatter {
             | "λ"
             | "lambda/kw"
             | "struct"
-            | "unit" => Self::scheme_body(1, 2),
+            | "unit" => Self::distinguished_body(1, 2),
             "begin0"
             | "interface"
             | "letrec-values"
@@ -384,13 +450,13 @@ impl Formatter {
             | "syntax-parameterize"
             | "syntax/loc"
             | "test-case"
-            | "while" => Self::scheme_body(1, 4),
+            | "while" => Self::distinguished_body(1, 4),
             "c-lambda" | "instantiate" | "mixin" | "module" | "module*" | "receive"
-            | "syntax-case" | "unit/sig" => Self::scheme_body(2, 4),
-            "syntax-case*" => Self::scheme_body(3, 4),
+            | "syntax-case" | "unit/sig" => Self::distinguished_body(2, 4),
+            "syntax-case*" => Self::distinguished_body(3, 4),
             "c-declare" | "case-lambda" | "compound-unit/sig" | "delay" | "dynamic-wind"
             | "match-lambda" | "match-lambda*" | "syntax-parser" | "test-begin" => {
-                Self::scheme_body(0, 2)
+                Self::distinguished_body(0, 2)
             }
             // Racket aligns negative-spec distinguished forms. When the first
             // argument breaks, its initial one-column indentation is an Emacs
@@ -402,22 +468,24 @@ impl Formatter {
             | "for*/fold"
             | "for*/foldr"
             | "letrec-syntaxes+values"
-            | "splicing-letrec-syntaxes+values" => Self::scheme_body(2, 1),
-            "for" | "for*" => Self::scheme_body(1, 1),
-            _ if head.starts_with("for/") || head.starts_with("for*/") => Self::scheme_body(1, 1),
+            | "splicing-letrec-syntaxes+values" => Self::distinguished_body(2, 1),
+            "for" | "for*" => Self::distinguished_body(1, 1),
+            _ if head.starts_with("for/") || head.starts_with("for*/") => {
+                Self::distinguished_body(1, 1)
+            }
             _ if (head.starts_with("def")
                 || head.starts_with("with-")
                 || head.starts_with("begin"))
                 && Self::common_lisp_style_for_head(head) == ListStyle::General =>
             {
-                Self::scheme_body(if head.starts_with("begin") { 0 } else { 1 }, 2)
+                Self::distinguished_body(if head.starts_with("begin") { 0 } else { 1 }, 2)
             }
             _ => Self::common_lisp_style_for_head(head),
         }
     }
 
-    const fn scheme_body(distinguished_args: usize, first_arg_offset: usize) -> ListStyle {
-        ListStyle::SchemeBody {
+    const fn distinguished_body(distinguished_args: usize, first_arg_offset: usize) -> ListStyle {
+        ListStyle::DistinguishedBody {
             distinguished_args,
             first_arg_offset,
         }
@@ -433,6 +501,46 @@ impl Formatter {
             Some(1)
         } else {
             None
+        }
+    }
+
+    pub(super) fn is_symbol_head(&self, head: &str, opaque: bool) -> bool {
+        self.dialect != Dialect::EmacsLisp || (!opaque && !head.starts_with('"'))
+    }
+
+    pub(super) const fn body_clause_offset(&self) -> Option<usize> {
+        if matches!(self.dialect, Dialect::EmacsLisp) {
+            Some(1)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn body_clause_child_offset(&self, head: Option<&str>, position: usize) -> usize {
+        let spec = head.and_then(|head| {
+            if matches!(
+                Self::elisp_style_for_head(head),
+                ListStyle::DistinguishedBody { .. }
+            ) {
+                if !matches!(
+                    self.style_for_head(head),
+                    ListStyle::DistinguishedBody { .. }
+                ) {
+                    return None;
+                }
+                Self::elisp_indent_spec(
+                    &normalize_common_lisp_operator_head(head).to_ascii_lowercase(),
+                )
+            } else {
+                Self::elisp_indent_spec(head)
+            }
+        });
+        match spec {
+            Some((distinguished_args, first_arg_offset)) if position <= distinguished_args => {
+                first_arg_offset
+            }
+            Some(_) => 2,
+            None => 1,
         }
     }
 
@@ -483,7 +591,13 @@ impl Formatter {
                 operator if operator.is_clause_binding() => return ListStyle::ClauseForm,
                 operator if operator.is_do_binding() => return ListStyle::Do,
                 operator if operator.is_prog_binding() => return ListStyle::Prog,
-                CommonLispOperator::Loop => return ListStyle::Loop,
+                // Emacs cl-indent defaults lisp-loop-keyword-indentation to 6.
+                CommonLispOperator::Loop => {
+                    return ListStyle::Loop {
+                        continuation_offset: 6,
+                        indent_nested: true,
+                    };
+                }
                 _ => {}
             }
         }
