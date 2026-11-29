@@ -49,6 +49,66 @@ fn ranges(source: &str, view: &ExpressionView) -> Result<(), String> {
     check_ranges(view, source)
 }
 
+fn prefixes(source: &str, view: &ExpressionView, dialect: Dialect) -> Result<(), String> {
+    if view.children.is_empty() {
+        return Err(format!("no datum in {source:?}"));
+    }
+    let lexicon = Lexicon::small(dialect);
+    let choices = lexicon.prefixes();
+    for datum in &view.children {
+        // Wrapping the original datum keeps prefixes in it intact while ensuring
+        // that the chosen chain cannot merge with its first token. The small
+        // lexicon deliberately excludes ambiguous prefix pairs (e.g. , and @).
+        // Hy ~(...) and Carp %/%@ are not reader prefixes in the current reader.
+        let content = datum.span.slice(source);
+        for first in 0..=choices.len() {
+            for second in 0..=choices.len() {
+                if first == choices.len() && second != choices.len() {
+                    continue;
+                }
+                let mut spelling = String::new();
+                let mut expected = Vec::new();
+                for index in [first, second] {
+                    if let Some(prefix) = choices.get(index) {
+                        spelling.push_str(prefix);
+                        expected.push(match (dialect, prefix.as_str()) {
+                            (_, "'") => ReaderPrefix::Quote,
+                            (_, "`") => ReaderPrefix::Quasiquote,
+                            (_, "#'") => ReaderPrefix::Function,
+                            (_, ",@") => ReaderPrefix::UnquoteSplicing,
+                            (Dialect::Clojure, "@") | (Dialect::Fennel, "#") => {
+                                ReaderPrefix::Function
+                            }
+                            (Dialect::Carp, "&") => ReaderPrefix::Ref,
+                            (Dialect::Janet, ";") => ReaderPrefix::UnquoteSplicing,
+                            _ => return Err(format!("unmapped {dialect:?} prefix {prefix:?}")),
+                        });
+                    }
+                }
+                let mut direct_expected = expected.clone();
+                direct_expected.extend_from_slice(&datum.reader_prefixes);
+                // Whitespace prevents the new chain from merging with an
+                // existing prefix such as , followed by @.
+                for (input, wanted) in [
+                    (format!("{spelling}({content}\n)"), expected),
+                    (format!("{spelling} {content}"), direct_expected),
+                ] {
+                    let result = parsed(&input, dialect)?;
+                    let actual = result
+                        .root_child_reader_prefixes(0)
+                        .ok_or_else(|| format!("no prefixed datum in {input:?}"))?;
+                    if actual != wanted {
+                        return Err(format!(
+                            "{dialect:?}: {input:?}: expected {wanted:?}, got {actual:?}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn exercise(dialect: Dialect) {
     let coverage = Coverage::new();
     let check = |source: &str, kind: &str| -> Result<(), String> {
@@ -58,6 +118,8 @@ fn exercise(dialect: Dialect) {
         let view = tree.root_view();
         ranges(source, &view).map_err(|error| format!("ranges: {error}"))?;
         coverage.record("ranges", kind);
+        prefixes(source, &view, dialect).map_err(|error| format!("prefixes: {error}"))?;
+        coverage.record("prefixes", kind);
         Ok(())
     };
     for (kind, strategy) in [
@@ -87,7 +149,7 @@ fn exercise(dialect: Dialect) {
         .replay(dialect, |seed| check(&seed.text, "seed"))
         .unwrap_or_else(|error| panic!("seed: {error}"));
     assert_eq!(count, seeds.for_dialect(dialect).len());
-    for name in ["round-trip", "ranges"] {
+    for name in ["round-trip", "ranges", "prefixes"] {
         for kind in ["document", "expression", "enumerated", "seed"] {
             let count = coverage.count(name, kind);
             assert!(count > 0, "{name} received no {kind} inputs");
