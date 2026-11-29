@@ -255,3 +255,87 @@ fn exhaustive_journal_sequences() {
         counts.sequences, counts.success, counts.double, counts.external
     );
 }
+
+#[test]
+fn counted_random_journal_sequences() {
+    use proptest::test_runner::{Config, RngSeed, TestRunner};
+    use std::cell::RefCell;
+
+    const CASES: u32 = 256;
+    const SEED: u64 = 12345;
+    #[derive(Default)]
+    struct Counts {
+        sequences: usize,
+        success: usize,
+        double: usize,
+        external: usize,
+        refusals: usize,
+    }
+
+    let counts = RefCell::new(Counts::default());
+    let config = Config {
+        cases: CASES,
+        rng_seed: RngSeed::Fixed(SEED),
+        failure_persistence: Some(Box::new(proptest::test_runner::FileFailurePersistence::Direct(concat!(
+            env!("CARGO_MANIFEST_DIR"), "/proptest-regressions/journal_counted_state_machine.txt"
+        )))),
+        ..Config::default()
+    };
+    let mut runner = TestRunner::new(config.clone());
+    runner
+        .run(
+            &Reference::sequential_strategy(1..80),
+            |(initial, transitions, seen)| {
+                let mut model = initial.clone();
+                let mut successful_undo = false;
+                let mut external_since_write = false;
+                let mut case = Counts::default();
+                for action in &transitions {
+                    match action {
+                        Action::Undo => {
+                            if let Some((_, after)) = &model.journal {
+                                if model.text == *after {
+                                    case.success += 1;
+                                    successful_undo = true;
+                                } else {
+                                    case.refusals += 1;
+                                    if successful_undo {
+                                        case.double += 1;
+                                    }
+                                    if external_since_write {
+                                        case.external += 1;
+                                    }
+                                    successful_undo = false;
+                                }
+                            }
+                        }
+                        Action::External => {
+                            external_since_write = true;
+                            successful_undo = false;
+                        }
+                        _ => {
+                            external_since_write = false;
+                            successful_undo = false;
+                        }
+                    }
+                    model.step(*action);
+                }
+                JournalMachine::test_sequential(config.clone(), initial, transitions, seen);
+                let mut total = counts.borrow_mut();
+                total.sequences += 1;
+                total.success += case.success;
+                total.double += case.double;
+                total.external += case.external;
+                total.refusals += case.refusals;
+                Ok(())
+            },
+        )
+        .expect("generated journal sequences");
+    let counts = counts.into_inner();
+    assert!(counts.sequences >= CASES as usize);
+    assert!(counts.success > 0 && counts.double > 0 && counts.external > 0 && counts.refusals > 0);
+    eprintln!(
+        "seed {SEED}, {} sequences: {} successful undo, {} double undo refusals, {} external edit refusals, {} total refusals",
+        counts.sequences, counts.success, counts.double, counts.external, counts.refusals
+    );
+}
