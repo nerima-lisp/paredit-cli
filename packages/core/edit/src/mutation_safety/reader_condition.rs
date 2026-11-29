@@ -280,60 +280,53 @@ mod tests {
         ));
     }
 
-    /// KNOWN GAP, pinned deliberately: a reader-prefixed conditional is not
-    /// recognised, so this gate does not fire.
-    ///
-    /// This is a characterization test. It asserts what the code does, which is
-    /// **not** what it should do, so that the gap is visible in the suite
-    /// rather than hidden behind a passing assertion about a different tree.
-    ///
-    /// It previously asserted rejection, and passed, but only because it built
-    /// the tree with `SyntaxTree::parse` — the `Dialect::Unknown` reader —
-    /// while asking the gate about `Dialect::CommonLisp`. Under the reader that
-    /// real `.lisp` files actually get, this has never rejected: parsing these
-    /// same inputs with `Dialect::CommonLisp` returns `Ok` today and returned
-    /// `Ok` before the `Dialect::Unknown` reader was aligned with it.
-    ///
-    /// Root cause: `push_opaque_reader_form` records `reader: None` and
-    /// `symbol_offset: 0`, while the opaque node's span starts at the *prefix*.
-    /// So the node's text begins `'#+…`, and `reader_conditional`, which tests
-    /// `text[symbol_offset..].starts_with("#+")`, does not match. The same gap
-    /// affects `reject_common_lisp_reader_conditionals` and every report built
-    /// on `common_lisp_reader_conditional_forms`.
-    ///
-    /// Fixing it belongs to its own change: it makes the gate stricter for
-    /// Common Lisp, which needs a false-positive audit against real code before
-    /// it can start refusing edits it currently allows.
+    /// The prefix belongs to the conditional span, so removing only it
+    /// must be rejected just like an edit inside the guarded form.
     #[test]
-    fn a_reader_prefixed_conditional_is_not_yet_recognised_by_the_overlap_gate() {
+    fn rejects_partial_edits_of_reader_prefixed_conditionals() {
         for (input, prefix_len) in [
             ("'#+sbcl selected", 1),
             ("`#+sbcl selected", 1),
             ("#'#+sbcl selected", 2),
+            ("'#-sbcl selected", 1),
         ] {
             let prefix = ByteSpan::new(ByteOffset::new(0), ByteOffset::new(prefix_len));
+            let selected_start = input.find("selected").expect("selected form exists");
+            let selected = ByteSpan::new(
+                ByteOffset::new(selected_start),
+                ByteOffset::new(input.len()),
+            );
+            let whole = ByteSpan::new(ByteOffset::new(0), ByteOffset::new(input.len()));
 
-            let outcomes = [Dialect::Unknown, Dialect::CommonLisp].map(|parsed_as| {
+            for parsed_as in [Dialect::Unknown, Dialect::CommonLisp] {
                 let tree =
                     SyntaxTree::parse_with_dialect(input, parsed_as).expect("parse succeeds");
+                for partial in [prefix, selected] {
+                    let error = reject_overlapping_common_lisp_reader_time_forms(
+                        &tree,
+                        Dialect::CommonLisp,
+                        [partial],
+                    )
+                    .expect_err("partial conditional edit must reject");
+                    assert!(
+                        matches!(
+                            error,
+                            ReaderConditionalSafetyError::CommonLispReaderConditional { .. }
+                        ),
+                        "{parsed_as:?} {input}"
+                    );
+                }
                 reject_overlapping_common_lisp_reader_time_forms(
                     &tree,
                     Dialect::CommonLisp,
-                    [prefix],
+                    [whole],
                 )
-                .is_err()
-            });
-
-            assert_eq!(
-                outcomes[0], outcomes[1],
-                "{input}: the two readers disagree about a prefixed conditional"
-            );
-            assert!(
-                !outcomes[1],
-                "{input}: the gate now rejects a reader-prefixed conditional -- the known gap is \
-                 fixed, so replace this characterization test with the rejection assertion it \
-                 replaced"
-            );
+                .expect("whole conditional replacement must be allowed");
+                assert!(matches!(
+                    reject_common_lisp_reader_conditionals(&tree, Dialect::CommonLisp),
+                    Err(ReaderConditionalSafetyError::CommonLispReaderConditional { .. })
+                ));
+            }
         }
     }
 

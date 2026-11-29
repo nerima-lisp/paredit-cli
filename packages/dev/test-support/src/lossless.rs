@@ -138,13 +138,15 @@ mod tests {
         let tree = SyntaxTree::parse_with_dialect("(é)", Dialect::CommonLisp).unwrap();
         let mut root = tree.root_view();
         root.children[0].children[0].span = ByteSpan::new(ByteOffset::new(2), ByteOffset::new(3));
-        assert!(emit_node(
-            &root,
-            tree.source(),
-            Dialect::CommonLisp,
-            &[],
-            &mut String::new()
-        )
-        .is_err());
+        assert!(
+            emit_node(
+                &root,
+                tree.source(),
+                Dialect::CommonLisp,
+                &[],
+                &mut String::new()
+            )
+            .is_err()
+        );
     }
 }
