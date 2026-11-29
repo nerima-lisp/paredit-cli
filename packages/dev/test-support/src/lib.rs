@@ -20,6 +20,7 @@ pub mod emacs_oracle;
 pub mod enumerate;
 pub mod generate;
 pub mod lint;
+pub mod lossless;
 pub mod seeds;
 pub mod strategies;
 

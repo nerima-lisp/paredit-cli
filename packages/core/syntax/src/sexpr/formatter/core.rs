@@ -1018,7 +1018,10 @@ impl Formatter {
     /// all: one mixing a canonicalizable prefix with one that is not (e.g.
     /// `` '`x ``) is left exactly as written rather than partly rewritten.
     pub(super) fn canonical_prefix_heads(&self, node: &Node) -> Option<Vec<&'static str>> {
-        if self.quote_style != ReaderPrefixStyle::Canonical || node.reader_prefixes().is_empty() {
+        if node.opaque_reader_form
+            || self.quote_style != ReaderPrefixStyle::Canonical
+            || node.reader_prefixes().is_empty()
+        {
             return None;
         }
         node.reader_prefixes()
