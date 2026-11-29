@@ -1,3 +1,4 @@
+use crate::dialect::Dialect;
 use crate::sexpr::formatter::Formatter;
 use crate::sexpr::tree::{NodeKind, SyntaxTree};
 use crate::sexpr::types::NodeId;
@@ -16,7 +17,14 @@ impl Formatter {
             self.format_general_list(tree, node_id, depth, output);
             return;
         }
-        let body_column = self.add_indent(Self::last_line_width(output));
+        let base_column = Self::last_line_width(output);
+        let body_column = self.add_indent(base_column);
+        let named_let = matches!(self.dialect, Dialect::Scheme | Dialect::Racket)
+            && self.head_text(tree, node_id) == Some("let")
+            && node
+                .children
+                .get(1)
+                .is_some_and(|child| tree.node(*child).kind == NodeKind::Atom);
         output.push(delimiter.open());
 
         for (position, child) in node.children.iter().enumerate() {
@@ -37,7 +45,11 @@ impl Formatter {
                         tree,
                         node.children[position - 1],
                         *child,
-                        body_column,
+                        if named_let && position == 2 {
+                            self.add_indent(body_column)
+                        } else {
+                            body_column
+                        },
                         output,
                     );
                     self.format_node(tree, *child, depth + 1, output);

@@ -84,7 +84,7 @@ impl Formatter {
         let node = tree.node(node_id);
         let delimiter = self.list_delimiter(node);
         let base_column = Self::last_line_width(output);
-        let body_column = if self.dialect == Dialect::EmacsLisp {
+        let body_column = if matches!(self.dialect, Dialect::EmacsLisp | Dialect::Scheme) {
             base_column.saturating_add(1)
         } else {
             self.add_indent(base_column)
@@ -209,7 +209,12 @@ impl Formatter {
                     self.format_sequence_list(tree, *child, depth + 1, false, output);
                 }
                 (2, ClauseFormKind::Do) => {
-                    Self::break_to_column(body_column, output);
+                    let column = if matches!(self.dialect, Dialect::Scheme | Dialect::Racket) {
+                        self.add_indent(body_column)
+                    } else {
+                        body_column
+                    };
+                    Self::break_to_column(column, output);
                     self.format_body_clause(tree, *child, depth + 1, output);
                 }
                 _ => {

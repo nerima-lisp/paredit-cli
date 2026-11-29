@@ -976,7 +976,7 @@ impl Formatter {
                                 tree, node_id, depth, prefix_len, output,
                             );
                         }
-                        ListStyle::General => {
+                        ListStyle::General | ListStyle::SchemeBody(..) => {
                             self.format_general_list(tree, node_id, depth, output);
                         }
                     }
@@ -1034,7 +1034,7 @@ impl Formatter {
         start_column: usize,
     ) -> Option<String> {
         let head = self.head_text(tree, node_id);
-        if head.is_some_and(|head| self.style_for_head(head) != ListStyle::General) {
+        if head.is_some_and(|head| !self.style_for_head(head).can_compact()) {
             return None;
         }
         self.compact_node(tree, node_id, start_column)
@@ -1119,7 +1119,7 @@ impl Formatter {
                         NodeKind::List => {
                             if self
                                 .head_text(tree, current_id)
-                                .is_some_and(|head| self.style_for_head(head) != ListStyle::General)
+                                .is_some_and(|head| !self.style_for_head(head).can_compact())
                             {
                                 return None;
                             }
@@ -1165,12 +1165,12 @@ impl Formatter {
     /// `format.width-profiles` entry for its own head's resolved style, if
     /// one was configured, else `self.max_width`.
     ///
-    /// In practice only ever observed for [`ListStyle::General`] (or a style
-    /// [`Formatter::with_indent_overrides`] retargeted onto it): every other
+    /// In practice only observed for [`ListStyle::General`] and compactable
+    /// Scheme/Racket body forms, which share the general width profile: every other
     /// style already refuses to compact at all, unconditionally, before this
     /// value is ever read — this same function's `NodeKind::List` match arm,
-    /// two blocks down, bails via `return None` on a non-`General` head
-    /// before checking any width, for the entry node exactly as it does for
+    /// two blocks down, rejects non-compactable heads before checking width,
+    /// for the entry node exactly as it does for
     /// every recursively visited one. `formatter::tests::formatter`'s
     /// `with_max_width_narrows_the_inline_fit_threshold` documents that same
     /// restriction for the compiled-in `max_width`. This function still
@@ -1181,7 +1181,10 @@ impl Formatter {
         let Some(head) = self.head_text(tree, node_id) else {
             return self.max_width;
         };
-        let style = self.style_for_head(head);
+        let style = match self.style_for_head(head) {
+            ListStyle::SchemeBody(..) => ListStyle::General,
+            style => style,
+        };
         // Reverse search, matching `Formatter::style_for_head`: per this
         // struct's `width_profiles` field doc, a later entry for the same
         // style wins over an earlier one.

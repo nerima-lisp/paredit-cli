@@ -51,7 +51,14 @@ pub(super) enum ListStyle {
     /// One test/result pair per line. The payload is how many children precede
     /// the clauses and stay on the head line.
     ClojurePairClauses(usize),
+    SchemeBody(usize, usize),
     General,
+}
+
+impl ListStyle {
+    pub(super) fn can_compact(self) -> bool {
+        matches!(self, Self::General | Self::SchemeBody(..))
+    }
 }
 
 /// The vocabulary a project's `paredit.toml` may use in `format.indent-table`
@@ -140,6 +147,7 @@ impl Formatter {
         match self.dialect {
             Dialect::Clojure => Self::clojure_style_for_head(head),
             Dialect::EmacsLisp => Self::elisp_style_for_head(head),
+            Dialect::Scheme | Dialect::Racket => self.scheme_style_for_head(head),
             _ => Self::common_lisp_style_for_head(head),
         }
     }
@@ -196,6 +204,71 @@ impl Formatter {
             "if" | "if-let" | "if-let*" => ListStyle::ElispIf,
             "pcase" => ListStyle::CaseClauses,
             "cl-loop" => ListStyle::Loop,
+            _ => Self::common_lisp_style_for_head(head),
+        }
+    }
+
+    fn scheme_style_for_head(&self, head: &str) -> ListStyle {
+        match head {
+            "define" | "define-syntax" | "syntax-rules" => ListStyle::SchemeBody(1, 2),
+            "define-values" | "define-record-type" | "define-library"
+                if self.dialect == Dialect::Racket =>
+            {
+                ListStyle::SchemeBody(1, 2)
+            }
+            "define-values" | "define-record-type" | "define-library" => {
+                ListStyle::SchemeBody(1, 4)
+            }
+            "let-values"
+            | "let*-values"
+            | "and-let*"
+            | "let-syntax"
+            | "letrec-syntax"
+            | "letrec*"
+            | "with-syntax"
+            | "library"
+            | "parameterize"
+            | "guard"
+            | "match"
+            | "match-let*"
+            | "match-letrec"
+            | "call-with-input-file"
+            | "call-with-output-file"
+            | "call-with-port"
+            | "with-input-from-file"
+            | "with-input-from-port"
+            | "with-output-to-file"
+            | "with-output-to-port"
+            | "call-with-values"
+            | "test-group"
+            | "test-group-with-cleanup"
+            | "opt-lambda"
+            | "opt*-lambda"
+            | "check-case"
+            | "lambda-checked"
+            | "element"
+            | "mode"
+            | "with-mode"
+            | "make"
+            | "style"
+            | "root"
+            | "λ" => ListStyle::SchemeBody(1, 4),
+            "syntax-case" | "receive" | "let-optionals" | "let-optionals*" => {
+                ListStyle::SchemeBody(2, 4)
+            }
+            "dynamic-wind" => ListStyle::SchemeBody(3, 4),
+            "begin" | "delay" | "sequence" | "match-lambda" | "match-lambda*" => {
+                ListStyle::SchemeBody(0, 2)
+            }
+            _ if self.dialect == Dialect::Racket && matches!(head, "for/fold" | "for*/fold") => {
+                ListStyle::SchemeBody(2, 1)
+            }
+            _ if self.dialect == Dialect::Racket
+                && (head.starts_with("for/") || head.starts_with("for*/")) =>
+            {
+                ListStyle::SchemeBody(1, 1)
+            }
+            "module+" if self.dialect == Dialect::Racket => ListStyle::SchemeBody(1, 4),
             _ => Self::common_lisp_style_for_head(head),
         }
     }
