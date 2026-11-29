@@ -423,12 +423,17 @@ impl Formatter {
         }
     }
 
-    pub(super) fn uses_named_let_indent(&self, head: &str) -> bool {
-        matches!(self.dialect, Dialect::Scheme | Dialect::Racket) && head == "let"
+    pub(super) const fn uses_named_let_indent(&self, head: &str) -> bool {
+        matches!(self.dialect, Dialect::Scheme | Dialect::Racket)
+            && matches!(head.as_bytes(), [b'l', b'e', b't'])
     }
 
-    pub(super) fn cond_clause_offset(&self) -> Option<usize> {
-        matches!(self.dialect, Dialect::EmacsLisp | Dialect::Scheme).then_some(1)
+    pub(super) const fn cond_clause_offset(&self) -> Option<usize> {
+        if matches!(self.dialect, Dialect::EmacsLisp | Dialect::Scheme) {
+            Some(1)
+        } else {
+            None
+        }
     }
 
     pub(super) const fn do_end_has_extra_indent(&self) -> bool {
