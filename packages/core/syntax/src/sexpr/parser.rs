@@ -738,7 +738,12 @@ impl<'a> Parser<'a> {
         self.nodes[parent.get()].children.push(id);
     }
 
-    fn push_opaque_reader_form(&mut self, start: ByteOffset, end: ByteOffset) {
+    fn push_opaque_reader_form(
+        &mut self,
+        prefixes: Vec<PrefixToken>,
+        start: ByteOffset,
+        end: ByteOffset,
+    ) {
         let Some(&parent) = self.stack.last() else {
             debug_assert!(
                 false,
@@ -747,16 +752,26 @@ impl<'a> Parser<'a> {
             return;
         };
         let id = NodeId::new(self.nodes.len());
+        let span_start = prefixes
+            .first()
+            .map(|prefix| prefix.span.start())
+            .unwrap_or(start);
+        let symbol_offset = u32::try_from(start.get() - span_start.get())
+            .expect("an offset within a document a ByteOffset can address fits a u32");
+        let reader = ReaderPrefixes::boxed(
+            prefixes.iter().map(|prefix| prefix.kind).collect(),
+            prefixes.iter().map(|prefix| prefix.span).collect(),
+        );
         self.nodes.push(Node {
             kind: NodeKind::Atom,
             delimiter: None,
-            reader: None,
+            reader,
             parent: Some(parent),
             children: Vec::new(),
-            span: ByteSpan::new(start, end),
+            span: ByteSpan::new(span_start, end),
             open: None,
             close: None,
-            symbol_offset: 0,
+            symbol_offset,
             opaque_reader_form: true,
         });
         self.nodes[parent.get()].children.push(id);
@@ -903,17 +918,14 @@ impl<'a> Parser<'a> {
         width: usize,
         payload_forms: usize,
     ) -> std::result::Result<(), ParseError> {
-        let start = prefixes
-            .first()
-            .map(|prefix| prefix.span.start())
-            .unwrap_or(self.pos);
+        let start = self.pos;
         let reader_start = self.pos.get();
         self.advance_by(width);
         self.suppress_depth += 1;
         let result = (0..payload_forms).try_for_each(|_| self.skip_form(reader_start));
         self.suppress_depth -= 1;
         result?;
-        self.push_opaque_reader_form(start, self.pos);
+        self.push_opaque_reader_form(prefixes, start, self.pos);
         Ok(())
     }
 

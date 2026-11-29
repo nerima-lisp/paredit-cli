@@ -53,18 +53,7 @@ fn detects_simple_and_compound_feature_conditions() {
 
 /// A conditional behind a reader prefix reads the same in both readers.
 ///
-/// Both find nothing, and that is a known gap rather than the behaviour this
-/// test is here to endorse: `push_opaque_reader_form` records no reader
-/// prefixes and a `symbol_offset` of `0`, so an opaque form's text begins at
-/// the `'` rather than at the `#+`, and `reader_conditional` does not
-/// recognise it. `Dialect::CommonLisp` has always behaved this way — `inspect
-/// read-conditionals` reports zero findings for this input on a `.lisp` file —
-/// so it is a pre-existing defect in the report, not something introduced by
-/// making `Dialect::Unknown` agree with it.
-///
-/// It is pinned as *parity* rather than as an expected count so that fixing
-/// the gap has to fix both readers at once, and so the fix shows up here as a
-/// deliberate change rather than as a silent divergence.
+/// Both readers report the conditionals after their reader prefixes.
 #[test]
 fn a_conditional_behind_a_reader_prefix_reads_the_same_in_both_readers() {
     let input = "'#+sbcl selected #'#-sbcl rejected";
@@ -85,6 +74,7 @@ fn a_conditional_behind_a_reader_prefix_reads_the_same_in_both_readers() {
         kinds(&common_lisp),
         "the two readers disagree about a prefixed conditional"
     );
+    assert_eq!(kinds(&common_lisp).len(), 2);
 }
 
 /// Sibling conditionals are all found; one nested inside a guarded form is not.
