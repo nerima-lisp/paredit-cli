@@ -1,6 +1,6 @@
 use paredit_core_syntax::dialect::Dialect;
 use paredit_core_syntax::sexpr::{
-    Formatter, ReaderPrefix, ReaderPrefixStyle, SyntaxTree,
+    ExpressionView, Formatter, ReaderPrefix, ReaderPrefixStyle, SyntaxTree,
 };
 use paredit_dev_test_support::coverage::Coverage;
 use paredit_dev_test_support::enumerate::{enumerate_sexprs, Lexicon};
@@ -21,12 +21,43 @@ fn round_trip(source: &str, tree: &SyntaxTree, dialect: Dialect) -> Result<(), S
     Ok(())
 }
 
+fn check_ranges(node: &ExpressionView, source: &str) -> Result<(), String> {
+    node.span
+        .validate_against(source)
+        .map_err(|error| error.to_string())?;
+    node.content_span
+        .validate_against(source)
+        .map_err(|error| error.to_string())?;
+    if !node.span.contains_span(node.content_span) {
+        return Err(format!("content outside node: {:?}", node.span));
+    }
+    let mut previous_end = node.span.start().get();
+    for child in &node.children {
+        if !node.span.contains_span(child.span) || child.span.start().get() < previous_end {
+            return Err(format!(
+                "overlapping or uncontained child: {:?} in {:?}",
+                child.span, node.span
+            ));
+        }
+        check_ranges(child, source)?;
+        previous_end = child.span.end().get();
+    }
+    Ok(())
+}
+
+fn ranges(source: &str, view: &ExpressionView) -> Result<(), String> {
+    check_ranges(view, source)
+}
+
 fn exercise(dialect: Dialect) {
     let coverage = Coverage::new();
     let check = |source: &str, kind: &str| -> Result<(), String> {
         let tree = parsed(source, dialect)?;
         round_trip(source, &tree, dialect).map_err(|error| format!("round-trip: {error}"))?;
         coverage.record("round-trip", kind);
+        let view = tree.root_view();
+        ranges(source, &view).map_err(|error| format!("ranges: {error}"))?;
+        coverage.record("ranges", kind);
         Ok(())
     };
     for (kind, strategy) in [
@@ -56,7 +87,7 @@ fn exercise(dialect: Dialect) {
         .replay(dialect, |seed| check(&seed.text, "seed"))
         .unwrap_or_else(|error| panic!("seed: {error}"));
     assert_eq!(count, seeds.for_dialect(dialect).len());
-    for name in ["round-trip"] {
+    for name in ["round-trip", "ranges"] {
         for kind in ["document", "expression", "enumerated", "seed"] {
             let count = coverage.count(name, kind);
             assert!(count > 0, "{name} received no {kind} inputs");
