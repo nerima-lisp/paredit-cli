@@ -805,8 +805,10 @@ version = "1.7.1"
 dependencies = [
  "blake3",
  "paredit-core-syntax",
+ "paredit-dev-test-support",
  "proptest",
  "serde_json",
+ "tempfile",
  "thiserror",
 ]
 

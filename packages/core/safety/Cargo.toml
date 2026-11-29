@@ -18,7 +18,9 @@ serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+paredit-dev-test-support = { path = "../../dev/test-support" }
 proptest.workspace = true
+tempfile = "3"
 
 # Mandatory: without it this package silently opts out of the workspace lint
 # table, including `unsafe_code = "deny"`, with no error at all.
