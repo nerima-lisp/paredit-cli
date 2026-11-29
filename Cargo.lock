@@ -804,9 +804,12 @@ name = "paredit-core-safety"
 version = "1.7.1"
 dependencies = [
  "blake3",
+ "paredit-core-cli",
  "paredit-core-syntax",
+ "paredit-dev-test-support",
  "proptest",
  "serde_json",
+ "tempfile",
  "thiserror",
 ]
 
