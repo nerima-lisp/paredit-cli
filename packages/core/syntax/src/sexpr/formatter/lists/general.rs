@@ -1,6 +1,6 @@
 use unicode_width::UnicodeWidthStr;
 
-use crate::sexpr::formatter::Formatter;
+use crate::sexpr::formatter::{Formatter, styles::ListStyle};
 use crate::sexpr::tree::{NodeKind, SyntaxTree};
 use crate::sexpr::types::{Delimiter, NodeId};
 
@@ -15,6 +15,9 @@ impl Formatter {
         let node = tree.node(node_id);
         let delimiter = self.list_delimiter(node);
         let base_column = Self::last_line_width(output);
+        let style = self
+            .head_text(tree, node_id)
+            .map(|head| self.style_for_head(head));
         output.push(delimiter.open());
 
         // When the first argument shares the head's line, subsequent
@@ -63,13 +66,33 @@ impl Formatter {
                             first_arg_column = Some(col);
                         }
                     } else {
-                        let element_column = base_column.saturating_add(1);
+                        let element_column = match style {
+                            Some(ListStyle::SchemeBody {
+                                first_arg_offset: offset,
+                                ..
+                            }) => base_column.saturating_add(offset),
+                            _ => base_column.saturating_add(1),
+                        };
                         Self::break_to_column(element_column, output);
                         self.format_node(tree, *child, depth + 1, output);
                     }
                 }
                 _ => {
-                    let element_column = first_arg_column.unwrap_or(base_column.saturating_add(1));
+                    let element_column = match style {
+                        Some(ListStyle::SchemeBody {
+                            distinguished_args: 0,
+                            ..
+                        }) => first_arg_column.unwrap_or_else(|| self.add_indent(base_column)),
+                        Some(ListStyle::SchemeBody {
+                            distinguished_args: prefix,
+                            ..
+                        }) if position > prefix => self.add_indent(base_column),
+                        Some(ListStyle::SchemeBody {
+                            first_arg_offset: 4,
+                            ..
+                        }) => base_column.saturating_add(4),
+                        _ => first_arg_column.unwrap_or(base_column.saturating_add(1)),
+                    };
                     Self::break_to_column(element_column, output);
                     self.format_node(tree, *child, depth + 1, output);
                 }

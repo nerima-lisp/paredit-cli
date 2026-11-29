@@ -1,4 +1,3 @@
-use crate::dialect::Dialect;
 use crate::sexpr::formatter::Formatter;
 use crate::sexpr::tree::{NodeKind, SyntaxTree};
 use crate::sexpr::types::NodeId;
@@ -84,11 +83,10 @@ impl Formatter {
         let node = tree.node(node_id);
         let delimiter = self.list_delimiter(node);
         let base_column = Self::last_line_width(output);
-        let body_column = if self.dialect == Dialect::EmacsLisp {
-            base_column.saturating_add(1)
-        } else {
-            self.add_indent(base_column)
-        };
+        let body_column = self.cond_clause_offset().map_or_else(
+            || self.add_indent(base_column),
+            |offset| base_column.saturating_add(offset),
+        );
         output.push(delimiter.open());
 
         for (position, child) in node.children.iter().enumerate() {
@@ -209,7 +207,12 @@ impl Formatter {
                     self.format_sequence_list(tree, *child, depth + 1, false, output);
                 }
                 (2, ClauseFormKind::Do) => {
-                    Self::break_to_column(body_column, output);
+                    let column = if self.do_end_has_extra_indent() {
+                        self.add_indent(body_column)
+                    } else {
+                        body_column
+                    };
+                    Self::break_to_column(column, output);
                     self.format_body_clause(tree, *child, depth + 1, output);
                 }
                 _ => {

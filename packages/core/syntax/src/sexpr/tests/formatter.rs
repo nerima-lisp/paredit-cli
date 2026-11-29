@@ -2653,3 +2653,159 @@ fn no_shape_specific_layout_drops_a_child_reader_prefix() {
         );
     }
 }
+
+#[test]
+fn scheme_and_racket_indentation_matches_emacs() {
+    let cases = [
+        (
+            Dialect::Scheme,
+            "scheme-define-body",
+            include_str!("fixtures/indent/scheme-define-body.in"),
+            include_str!("fixtures/indent/scheme-define-body.emacs"),
+        ),
+        (
+            Dialect::Scheme,
+            "scheme-named-let",
+            include_str!("fixtures/indent/scheme-named-let.in"),
+            include_str!("fixtures/indent/scheme-named-let.emacs"),
+        ),
+        (
+            Dialect::Scheme,
+            "scheme-syntax-rules",
+            include_str!("fixtures/indent/scheme-syntax-rules.in"),
+            include_str!("fixtures/indent/scheme-syntax-rules.emacs"),
+        ),
+        (
+            Dialect::Scheme,
+            "scheme-cond-clauses",
+            include_str!("fixtures/indent/scheme-cond-clauses.in"),
+            include_str!("fixtures/indent/scheme-cond-clauses.emacs"),
+        ),
+        (
+            Dialect::Scheme,
+            "scheme-let-values",
+            include_str!("fixtures/indent/scheme-let-values.in"),
+            include_str!("fixtures/indent/scheme-let-values.emacs"),
+        ),
+        (
+            Dialect::Scheme,
+            "scheme-let-values-long",
+            include_str!("fixtures/indent/scheme-let-values-long.in"),
+            include_str!("fixtures/indent/scheme-let-values-long.emacs"),
+        ),
+        (
+            Dialect::Scheme,
+            "scheme-do-loop",
+            include_str!("fixtures/indent/scheme-do-loop.in"),
+            include_str!("fixtures/indent/scheme-do-loop.emacs"),
+        ),
+        (
+            Dialect::Racket,
+            "racket-define-body",
+            include_str!("fixtures/indent/racket-define-body.in"),
+            include_str!("fixtures/indent/racket-define-body.emacs"),
+        ),
+        (
+            Dialect::Racket,
+            "racket-define-long-header",
+            include_str!("fixtures/indent/racket-define-long-header.in"),
+            include_str!("fixtures/indent/racket-define-long-header.emacs"),
+        ),
+        (
+            Dialect::Racket,
+            "racket-match-clauses",
+            include_str!("fixtures/indent/racket-match-clauses.in"),
+            include_str!("fixtures/indent/racket-match-clauses.emacs"),
+        ),
+        (
+            Dialect::Racket,
+            "racket-parameterize-body",
+            include_str!("fixtures/indent/racket-parameterize-body.in"),
+            include_str!("fixtures/indent/racket-parameterize-body.emacs"),
+        ),
+        (
+            Dialect::Racket,
+            "racket-for-fold",
+            include_str!("fixtures/indent/racket-for-fold.in"),
+            include_str!("fixtures/indent/racket-for-fold.emacs"),
+        ),
+        (
+            Dialect::Racket,
+            "racket-for-list-break",
+            include_str!("fixtures/indent/racket-for-list-break.in"),
+            include_str!("fixtures/indent/racket-for-list-break.emacs"),
+        ),
+        (
+            Dialect::Racket,
+            // The body now fits after its indentation moves left; the original
+            // Emacs fixture preserves the old, wider layout for comparison.
+            "racket-for-list-short",
+            include_str!("fixtures/indent/racket-for-list-short.in"),
+            include_str!("fixtures/indent/racket-for-list-short-current.emacs"),
+        ),
+        (
+            Dialect::Racket,
+            "racket-module-plus-body",
+            include_str!("fixtures/indent/racket-module-plus-body.in"),
+            include_str!("fixtures/indent/racket-module-plus-body.emacs"),
+        ),
+        (
+            Dialect::Racket,
+            "racket-named-let",
+            include_str!("fixtures/indent/racket-named-let.in"),
+            include_str!("fixtures/indent/racket-named-let.emacs"),
+        ),
+        (
+            Dialect::Racket,
+            "racket-newline-join-define",
+            include_str!("fixtures/indent/racket-newline-join-define.in"),
+            include_str!("fixtures/indent/racket-newline-join-define.emacs"),
+        ),
+    ];
+    for (dialect, name, input, expected) in cases {
+        let tree = SyntaxTree::parse_with_dialect(input, dialect).expect("valid fixture");
+        let formatter = Formatter::with_dialect(2, dialect).with_max_width(80);
+        let actual = formatter.format(&tree);
+        assert_eq!(actual, expected, "{name}");
+    }
+}
+
+#[test]
+fn scheme_body_uses_general_width_profile() {
+    for dialect in [Dialect::Scheme, Dialect::Racket] {
+        let tree = SyntaxTree::parse_with_dialect("(define x 123456789)", dialect).expect("valid");
+        let formatted = Formatter::with_dialect(2, dialect)
+            .with_width_profiles(&[("general".to_owned(), 10)])
+            .expect("general width profile")
+            .format(&tree);
+        assert_eq!(formatted, "(define x\n  123456789)\n", "{dialect:?}");
+    }
+}
+
+#[test]
+fn dialect_mode_heads_match_emacs() {
+    for (dialect, input, expected) in [
+        (
+            Dialect::Scheme,
+            include_str!("fixtures/indent/scheme-mode-heads.in"),
+            include_str!("fixtures/indent/scheme-mode-heads.emacs"),
+        ),
+        (
+            Dialect::Racket,
+            include_str!("fixtures/indent/racket-mode-heads.in"),
+            include_str!("fixtures/indent/racket-mode-heads.emacs"),
+        ),
+    ] {
+        let tree = SyntaxTree::parse_with_dialect(input, dialect).expect("valid fixture");
+        let actual = Formatter::with_dialect(2, dialect)
+            .with_max_width(80)
+            .format(&tree);
+        let actual_forms: Vec<_> = actual.trim_end().split("\n\n").collect();
+        let expected_forms: Vec<_> = expected.trim_end().split("\n\n").collect();
+        assert_eq!(actual_forms.len(), expected_forms.len(), "{dialect:?}");
+        for (actual, expected) in actual_forms.iter().zip(expected_forms) {
+            assert_eq!(*actual, expected, "{dialect:?}");
+        }
+        assert_eq!(actual, expected);
+    }
+}
