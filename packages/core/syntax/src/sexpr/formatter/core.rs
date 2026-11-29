@@ -942,12 +942,15 @@ impl Formatter {
                         ListStyle::PairAssignment => {
                             self.format_pair_assignment_form(tree, node_id, depth, output);
                         }
-                        ListStyle::Loop(offset, indent_nested) => {
+                        ListStyle::Loop {
+                            continuation_offset,
+                            indent_nested,
+                        } => {
                             self.format_loop_form(
                                 tree,
                                 node_id,
                                 depth,
-                                offset,
+                                continuation_offset,
                                 indent_nested,
                                 output,
                             );

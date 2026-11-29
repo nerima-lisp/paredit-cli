@@ -24,7 +24,14 @@ pub(super) enum ListStyle {
     Prog,
     Declaration,
     PairAssignment,
-    Loop(usize, bool),
+    Loop {
+        /// Columns from the opening delimiter to subsequent clauses. Emacs
+        /// `cl-indent.el` defaults `lisp-loop-keyword-indentation` to 6;
+        /// Emacs Lisp aligns under the first argument of `(cl-loop ` at 9.
+        continuation_offset: usize,
+        /// Indent actions nested under conditional clauses by one indent step.
+        indent_nested: bool,
+    },
     HeadBody,
     If,
     ElispIf,
@@ -211,12 +218,32 @@ impl Formatter {
             "if" | "if-let" | "if-let*" => ListStyle::ElispIf,
             "pcase" | "pcase-exhaustive" | "cl-case" | "cl-ecase" | "cl-typecase"
             | "cl-etypecase" => ListStyle::CaseClauses,
-            "cl-loop" => ListStyle::Loop(9, false),
+            // With no indent property, Emacs aligns clauses under the first
+            // argument of `(cl-loop `, nine columns after the opening paren.
+            "cl-loop" => ListStyle::Loop {
+                continuation_offset: 9,
+                indent_nested: false,
+            },
             "throw" => ListStyle::General,
-            "ignore-errors" | "eval-when-compile" | "with-no-warnings" => {
-                Self::distinguished_body(0, 2)
+            "when" | "unless" | "let" => Self::common_lisp_style_for_head(head),
+            _ => Self::elisp_indent_spec(&normalized_head.to_ascii_lowercase()).map_or_else(
+                || Self::common_lisp_style_for_head(head),
+                |(args, offset)| Self::distinguished_body(args, offset),
+            ),
+        }
+    }
+
+    fn elisp_indent_spec(head: &str) -> Option<(usize, usize)> {
+        match head {
+            // Emacs lisp-mode.el sets save-excursion to indent 0; a broken
+            // first argument starts two columns after the opening delimiter.
+            "ignore-errors" | "eval-when-compile" | "with-no-warnings" | "save-excursion" => {
+                Some((0, 2))
             }
-            "cl-block"
+            "when"
+            | "unless"
+            | "let"
+            | "cl-block"
             | "cl-return-from"
             | "cl-dolist"
             | "cl-dotimes"
@@ -227,12 +254,14 @@ impl Formatter {
             | "with-suppressed-warnings"
             | "let-alist"
             | "cl-defstruct"
-            | "def-edebug-elem-spec" => Self::distinguished_body(1, 4),
+            | "def-edebug-elem-spec" => Some((1, 4)),
             "use-package"
             | "pcase-lambda"
             | "define-button-type"
-            | "define-obsolete-function-alias" => Self::distinguished_body(1, 2),
-            "cl-destructuring-bind"
+            | "define-obsolete-function-alias"
+            | "defface" => Some((1, 2)),
+            "if"
+            | "cl-destructuring-bind"
             | "cl-callf"
             | "cl-define-compiler-macro"
             | "gv-letplace"
@@ -246,10 +275,9 @@ impl Formatter {
             | "cl-do"
             | "named-let"
             | "seq-let"
-            | "map-let" => Self::distinguished_body(2, 4),
-            "macroexp-let2" | "cl-callf2" => Self::distinguished_body(3, 4),
-            "defface" => Self::distinguished_body(1, 2),
-            _ => Self::common_lisp_style_for_head(head),
+            | "map-let" => Some((2, 4)),
+            "macroexp-let2" | "cl-callf2" => Some((3, 4)),
+            _ => None,
         }
     }
 
@@ -489,25 +517,30 @@ impl Formatter {
     }
 
     pub(super) fn body_clause_child_offset(&self, head: Option<&str>, position: usize) -> usize {
-        match head {
-            Some("if") if position <= 2 => return 4,
-            Some("if") => return 2,
-            Some("when" | "unless" | "let") if position == 1 => return 4,
-            Some("when" | "unless" | "let" | "save-excursion") => return 2,
-            _ => {}
-        }
-        match head.map(|head| self.style_for_head(head)) {
-            Some(ListStyle::DistinguishedBody {
-                distinguished_args,
-                first_arg_offset,
-            }) => {
-                if position <= distinguished_args {
-                    first_arg_offset
-                } else {
-                    2
+        let spec = head.and_then(|head| {
+            if matches!(
+                Self::elisp_style_for_head(head),
+                ListStyle::DistinguishedBody { .. }
+            ) {
+                if !matches!(
+                    self.style_for_head(head),
+                    ListStyle::DistinguishedBody { .. }
+                ) {
+                    return None;
                 }
+                Self::elisp_indent_spec(
+                    &normalize_common_lisp_operator_head(head).to_ascii_lowercase(),
+                )
+            } else {
+                Self::elisp_indent_spec(head)
             }
-            _ => 1,
+        });
+        match spec {
+            Some((distinguished_args, first_arg_offset)) if position <= distinguished_args => {
+                first_arg_offset
+            }
+            Some(_) => 2,
+            None => 1,
         }
     }
 
@@ -558,7 +591,13 @@ impl Formatter {
                 operator if operator.is_clause_binding() => return ListStyle::ClauseForm,
                 operator if operator.is_do_binding() => return ListStyle::Do,
                 operator if operator.is_prog_binding() => return ListStyle::Prog,
-                CommonLispOperator::Loop => return ListStyle::Loop(6, true),
+                // Emacs cl-indent defaults lisp-loop-keyword-indentation to 6.
+                CommonLispOperator::Loop => {
+                    return ListStyle::Loop {
+                        continuation_offset: 6,
+                        indent_nested: true,
+                    };
+                }
                 _ => {}
             }
         }
