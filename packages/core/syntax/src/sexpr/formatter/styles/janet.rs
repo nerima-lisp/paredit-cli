@@ -20,8 +20,8 @@ impl Formatter {
     pub(super) fn janet_indent_spec(head: &str) -> Option<(usize, usize)> {
         match head {
             "and" | "cond" | "do" | "or" | "reduce" | "try" => Some((0, 2)),
-            "case" | "if" | "if-let" | "if-not" | "let" | "loop" | "match" | "unless"
-            | "when" | "when-let" | "while" => Some((1, 4)),
+            "case" | "if" | "if-let" | "if-not" | "let" | "loop" | "match" | "unless" | "when"
+            | "when-let" | "while" => Some((1, 4)),
             "each" => Some((2, 4)),
             "for" => Some((3, 4)),
             "fn" | "varfn" => Some((1, 2)),

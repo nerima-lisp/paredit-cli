@@ -65,10 +65,9 @@ impl ClojureOperator {
             | Self::Dotimes
             | Self::For => ClojureIndentStyle::BindingVector,
 
-            Self::Thread
-            | Self::ThreadLast
-            | Self::SomeThread
-            | Self::SomeThreadLast => ClojureIndentStyle::Threading(1),
+            Self::Thread | Self::ThreadLast | Self::SomeThread | Self::SomeThreadLast => {
+                ClojureIndentStyle::Threading(1)
+            }
             Self::CondThread | Self::CondThreadLast => ClojureIndentStyle::Body(1),
             // `(as-> value name step ...)` keeps the rebinding name with the
             // value, so the steps below it line up the same way as `->`.

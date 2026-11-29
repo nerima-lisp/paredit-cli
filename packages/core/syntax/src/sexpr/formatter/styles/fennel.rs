@@ -4,13 +4,17 @@ pub(super) fn indent_spec(head: &str) -> Option<(usize, usize)> {
     match head {
         "lambda" | "λ" | "fn" | "while" | "eval-compiler" | "macro" => Some((1, 2)),
         "do" => Some((0, 2)),
-        "let" | "when" | "for" | "each" | "doto" | "match" | "match-try" | "case"
-        | "case-try" | "with-open" | "collect" | "icollect" | "fcollect" | "accumulate"
-        | "faccumulate" => Some((1, 4)),
+        "let" | "when" | "for" | "each" | "doto" | "match" | "match-try" | "case" | "case-try"
+        | "with-open" | "collect" | "icollect" | "fcollect" | "accumulate" | "faccumulate" => {
+            Some((1, 4))
+        }
         _ if head.starts_with("def")
             || head.starts_with("with-")
             || head.contains(".def")
-            || head.contains(".with-") => Some((1, 2)),
+            || head.contains(".with-") =>
+        {
+            Some((1, 2))
+        }
         _ => None,
     }
 }

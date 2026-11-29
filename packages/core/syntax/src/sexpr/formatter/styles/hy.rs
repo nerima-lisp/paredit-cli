@@ -1,8 +1,12 @@
 use super::{Formatter, ListStyle};
 
 pub(super) fn indent_spec(head: &str) -> Option<(usize, usize)> {
-    if matches!(head, "when" | "unless" | "for" | "for*" | "for/a" | "for/a*" | "while" | "except" | "catch")
-        || ["def", "let", "with", "fn"].iter().any(|pattern| head.contains(pattern))
+    if matches!(
+        head,
+        "when" | "unless" | "for" | "for*" | "for/a" | "for/a*" | "while" | "except" | "catch"
+    ) || ["def", "let", "with", "fn"]
+        .iter()
+        .any(|pattern| head.contains(pattern))
     {
         Some((1, 2))
     } else {

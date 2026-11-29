@@ -76,7 +76,10 @@ pub(super) enum ListStyle {
 
 impl ListStyle {
     pub(super) const fn can_compact(self) -> bool {
-        matches!(self, Self::General | Self::DistinguishedBody { compact: true, .. })
+        matches!(
+            self,
+            Self::General | Self::DistinguishedBody { compact: true, .. }
+        )
     }
 }
 
@@ -165,7 +168,9 @@ impl Formatter {
         }
         match self.dialect {
             Dialect::Clojure => Self::clojure_style_for_head(head),
-            Dialect::Hy => hy::style(head).unwrap_or_else(|| Self::common_lisp_style_for_head(head)),
+            Dialect::Hy => {
+                hy::style(head).unwrap_or_else(|| Self::common_lisp_style_for_head(head))
+            }
             Dialect::Fennel => {
                 fennel::style(head).unwrap_or_else(|| Self::common_lisp_style_for_head(head))
             }
@@ -518,7 +523,10 @@ impl Formatter {
     }
 
     pub(super) const fn cond_clause_offset(&self) -> Option<usize> {
-        if matches!(self.dialect, Dialect::EmacsLisp | Dialect::Scheme | Dialect::Fennel) {
+        if matches!(
+            self.dialect,
+            Dialect::EmacsLisp | Dialect::Scheme | Dialect::Fennel
+        ) {
             Some(1)
         } else {
             None
@@ -530,7 +538,10 @@ impl Formatter {
     }
 
     pub(super) const fn body_clause_offset(&self) -> Option<usize> {
-        if matches!(self.dialect, Dialect::EmacsLisp | Dialect::Hy | Dialect::Fennel | Dialect::Janet) {
+        if matches!(
+            self.dialect,
+            Dialect::EmacsLisp | Dialect::Hy | Dialect::Fennel | Dialect::Janet
+        ) {
             Some(1)
         } else {
             None
@@ -541,7 +552,10 @@ impl Formatter {
         let spec = head.and_then(|head| {
             match self.dialect {
                 Dialect::Hy | Dialect::Fennel | Dialect::Janet => {
-                    if !matches!(self.style_for_head(head), ListStyle::DistinguishedBody { .. }) {
+                    if !matches!(
+                        self.style_for_head(head),
+                        ListStyle::DistinguishedBody { .. }
+                    ) {
                         return None;
                     }
                     return match self.dialect {
