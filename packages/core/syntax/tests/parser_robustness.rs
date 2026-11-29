@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use paredit_core_syntax::dialect::Dialect;
 use paredit_core_syntax::sexpr::{
     ExpressionView, Formatter, ReaderPrefix, ReaderPrefixStyle, SyntaxTree,
@@ -109,17 +111,45 @@ fn prefixes(source: &str, view: &ExpressionView, dialect: Dialect) -> Result<(),
     Ok(())
 }
 
+fn dialect_detection(source: &str, _dialect: Dialect) -> Result<(), String> {
+    for path in [
+        None,
+        Some("file"),
+        Some("file.scm"),
+        Some("file.rkt"),
+        Some("file.el"),
+        Some("file.clj"),
+        Some("file.lisp"),
+        Some("file.hy"),
+        Some("file.carp"),
+        Some("file.janet"),
+        Some("file.fnl"),
+        Some("file.lfe"),
+    ] {
+        let path = path.map(Path::new);
+        let first = Dialect::detect_in_source(path, None, source);
+        if first != Dialect::detect_in_source(path, None, source) {
+            return Err(format!(
+                "dialect detection changed for {path:?}: {source:?}"
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn exercise(dialect: Dialect) {
     let coverage = Coverage::new();
     let check = |source: &str, kind: &str| -> Result<(), String> {
         let tree = parsed(source, dialect)?;
+        let view = tree.root_view();
         round_trip(source, &tree, dialect).map_err(|error| format!("round-trip: {error}"))?;
         coverage.record("round-trip", kind);
-        let view = tree.root_view();
         ranges(source, &view).map_err(|error| format!("ranges: {error}"))?;
         coverage.record("ranges", kind);
         prefixes(source, &view, dialect).map_err(|error| format!("prefixes: {error}"))?;
         coverage.record("prefixes", kind);
+        dialect_detection(source, dialect).map_err(|error| format!("dialect: {error}"))?;
+        coverage.record("dialect", kind);
         Ok(())
     };
     for (kind, strategy) in [
@@ -149,7 +179,7 @@ fn exercise(dialect: Dialect) {
         .replay(dialect, |seed| check(&seed.text, "seed"))
         .unwrap_or_else(|error| panic!("seed: {error}"));
     assert_eq!(count, seeds.for_dialect(dialect).len());
-    for name in ["round-trip", "ranges", "prefixes"] {
+    for name in ["round-trip", "ranges", "prefixes", "dialect"] {
         for kind in ["document", "expression", "enumerated", "seed"] {
             let count = coverage.count(name, kind);
             assert!(count > 0, "{name} received no {kind} inputs");
