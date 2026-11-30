@@ -4,4 +4,3 @@
 #
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
-cc 549e7ee652dbed946a6e82576727ba9dbe80b225dfbd74e63545031c8a6e5681 # shrinks to "(,.\" \")\n(* a)\n"

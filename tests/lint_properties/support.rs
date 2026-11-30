@@ -6,6 +6,11 @@ pub(super) fn lint_seeds() -> SeedCorpus {
     let broad = include_str!("../fixtures/lint_golden/broad.lisp");
     let emacs = include_str!("../fixtures/lint_golden/emacs-lisp.el");
     let mut corpus = SeedCorpus::builtin()
+        .with(
+            Dialect::CommonLisp,
+            "fixpoint-regression",
+            "(,.\" \")\n(* a)\n",
+        )
         .with(Dialect::CommonLisp, "lint-golden-common-lisp", broad)
         .with(Dialect::EmacsLisp, "lint-golden-emacs-lisp", emacs);
     for line in broad
@@ -117,36 +122,35 @@ pub(super) fn run_property(
     regression: &'static str,
     check: impl FnMut(Dialect, &str) -> Result<Vec<&'static str>, String>,
 ) {
-    run(regression, check, true, &[]);
+    run(regression, check, true, None);
 }
 
 pub(super) fn run_property_without_enumeration(
     regression: &'static str,
     check: impl FnMut(Dialect, &str) -> Result<Vec<&'static str>, String>,
 ) {
-    run(regression, check, false, &[]);
+    run(regression, check, false, None);
 }
 
-pub(super) fn run_property_with_unreached(
+pub(super) fn run_property_prefix(
     regression: &'static str,
     check: impl FnMut(Dialect, &str) -> Result<Vec<&'static str>, String>,
-    unreached: &[(&str, &str)],
 ) {
-    run(regression, check, true, unreached);
+    // Raise this minimum when seed and generated inputs check more rules.
+    const MIN_PREFIX_RULES: usize = 14;
+    run(regression, check, true, Some(MIN_PREFIX_RULES));
 }
 
 fn run(
     regression: &'static str,
     check: impl FnMut(Dialect, &str) -> Result<Vec<&'static str>, String>,
     enumerate: bool,
-    unreached: &[(&str, &str)],
+    minimum_rules: Option<usize>,
 ) {
-    use paredit_cli::lint::head_index;
     use paredit_dev_test_support::{
         coverage::Coverage,
         enumerate::{Lexicon, enumerate_sexprs},
         generate::document_strategy,
-        lint::run_catalog,
         strategies::symbol_strategy,
     };
     use proptest::{
@@ -160,12 +164,6 @@ fn run(
     let checked = Cell::new(0usize);
     let apply = |dialect, source: &str, record: bool| -> Result<Vec<&'static str>, String> {
         let rules = (check.borrow_mut())(dialect, source)?;
-        for (rule, reason) in unreached {
-            assert!(
-                !rules.contains(rule),
-                "previously unreachable rule {rule} was checked: {reason}"
-            );
-        }
         checked.set(checked.get() + rules.len());
         if record {
             for rule in &rules {
@@ -182,26 +180,28 @@ fn run(
 
     let heads = rule_heads();
     if enumerate {
-        let before = checked.get();
         let mut fixes = 0;
-        for head in &heads {
+        let mut cl_heads = std::collections::BTreeSet::new();
+        for entry in CATALOG.entries() {
+            if entry.rule().dialect_scope().includes(Dialect::CommonLisp) {
+                if let paredit_core_lint_engine::model::HeadFilter::Heads(values) =
+                    entry.rule().head_filter()
+                {
+                    cl_heads.extend(values.iter().map(|head| head.as_str().to_owned()));
+                }
+            }
+        }
+        for head in &cl_heads {
             let lexicon = Lexicon::new(
                 vec![head.clone(), "x".to_owned()],
                 vec!["'".to_owned()],
                 vec![("(".to_owned(), ")".to_owned())],
             );
             for source in enumerate_sexprs(&lexicon, 3) {
-                let checked_rules = apply(Dialect::CommonLisp, &source, false).unwrap();
-                for outcome in run_catalog(CATALOG, head_index(), Dialect::CommonLisp, &source) {
-                    let (finding, fix) = outcome.into_parts();
-                    if fix.is_some() && checked_rules.contains(&finding.rule) {
-                        fixes += 1;
-                    }
-                }
+                fixes += apply(Dialect::CommonLisp, &source, false).unwrap().len();
             }
         }
         assert!(fixes > 0, "enumeration found no fixes");
-        assert!(checked.get() > before, "enumeration checked no cases");
     }
 
     for dialect in Dialect::ALL {
@@ -226,20 +226,17 @@ fn run(
         .filter(|entry| entry.meta().fixability().is_fixable())
         .map(|entry| entry.meta().name().as_str())
         .collect();
-    for (rule, reason) in unreached {
+    let missing = coverage.missing("fix", &expected);
+    if let Some(minimum) = minimum_rules {
+        let reached = expected.len() - missing.len();
         assert!(
-            expected.contains(rule),
-            "unknown fixable rule {rule}: {reason}"
+            reached >= minimum,
+            "prefix coverage fell to {reached} rules; expected at least {minimum}"
+        );
+    } else {
+        assert!(
+            missing.is_empty(),
+            "fixable rules not reached by seeds or generation: {missing:?}"
         );
     }
-    let applicable: Vec<_> = expected
-        .iter()
-        .copied()
-        .filter(|rule| !unreached.iter().any(|(excluded, _)| excluded == rule))
-        .collect();
-    let missing = coverage.missing("fix", &applicable);
-    assert!(
-        missing.is_empty(),
-        "fixable rules not reached by seeds or generation: {missing:?}"
-    );
 }

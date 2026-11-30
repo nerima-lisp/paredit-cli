@@ -1,7 +1,8 @@
 use std::{fs, process::Command};
 
-use paredit_cli::lint::CATALOG;
+use paredit_cli::lint::{CATALOG, head_index};
 use paredit_core_syntax::dialect::Dialect;
+use paredit_dev_test_support::lint::run_catalog;
 
 const fn extension(dialect: Dialect) -> &'static str {
     match dialect {
@@ -73,7 +74,7 @@ fn check_fixpoint(dialect: Dialect, source: &str) -> Result<(String, Vec<&'stati
                     .names()
                     .find(|candidate| *candidate == name)
                     .ok_or_else(|| format!("unknown applied rule: {name}"))?;
-                for _ in 0..count {
+                if count > 0 {
                     rules.push(rule);
                 }
             }
@@ -81,14 +82,20 @@ fn check_fixpoint(dialect: Dialect, source: &str) -> Result<(String, Vec<&'stati
         let fixed = fs::read_to_string(&file).map_err(|e| e.to_string())?;
         Ok((fixed, rules))
     };
-    let (first, rules) = apply()?;
-    let (second, _) = apply()?;
-    if first != second {
+    let (fixed, rules) = apply()?;
+    let remaining: Vec<_> = run_catalog(CATALOG, head_index(), dialect, &fixed)
+        .into_iter()
+        .filter_map(|outcome| {
+            let (finding, fix) = outcome.into_parts();
+            fix.map(|_| finding.rule)
+        })
+        .collect();
+    if !remaining.is_empty() {
         return Err(format!(
-            "fix apply is not idempotent for {dialect:?}: {source:?} -> {first:?} -> {second:?}"
+            "fix apply left fixable findings {remaining:?} for {dialect:?}: {source:?} -> {fixed:?}"
         ));
     }
-    Ok((first, rules))
+    Ok((fixed, rules))
 }
 
 #[test]
