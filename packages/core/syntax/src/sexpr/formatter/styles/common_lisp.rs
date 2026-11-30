@@ -83,6 +83,13 @@ fn arg_columns_for_head(head: &str) -> ArgColumns {
 pub(super) fn style(head: &str) -> Option<ListStyle> {
     let normalized = normalize_common_lisp_operator_head(head).to_ascii_lowercase();
     match normalized.as_str() {
+        // `common-lisp-loop-part-indentation` puts every clause of an extended
+        // `loop` at `lisp-loop-keyword-indentation`; it has no notion of a
+        // conditional clause nesting its actions.
+        "loop" => Some(ListStyle::Loop {
+            continuation_offset: 6,
+            indent_nested: false,
+        }),
         // (2): the first argument is a body form, later ones align under it.
         "with-standard-io-syntax" => Some(Formatter::distinguished_body_with_compact(0, 2, false)),
         // ((&whole 4 1 &rest 1) &body)

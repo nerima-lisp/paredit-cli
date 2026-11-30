@@ -116,7 +116,7 @@ fn cli_formats_loop_clause_indentation() {
         "format-loop",
         "loop.lisp",
         "(loop for item in items when (valid-p item) collect (transform item) finally (return result))\n",
-        "(loop for item in items\n      when (valid-p item)\n        collect (transform item)\n      finally (return result))\n",
+        "(loop for item in items\n      when (valid-p item)\n      collect (transform item)\n      finally (return result))\n",
     );
 }
 

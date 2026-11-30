@@ -3014,6 +3014,11 @@ fn common_lisp_indentation_matches_emacs() {
             include_str!("fixtures/indent/common-lisp-do-tagbody.in"),
             include_str!("fixtures/indent/common-lisp-do-tagbody.emacs"),
         ),
+        (
+            "common-lisp-loop-clauses",
+            include_str!("fixtures/indent/common-lisp-loop-clauses.in"),
+            include_str!("fixtures/indent/common-lisp-loop-clauses.emacs"),
+        ),
     ];
     for (name, input, expected) in cases {
         let tree =
