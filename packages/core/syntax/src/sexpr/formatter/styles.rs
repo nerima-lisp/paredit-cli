@@ -2,6 +2,7 @@ mod common_lisp;
 mod fennel;
 mod hy;
 mod janet;
+mod lfe;
 
 use super::Formatter;
 use crate::clojure::{ClojureIndentStyle, clojure_indent_style_for_head};
@@ -179,6 +180,7 @@ impl Formatter {
                 fennel::style(head).unwrap_or_else(|| Self::common_lisp_style_for_head(head))
             }
             Dialect::Janet => Self::janet_style_for_head(head),
+            Dialect::Lfe => lfe::style(head),
             Dialect::EmacsLisp => Self::elisp_style_for_head(head),
             Dialect::Scheme => Self::scheme_style_for_head(head),
             Dialect::Racket => Self::racket_style_for_head(head),
@@ -532,7 +534,7 @@ impl Formatter {
     pub(super) const fn cond_clause_offset(&self) -> Option<usize> {
         if matches!(
             self.dialect,
-            Dialect::EmacsLisp | Dialect::Scheme | Dialect::Fennel
+            Dialect::EmacsLisp | Dialect::Scheme | Dialect::Fennel | Dialect::Lfe
         ) {
             Some(1)
         } else {
@@ -541,7 +543,11 @@ impl Formatter {
     }
 
     pub(super) fn is_symbol_head(&self, head: &str, opaque: bool) -> bool {
-        self.dialect != Dialect::EmacsLisp || (!opaque && !head.starts_with('"'))
+        match self.dialect {
+            Dialect::EmacsLisp => !opaque && !head.starts_with('"'),
+            Dialect::Lfe => lfe::is_symbol_head(head),
+            _ => true,
+        }
     }
 
     pub(super) const fn body_clause_offset(&self) -> Option<usize> {
@@ -552,6 +558,7 @@ impl Formatter {
                 | Dialect::Hy
                 | Dialect::Fennel
                 | Dialect::Janet
+                | Dialect::Lfe
         ) {
             Some(1)
         } else {
@@ -566,6 +573,9 @@ impl Formatter {
                 // `(&whole 2 &rest 1)`: its head is data, not an operator, so
                 // the elisp table below must not read it.
                 Dialect::CommonLisp => return None,
+                // A clause is an ordinary call unless its head has a rule of
+                // its own in `lfe-indent.el`.
+                Dialect::Lfe => return lfe::indent_spec(head),
                 Dialect::Hy | Dialect::Fennel | Dialect::Janet => {
                     if !matches!(
                         self.style_for_head(head),

@@ -1,5 +1,6 @@
 use unicode_width::UnicodeWidthStr;
 
+use crate::dialect::Dialect;
 use crate::sexpr::formatter::{Formatter, styles::ListStyle};
 use crate::sexpr::tree::{NodeKind, SyntaxTree};
 use crate::sexpr::types::{Delimiter, NodeId};
@@ -153,8 +154,11 @@ impl Formatter {
                             keyword_column = Some(col);
                         }
                         output.push_str(&inline);
+                        // `lfe-indent-function` aligns under the first argument
+                        // even when it is a string that runs on to later lines.
                         if has_symbol_head
-                            && head_line_count.is_some_and(|hl| output.lines().count() == hl)
+                            && (self.dialect == Dialect::Lfe
+                                || head_line_count.is_some_and(|hl| output.lines().count() == hl))
                         {
                             first_arg_column = Some(col);
                         }

@@ -143,15 +143,16 @@ impl Formatter {
         tree: &SyntaxTree,
         node_id: NodeId,
     ) -> ArgColumns {
-        if self.dialect != Dialect::CommonLisp {
+        let Some(head) = self.head_text(tree, node_id) else {
             return ArgColumns::Default;
+        };
+        match self.dialect {
+            Dialect::CommonLisp => arg_columns_for_head(
+                &normalize_common_lisp_operator_head(head).to_ascii_lowercase(),
+            ),
+            Dialect::Lfe => super::lfe::arg_columns(head),
+            _ => ArgColumns::Default,
         }
-        self.head_text(tree, node_id)
-            .map_or(ArgColumns::Default, |head| {
-                arg_columns_for_head(
-                    &normalize_common_lisp_operator_head(head).to_ascii_lowercase(),
-                )
-            })
     }
 
     /// The child of a definition form that `lisp-indent-lambda-list` indents.

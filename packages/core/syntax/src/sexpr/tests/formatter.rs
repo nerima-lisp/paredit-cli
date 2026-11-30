@@ -2807,6 +2807,11 @@ fn dialect_mode_heads_match_emacs() {
             include_str!("fixtures/indent/common-lisp-mode-heads.in"),
             include_str!("fixtures/indent/common-lisp-mode-heads.emacs"),
         ),
+        (
+            Dialect::Lfe,
+            include_str!("fixtures/indent/lfe-mode-heads.in"),
+            include_str!("fixtures/indent/lfe-mode-heads.emacs"),
+        ),
     ] {
         let tree = SyntaxTree::parse_with_dialect(input, dialect).expect("valid fixture");
         let actual = Formatter::with_dialect(2, dialect)
@@ -3066,6 +3071,54 @@ fn common_lisp_indentation_matches_emacs() {
         let tree =
             SyntaxTree::parse_with_dialect(input, Dialect::CommonLisp).expect("valid fixture");
         let actual = Formatter::with_dialect(2, Dialect::CommonLisp)
+            .with_max_width(80)
+            .format(&tree);
+        assert_eq!(actual, expected, "{name}");
+    }
+}
+
+#[test]
+fn lfe_indentation_matches_emacs() {
+    let cases = [
+        (
+            "lfe-body-forms",
+            include_str!("fixtures/indent/lfe-body-forms.in"),
+            include_str!("fixtures/indent/lfe-body-forms.emacs"),
+        ),
+        (
+            "lfe-clauses",
+            include_str!("fixtures/indent/lfe-clauses.in"),
+            include_str!("fixtures/indent/lfe-clauses.emacs"),
+        ),
+        (
+            "lfe-definitions",
+            include_str!("fixtures/indent/lfe-definitions.in"),
+            include_str!("fixtures/indent/lfe-definitions.emacs"),
+        ),
+        (
+            "lfe-local-functions",
+            include_str!("fixtures/indent/lfe-local-functions.in"),
+            include_str!("fixtures/indent/lfe-local-functions.emacs"),
+        ),
+        (
+            "lfe-multiline-strings",
+            include_str!("fixtures/indent/lfe-multiline-strings.in"),
+            include_str!("fixtures/indent/lfe-multiline-strings.emacs"),
+        ),
+        (
+            "lfe-name-case",
+            include_str!("fixtures/indent/lfe-name-case.in"),
+            include_str!("fixtures/indent/lfe-name-case.emacs"),
+        ),
+        (
+            "lfe-non-symbol-heads",
+            include_str!("fixtures/indent/lfe-non-symbol-heads.in"),
+            include_str!("fixtures/indent/lfe-non-symbol-heads.emacs"),
+        ),
+    ];
+    for (name, input, expected) in cases {
+        let tree = SyntaxTree::parse_with_dialect(input, Dialect::Lfe).expect("valid fixture");
+        let actual = Formatter::with_dialect(2, Dialect::Lfe)
             .with_max_width(80)
             .format(&tree);
         assert_eq!(actual, expected, "{name}");

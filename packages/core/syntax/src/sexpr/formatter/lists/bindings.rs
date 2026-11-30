@@ -1,3 +1,4 @@
+use crate::dialect::Dialect;
 use crate::sexpr::formatter::Formatter;
 use crate::sexpr::tree::{NodeKind, SyntaxTree};
 use crate::sexpr::types::NodeId;
@@ -146,13 +147,18 @@ impl Formatter {
         }
 
         let delimiter = self.list_delimiter(node);
-        let body_column = self.add_indent(Self::last_line_width(output));
+        let mut body_column = self.add_indent(Self::last_line_width(output));
         output.push(delimiter.open());
         for (position, child) in node.children.iter().enumerate() {
             match position {
                 0 => self.format_node(tree, *child, depth + 1, output),
                 1 => {
                     output.push(' ');
+                    // `lfe-indent-function` treats the entry as an ordinary
+                    // call, so the body lines up under the parameter list.
+                    if self.dialect == Dialect::Lfe {
+                        body_column = Self::last_line_width(output);
+                    }
                     self.format_inline_or_node(tree, *child, depth + 1, output);
                 }
                 _ => {
