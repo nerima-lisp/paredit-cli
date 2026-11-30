@@ -174,7 +174,7 @@ fn check_preservation(
         if view.reader_prefixes.is_empty() {
             continue;
         }
-        if escapes.iter().any(|escape| *escape == view.span) {
+        if escapes.contains(&view.span) {
             continue;
         }
         let relevant: Vec<_> = edits
