@@ -1,3 +1,4 @@
+use crate::dialect::Dialect;
 use crate::sexpr::formatter::Formatter;
 use crate::sexpr::tree::{NodeKind, SyntaxTree};
 use crate::sexpr::types::NodeId;
@@ -208,7 +209,10 @@ impl Formatter {
     ) {
         let node = tree.node(node_id);
         let delimiter = self.list_delimiter(node);
-        let body_column = self.add_indent(Self::last_line_width(output));
+        let base_column = Self::last_line_width(output);
+        let body_column = self.add_indent(base_column);
+        let arg_columns = self.arg_columns(tree, node_id);
+        let mut first_arg_column = body_column;
         output.push(delimiter.open());
 
         for (position, child) in node.children.iter().enumerate() {
@@ -216,6 +220,7 @@ impl Formatter {
                 (0, _) => self.format_node(tree, *child, depth + 1, output),
                 (1, _) => {
                     output.push(' ');
+                    first_arg_column = Self::last_line_width(output);
                     // Never aligned, regardless of `format.align-clause-values`:
                     // a `do`/`prog` var-clause may carry a third "step"
                     // element a two-column name/value layout does not fit,
@@ -224,16 +229,25 @@ impl Formatter {
                     self.format_sequence_list(tree, *child, depth + 1, false, output);
                 }
                 (2, ClauseFormKind::Do) => {
-                    let column = if self.do_end_has_extra_indent() {
-                        self.add_indent(body_column)
+                    let (column, clause_offset) = if self.dialect == Dialect::CommonLisp {
+                        // `lisp-indent-do` aligns the end-test clause under the
+                        // variable list, and indents its forms one column.
+                        (first_arg_column, self.body_clause_offset())
+                    } else if self.do_end_has_extra_indent() {
+                        (self.add_indent(body_column), None)
                     } else {
-                        body_column
+                        (body_column, None)
                     };
                     Self::break_to_column(column, output);
-                    self.format_body_clause(tree, *child, depth + 1, None, output);
+                    self.format_body_clause(tree, *child, depth + 1, clause_offset, output);
                 }
                 _ => {
-                    Self::break_to_column(body_column, output);
+                    Self::break_to_column(
+                        arg_columns
+                            .column(tree, *child, position, base_column)
+                            .unwrap_or(body_column),
+                        output,
+                    );
                     self.format_node(tree, *child, depth + 1, output);
                 }
             }

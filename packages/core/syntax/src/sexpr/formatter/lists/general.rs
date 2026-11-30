@@ -4,6 +4,21 @@ use crate::sexpr::formatter::{Formatter, styles::ListStyle};
 use crate::sexpr::tree::{NodeKind, SyntaxTree};
 use crate::sexpr::types::{Delimiter, NodeId};
 
+/// How the lines of a general list that break are placed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::sexpr::formatter) enum Arrangement {
+    /// Under the first argument when it shares the head's line.
+    Plain,
+    /// `lisp-indent-lambda-list`.
+    LambdaList,
+    /// The `(&whole 4 2 1)` of `dolist` and `dotimes`: the list form two
+    /// columns past the opening parenthesis, the result form one.
+    IterationSpec,
+    /// The `(&whole 4 &rest (&whole 2 &rest 1))` name and options of
+    /// `defstruct`: options that start a line sit two columns in.
+    StructureOptions,
+}
+
 impl Formatter {
     pub(in crate::sexpr::formatter) fn format_general_list(
         &self,
@@ -12,12 +27,76 @@ impl Formatter {
         depth: usize,
         output: &mut String,
     ) {
+        self.format_general_list_as(tree, node_id, depth, Arrangement::Plain, output);
+    }
+
+    /// A lambda list laid out like a general list, with the columns of
+    /// `lisp-indent-lambda-list` for the lines that break.
+    pub(in crate::sexpr::formatter) fn format_lambda_list(
+        &self,
+        tree: &SyntaxTree,
+        node_id: NodeId,
+        depth: usize,
+        output: &mut String,
+    ) {
+        self.format_general_list_as(tree, node_id, depth, Arrangement::LambdaList, output);
+    }
+
+    /// The list argument of `dolist`, `dotimes` or `defstruct`, which
+    /// `cl-indent.el` gives a spec of its own.
+    pub(in crate::sexpr::formatter) fn format_spec_list(
+        &self,
+        tree: &SyntaxTree,
+        node_id: NodeId,
+        depth: usize,
+        arrangement: Arrangement,
+        output: &mut String,
+    ) {
+        self.format_general_list_as(tree, node_id, depth, arrangement, output);
+    }
+
+    /// A keyword aligns one column past the opening parenthesis; a parameter
+    /// after one indents two columns past that keyword
+    /// (`lisp-lambda-list-keyword-parameter-indentation`).
+    const fn lambda_list_column(
+        base_column: usize,
+        keyword_column: Option<usize>,
+        is_keyword: bool,
+    ) -> usize {
+        match keyword_column {
+            Some(column) if !is_keyword => column.saturating_add(2),
+            _ => base_column.saturating_add(1),
+        }
+    }
+
+    fn format_general_list_as(
+        &self,
+        tree: &SyntaxTree,
+        node_id: NodeId,
+        depth: usize,
+        arrangement: Arrangement,
+        output: &mut String,
+    ) {
+        let lambda_list = arrangement == Arrangement::LambdaList;
         let node = tree.node(node_id);
         let delimiter = self.list_delimiter(node);
         let base_column = Self::last_line_width(output);
-        let style = self
-            .head_text(tree, node_id)
-            .map(|head| self.style_for_head(head));
+        let quoted = self.in_quoted_data(tree, node_id);
+        let style = if quoted
+            || matches!(
+                arrangement,
+                Arrangement::LambdaList | Arrangement::IterationSpec
+            ) {
+            None
+        } else if arrangement == Arrangement::StructureOptions {
+            Some(Self::distinguished_body(0, 2))
+        } else {
+            self.head_text(tree, node_id)
+                .map(|head| self.style_for_head(head))
+        };
+        // Column of the latest lambda-list keyword, which parameters after it
+        // indent from.
+        let mut keyword_column: Option<usize> = None;
         output.push(delimiter.open());
 
         // When the first argument shares the head's line, subsequent
@@ -26,17 +105,25 @@ impl Formatter {
         // delimiter — the same fallback `reindent.rs` uses.
         let mut first_arg_column: Option<usize> = None;
         let mut head_line_count: Option<usize> = None;
-        let has_symbol_head = node.children.first().is_some_and(|child| {
-            tree.node(*child).kind == NodeKind::Atom
-                && self.is_symbol_head(
-                    tree.node(*child).span.slice(&tree.source),
-                    self.is_opaque_reader_form(tree.node(*child)),
-                )
-        });
+        let has_symbol_head = !quoted
+            && matches!(
+                arrangement,
+                Arrangement::Plain | Arrangement::StructureOptions
+            )
+            && node.children.first().is_some_and(|child| {
+                tree.node(*child).kind == NodeKind::Atom
+                    && self.is_symbol_head(
+                        tree.node(*child).span.slice(&tree.source),
+                        self.is_opaque_reader_form(tree.node(*child)),
+                    )
+            });
 
         for (position, child) in node.children.iter().enumerate() {
             match position {
                 0 => {
+                    if self.is_lambda_list_keyword(tree, *child) {
+                        keyword_column = Some(Self::last_line_width(output));
+                    }
                     self.format_node(tree, *child, depth + 1, output);
                     head_line_count = Some(output.lines().count());
                 }
@@ -62,6 +149,9 @@ impl Formatter {
                     if let Some(inline) = inline {
                         output.push(' ');
                         let col = Self::last_line_width(output);
+                        if self.is_lambda_list_keyword(tree, *child) {
+                            keyword_column = Some(col);
+                        }
                         output.push_str(&inline);
                         if has_symbol_head
                             && head_line_count.is_some_and(|hl| output.lines().count() == hl)
@@ -69,16 +159,44 @@ impl Formatter {
                             first_arg_column = Some(col);
                         }
                     } else {
+                        let is_keyword = self.is_lambda_list_keyword(tree, *child);
                         let element_column = match style {
                             Some(ListStyle::DistinguishedBody {
                                 first_arg_offset: offset,
                                 ..
                             }) => base_column.saturating_add(offset),
+                            _ if lambda_list => {
+                                Self::lambda_list_column(base_column, keyword_column, is_keyword)
+                            }
+                            _ if arrangement == Arrangement::IterationSpec => {
+                                base_column.saturating_add(2)
+                            }
                             _ => base_column.saturating_add(1),
                         };
+                        if is_keyword {
+                            keyword_column = Some(element_column);
+                        }
                         Self::break_to_column(element_column, output);
-                        self.format_node(tree, *child, depth + 1, output);
+                        match self.spec_list_arrangement(tree, node_id, *child) {
+                            Some(spec) if arrangement == Arrangement::Plain => {
+                                self.format_spec_list(tree, *child, depth + 1, spec, output);
+                            }
+                            _ => self.format_node(tree, *child, depth + 1, output),
+                        }
                     }
+                }
+                _ if lambda_list => {
+                    let is_keyword = self.is_lambda_list_keyword(tree, *child);
+                    let column = Self::lambda_list_column(base_column, keyword_column, is_keyword);
+                    if is_keyword {
+                        keyword_column = Some(column);
+                    }
+                    Self::break_to_column(column, output);
+                    self.format_node(tree, *child, depth + 1, output);
+                }
+                _ if arrangement == Arrangement::IterationSpec => {
+                    Self::break_to_column(base_column.saturating_add(1), output);
+                    self.format_node(tree, *child, depth + 1, output);
                 }
                 _ => {
                     let element_column = match style {

@@ -1453,9 +1453,16 @@ fn clojure_layouts_do_not_leak_into_other_dialects() {
         "      (str first-name \" \" last-name))\n"
     );
     assert_eq!(Formatter::new(2).format(&tree), common_lisp_layout);
+    // A top-level `def*` head without a spec takes the `(4 &lambda &body)`
+    // fallback of Emacs `cl-indent.el` in the Common Lisp dialect.
     assert_eq!(
         Formatter::with_dialect(2, Dialect::CommonLisp).format(&tree),
-        common_lisp_layout
+        concat!(
+            "(defn greet\n",
+            "    [first-name last-name]\n",
+            "  (log first-name)\n",
+            "  (str first-name \" \" last-name))\n"
+        )
     );
     assert_eq!(
         Formatter::with_dialect(2, Dialect::Clojure).format(&tree),
@@ -2547,7 +2554,7 @@ fn a_reader_prefix_on_a_shape_specific_child_survives_formatting() {
         (
             Dialect::CommonLisp,
             "(do `((i 0 (1+ i))) ((> i 3)) x)",
-            "(do `((i 0 (1+ i)))\n  ((> i 3))\n  x)\n",
+            "(do `((i 0 (1+ i)))\n    ((> i 3))\n x)\n",
         ),
         // Not a Common Lisp defect wearing other dialects' clothes: the
         // renderers are shared, so every dialect that reaches one has it.
@@ -2795,6 +2802,11 @@ fn dialect_mode_heads_match_emacs() {
             include_str!("fixtures/indent/racket-mode-heads.in"),
             include_str!("fixtures/indent/racket-mode-heads.emacs"),
         ),
+        (
+            Dialect::CommonLisp,
+            include_str!("fixtures/indent/common-lisp-mode-heads.in"),
+            include_str!("fixtures/indent/common-lisp-mode-heads.emacs"),
+        ),
     ] {
         let tree = SyntaxTree::parse_with_dialect(input, dialect).expect("valid fixture");
         let actual = Formatter::with_dialect(2, dialect)
@@ -2985,6 +2997,75 @@ fn clojure_hy_fennel_indentation_matches_emacs() {
     for (dialect, name, input, expected) in cases {
         let tree = SyntaxTree::parse_with_dialect(input, dialect).expect("valid fixture");
         let actual = Formatter::with_dialect(2, dialect)
+            .with_max_width(80)
+            .format(&tree);
+        assert_eq!(actual, expected, "{name}");
+    }
+}
+
+#[test]
+fn common_lisp_indentation_matches_emacs() {
+    let cases = [
+        (
+            "common-lisp-case-clauses",
+            include_str!("fixtures/indent/common-lisp-case-clauses.in"),
+            include_str!("fixtures/indent/common-lisp-case-clauses.emacs"),
+        ),
+        (
+            "common-lisp-body-forms",
+            include_str!("fixtures/indent/common-lisp-body-forms.in"),
+            include_str!("fixtures/indent/common-lisp-body-forms.emacs"),
+        ),
+        (
+            "common-lisp-definition-forms",
+            include_str!("fixtures/indent/common-lisp-definition-forms.in"),
+            include_str!("fixtures/indent/common-lisp-definition-forms.emacs"),
+        ),
+        (
+            "common-lisp-do-tagbody",
+            include_str!("fixtures/indent/common-lisp-do-tagbody.in"),
+            include_str!("fixtures/indent/common-lisp-do-tagbody.emacs"),
+        ),
+        (
+            "common-lisp-loop-clauses",
+            include_str!("fixtures/indent/common-lisp-loop-clauses.in"),
+            include_str!("fixtures/indent/common-lisp-loop-clauses.emacs"),
+        ),
+        (
+            "common-lisp-package-forms",
+            include_str!("fixtures/indent/common-lisp-package-forms.in"),
+            include_str!("fixtures/indent/common-lisp-package-forms.emacs"),
+        ),
+        (
+            "common-lisp-defgeneric-methods",
+            include_str!("fixtures/indent/common-lisp-defgeneric-methods.in"),
+            include_str!("fixtures/indent/common-lisp-defgeneric-methods.emacs"),
+        ),
+        (
+            "common-lisp-lambda-lists",
+            include_str!("fixtures/indent/common-lisp-lambda-lists.in"),
+            include_str!("fixtures/indent/common-lisp-lambda-lists.emacs"),
+        ),
+        (
+            "common-lisp-quoted-lists",
+            include_str!("fixtures/indent/common-lisp-quoted-lists.in"),
+            include_str!("fixtures/indent/common-lisp-quoted-lists.emacs"),
+        ),
+        (
+            "common-lisp-name-fallbacks",
+            include_str!("fixtures/indent/common-lisp-name-fallbacks.in"),
+            include_str!("fixtures/indent/common-lisp-name-fallbacks.emacs"),
+        ),
+        (
+            "common-lisp-spec-lists",
+            include_str!("fixtures/indent/common-lisp-spec-lists.in"),
+            include_str!("fixtures/indent/common-lisp-spec-lists.emacs"),
+        ),
+    ];
+    for (name, input, expected) in cases {
+        let tree =
+            SyntaxTree::parse_with_dialect(input, Dialect::CommonLisp).expect("valid fixture");
+        let actual = Formatter::with_dialect(2, Dialect::CommonLisp)
             .with_max_width(80)
             .format(&tree);
         assert_eq!(actual, expected, "{name}");

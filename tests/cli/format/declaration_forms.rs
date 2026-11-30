@@ -6,7 +6,7 @@ fn cli_formats_declarations_indentation() {
         "format-declarations",
         "declarations.lisp",
         "(locally (declare (optimize speed)) (declaim (inline f)) (proclaim (special x)) (f))\n",
-        "(locally\n  (declare (optimize speed))\n  (declaim (inline f))\n  (proclaim (special x))\n  (f))\n",
+        "(locally\n    (declare (optimize speed))\n  (declaim (inline f))\n  (proclaim (special x))\n  (f))\n",
     );
 }
 

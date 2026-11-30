@@ -141,7 +141,7 @@ fn cli_format_max_width_moves_the_definition_header_threshold() {
     // width decision in the formatter but not this one.
     let inline =
         "(defsystem \"foo\" :description \"short\" :version \"0.1.0\" :depends-on (:asdf))\n";
-    let broken = "(defsystem \"foo\"\n  :description \"short\"\n  :version \"0.1.0\"\n  :depends-on (:asdf))\n";
+    let broken = "(defsystem \"foo\"\n    :description \"short\"\n    :version \"0.1.0\"\n    :depends-on (:asdf))\n";
 
     let dir = fresh_temp_dir("format-max-width-defsystem");
     let file = dir.join(Path::new("system.asd"));

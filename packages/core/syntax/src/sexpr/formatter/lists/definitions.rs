@@ -1,3 +1,4 @@
+use crate::dialect::Dialect;
 use crate::sexpr::formatter::Formatter;
 use crate::sexpr::formatter::core::Bounded;
 use crate::sexpr::tree::{NodeKind, SyntaxTree};
@@ -28,7 +29,14 @@ impl Formatter {
 
         let node = tree.node(node_id);
         let delimiter = self.list_delimiter(node);
-        let body_column = self.add_indent(base_column);
+        let body_column = if self.dialect == Dialect::CommonLisp {
+            // `defsystem` has no `cl-indent.el` spec, so the `def*` fallback
+            // `(4 &lambda &body)` applies: the first option sits four columns
+            // in and the later ones align with it.
+            base_column.saturating_add(4)
+        } else {
+            self.add_indent(base_column)
+        };
         output.push(delimiter.open());
 
         self.format_node(tree, node.children[0], depth + 1, output);
@@ -146,7 +154,10 @@ impl Formatter {
     ) {
         let node = tree.node(node_id);
         let delimiter = self.list_delimiter(node);
-        let body_column = self.add_indent(Self::last_line_width(output));
+        let base_column = Self::last_line_width(output);
+        let body_column = self.add_indent(base_column);
+        let arg_columns = self.arg_columns(tree, node_id);
+        let lambda_list_position = self.lambda_list_position(tree, node_id);
         output.push(delimiter.open());
 
         for (position, child) in node.children.iter().enumerate() {
@@ -157,13 +168,27 @@ impl Formatter {
                 .is_some_and(|last_inline| position <= last_inline)
             {
                 output.push(' ');
-                self.format_inline_or_node(tree, *child, depth + 1, output);
+                let lambda_list = tree.node(*child);
+                if lambda_list_position == Some(position)
+                    && lambda_list.kind == NodeKind::List
+                    && !lambda_list.children.is_empty()
+                    && !Self::carries_reader_prefix(lambda_list)
+                {
+                    match self.compact_node(tree, *child, Self::last_line_width(output)) {
+                        Some(inline) => output.push_str(&inline),
+                        None => self.format_lambda_list(tree, *child, depth + 1, output),
+                    }
+                } else {
+                    self.format_inline_or_node(tree, *child, depth + 1, output);
+                }
             } else {
                 self.break_between_nodes(
                     tree,
                     node.children[position - 1],
                     *child,
-                    body_column,
+                    arg_columns
+                        .column(tree, *child, position, base_column)
+                        .unwrap_or(body_column),
                     output,
                 );
                 self.format_node(tree, *child, depth + 1, output);
@@ -209,6 +234,7 @@ impl Formatter {
         let base_column = Self::last_line_width(output);
         let body_column = self.add_indent(base_column);
         let distinguished_column = self.add_indent(body_column);
+        let arg_columns = self.arg_columns(tree, node_id);
         output.push(delimiter.open());
 
         for (position, child) in node.children.iter().enumerate() {
@@ -236,17 +262,25 @@ impl Formatter {
                         tree,
                         node.children[position - 1],
                         *child,
-                        distinguished_column,
+                        arg_columns
+                            .column(tree, *child, position, base_column)
+                            .unwrap_or(distinguished_column),
                         output,
                     );
-                    self.format_node(tree, *child, depth + 1, output);
+                    if let Some(arrangement) = self.spec_list_arrangement(tree, node_id, *child) {
+                        self.format_spec_list(tree, *child, depth + 1, arrangement, output);
+                    } else {
+                        self.format_node(tree, *child, depth + 1, output);
+                    }
                 }
             } else {
                 self.break_between_nodes(
                     tree,
                     node.children[position - 1],
                     *child,
-                    body_column,
+                    arg_columns
+                        .column(tree, *child, position, base_column)
+                        .unwrap_or(body_column),
                     output,
                 );
                 self.format_node(tree, *child, depth + 1, output);
@@ -440,7 +474,9 @@ impl Formatter {
     ) {
         let node = tree.node(node_id);
         let delimiter = self.list_delimiter(node);
-        let body_column = self.add_indent(Self::last_line_width(output));
+        let base_column = Self::last_line_width(output);
+        let body_column = self.add_indent(base_column);
+        let arg_columns = self.arg_columns(tree, node_id);
         output.push(delimiter.open());
 
         for (position, child) in node.children.iter().enumerate() {
@@ -451,7 +487,9 @@ impl Formatter {
                     tree,
                     node.children[position - 1],
                     *child,
-                    body_column,
+                    arg_columns
+                        .column(tree, *child, position, base_column)
+                        .unwrap_or(body_column),
                     output,
                 );
                 self.format_node(tree, *child, depth + 1, output);

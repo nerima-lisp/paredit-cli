@@ -76,7 +76,7 @@ fn cli_formats_do_iteration_indentation() {
         "format-do",
         "do.lisp",
         "(do ((i 0 (1+ i)) (sum 0 (+ sum i))) ((>= i limit) sum total) (incf total sum))\n",
-        "(do ((i 0 (1+ i))\n     (sum 0 (+ sum i)))\n  ((>= i limit)\n    sum\n    total)\n  (incf total sum))\n",
+        "(do ((i 0 (1+ i))\n     (sum 0 (+ sum i)))\n    ((>= i limit)\n     sum\n     total)\n  (incf total sum))\n",
     );
 }
 
@@ -86,7 +86,7 @@ fn cli_formats_prog_iteration_indentation() {
         "format-prog",
         "prog.lisp",
         "(prog ((i 0) (sum 0)) start (incf sum i) (when (> sum limit) (return sum)) (incf i) (go start))\n",
-        "(prog ((i 0)\n       (sum 0))\n  start\n  (incf sum i)\n  (when (> sum limit)\n    (return sum))\n  (incf i)\n  (go start))\n",
+        "(prog ((i 0)\n       (sum 0))\n start\n   (incf sum i)\n   (when (> sum limit)\n     (return sum))\n   (incf i)\n   (go start))\n",
     );
 }
 
@@ -116,7 +116,7 @@ fn cli_formats_loop_clause_indentation() {
         "format-loop",
         "loop.lisp",
         "(loop for item in items when (valid-p item) collect (transform item) finally (return result))\n",
-        "(loop for item in items\n      when (valid-p item)\n        collect (transform item)\n      finally (return result))\n",
+        "(loop for item in items\n      when (valid-p item)\n      collect (transform item)\n      finally (return result))\n",
     );
 }
 

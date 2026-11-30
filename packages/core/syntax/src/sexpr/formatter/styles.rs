@@ -1,3 +1,4 @@
+mod common_lisp;
 mod fennel;
 mod hy;
 mod janet;
@@ -168,6 +169,9 @@ impl Formatter {
         }
         match self.dialect {
             Dialect::Clojure => Self::clojure_style_for_head(head),
+            Dialect::CommonLisp => {
+                common_lisp::style(head).unwrap_or_else(|| Self::common_lisp_style_for_head(head))
+            }
             Dialect::Hy => {
                 hy::style(head).unwrap_or_else(|| Self::common_lisp_style_for_head(head))
             }
@@ -501,7 +505,10 @@ impl Formatter {
         }
     }
 
-    const fn distinguished_body(distinguished_args: usize, first_arg_offset: usize) -> ListStyle {
+    pub(super) const fn distinguished_body(
+        distinguished_args: usize,
+        first_arg_offset: usize,
+    ) -> ListStyle {
         Self::distinguished_body_with_compact(distinguished_args, first_arg_offset, true)
     }
 
@@ -540,7 +547,11 @@ impl Formatter {
     pub(super) const fn body_clause_offset(&self) -> Option<usize> {
         if matches!(
             self.dialect,
-            Dialect::EmacsLisp | Dialect::Hy | Dialect::Fennel | Dialect::Janet
+            Dialect::CommonLisp
+                | Dialect::EmacsLisp
+                | Dialect::Hy
+                | Dialect::Fennel
+                | Dialect::Janet
         ) {
             Some(1)
         } else {
@@ -551,6 +562,10 @@ impl Formatter {
     pub(super) fn body_clause_child_offset(&self, head: Option<&str>, position: usize) -> usize {
         let spec = head.and_then(|head| {
             match self.dialect {
+                // `cl-indent.el` gives a case or cond clause the spec
+                // `(&whole 2 &rest 1)`: its head is data, not an operator, so
+                // the elisp table below must not read it.
+                Dialect::CommonLisp => return None,
                 Dialect::Hy | Dialect::Fennel | Dialect::Janet => {
                     if !matches!(
                         self.style_for_head(head),
