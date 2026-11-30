@@ -24,6 +24,7 @@ use paredit_core_cli::shared::{
 use paredit_core_safety::external::VerificationCommand;
 use paredit_core_safety::journal::{UndoJournal, UndoJournalFile};
 use paredit_core_safety::scope::WriteScope;
+use paredit_core_syntax::dialect::Dialect;
 use paredit_core_syntax::sexpr::SyntaxTree;
 use paredit_feature_change_summary::change_summary::domain::{ChangeSummary, summarise};
 use paredit_feature_change_summary::change_summary::prose;
@@ -123,7 +124,7 @@ pub fn refactor_apply(args: RefactorApplyArgs) -> CliResult<()> {
             format!("manifest edits are invalid for {}", file.path.display()),
         ))?;
         journal_entries.push(
-            UndoJournalFile::record(resolved_path.clone(), &input, &edits).map_err(
+            UndoJournalFile::record(resolved_path.clone(), &input, &edits, file.dialect).map_err(
                 crate::error::RefactorContext::new(format!(
                     "cannot record an undo journal for {}",
                     file.path.display()
@@ -161,7 +162,7 @@ pub fn refactor_apply(args: RefactorApplyArgs) -> CliResult<()> {
             output_parse_ok,
             expected_output_parse_ok: file.output_parse_ok,
         });
-        rewritten_outputs.push((resolved_path, rewritten, expected_original));
+        rewritten_outputs.push((resolved_path, rewritten, expected_original, file.dialect));
     }
 
     let stale_file_count = files
@@ -192,7 +193,7 @@ pub fn refactor_apply(args: RefactorApplyArgs) -> CliResult<()> {
     if args.write && can_apply {
         let mut written_outputs = Vec::new();
         let mut written_indexes = Vec::new();
-        for (index, (resolved_path, rewritten, expected_original)) in
+        for (index, (resolved_path, rewritten, expected_original, dialect)) in
             rewritten_outputs.iter().enumerate()
         {
             if files.get(index).is_some_and(|file| file.changed) {
@@ -200,6 +201,7 @@ pub fn refactor_apply(args: RefactorApplyArgs) -> CliResult<()> {
                     resolved_path.clone(),
                     rewritten.clone(),
                     *expected_original,
+                    *dialect,
                 ));
                 written_indexes.push(index);
             }
@@ -265,8 +267,8 @@ pub fn refactor_apply(args: RefactorApplyArgs) -> CliResult<()> {
                 Some(root_guard) => {
                     let anchored_outputs = written_outputs
                         .into_iter()
-                        .map(|(path, content, expected)| {
-                            root_guard.anchored_manifest_write(path, content, expected)
+                        .map(|(path, content, expected, dialect)| {
+                            root_guard.anchored_manifest_write(path, content, expected, dialect)
                         })
                         .collect::<CliResult<Vec<_>>>()?;
                     write_files_with_rollback_expected_anchored(anchored_outputs)?;
@@ -332,12 +334,12 @@ pub fn refactor_apply(args: RefactorApplyArgs) -> CliResult<()> {
             .iter()
             .zip(&files)
             .filter(|(_, file)| file.changed)
-            .map(|((path, _, _), _)| scoped_path(path)),
+            .map(|((path, _, _, _), _)| scoped_path(path)),
         rewritten_outputs
             .iter()
             .zip(&files)
             .filter(|(_, file)| !file.changed)
-            .map(|((path, _, _), _)| scoped_path(path)),
+            .map(|((path, _, _, _), _)| scoped_path(path)),
     );
 
     let changed_files = files
@@ -524,14 +526,14 @@ fn group_indexes_by_key(indexes: &[usize], keys: &[String]) -> Vec<(String, Vec<
 /// changes how many transactions there are, not what a transaction does.
 fn write_output_group(
     root_guard: Option<&RefactorRootGuard>,
-    outputs: Vec<(std::path::PathBuf, String, ExpectedWriteTarget)>,
+    outputs: Vec<(std::path::PathBuf, String, ExpectedWriteTarget, Dialect)>,
 ) -> CliResult<()> {
     match root_guard {
         Some(root_guard) => {
             let anchored_outputs = outputs
                 .into_iter()
-                .map(|(path, content, expected)| {
-                    root_guard.anchored_manifest_write(path, content, expected)
+                .map(|(path, content, expected, dialect)| {
+                    root_guard.anchored_manifest_write(path, content, expected, dialect)
                 })
                 .collect::<CliResult<Vec<_>>>()?;
             write_files_with_rollback_expected_anchored(anchored_outputs)
@@ -707,6 +709,7 @@ mod tests {
                         ByteSpan::new(ByteOffset::new(1), ByteOffset::new(4)),
                         "new".into(),
                     )],
+                    Dialect::CommonLisp,
                 )
                 .expect("record actual rewrite");
                 fs::write(path, "(new)\n").expect("commit rewritten source");

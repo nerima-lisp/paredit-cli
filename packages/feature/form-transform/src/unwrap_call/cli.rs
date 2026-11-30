@@ -57,7 +57,7 @@ pub fn unwrap_call(args: UnwrapCallArgs) -> CliResult<()> {
             .as_ref()
             .ok_or(paredit_core_cli::ArgumentError::WriteRequiresFile)?;
         if plan.changed {
-            write_file_with_rollback(file.clone(), plan.rewritten.clone())?;
+            write_file_with_rollback(file.clone(), plan.rewritten.clone(), dialect)?;
         }
         written = true;
     }

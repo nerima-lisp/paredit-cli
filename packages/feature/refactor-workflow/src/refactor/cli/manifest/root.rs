@@ -6,6 +6,7 @@ use paredit_core_cli::shared::read_text_with_limit;
 use paredit_core_cli::shared::{
     AnchoredExpectedWrite, ExpectedWriteTarget, read_text_file_with_expected_target,
 };
+use paredit_core_syntax::dialect::Dialect;
 use paredit_core_workspace::fs_identity::FilesystemIdentity;
 use std::fs;
 use std::path::Path as FsPath;
@@ -220,6 +221,7 @@ impl RefactorRootGuard {
         display_path: PathBuf,
         content: String,
         expected: ExpectedWriteTarget,
+        dialect: Dialect,
     ) -> CliResult<AnchoredExpectedWrite> {
         let relative = display_path
             .strip_prefix(&self.canonical_root)
@@ -263,6 +265,7 @@ impl RefactorRootGuard {
             file_name,
             content,
             expected,
+            dialect,
         })
     }
 }
@@ -406,7 +409,12 @@ mod tests {
         fs::remove_file(&displaced_source).expect("remove parsed path from A root");
 
         let write = guard
-            .anchored_manifest_write(resolved_path, "(changed)\n".to_owned(), expected)
+            .anchored_manifest_write(
+                resolved_path,
+                "(changed)\n".to_owned(),
+                expected,
+                Dialect::CommonLisp,
+            )
             .expect("retain A parent after root replacement");
         let error =
             paredit_core_cli::shared::write_files_with_rollback_expected_anchored(vec![write])

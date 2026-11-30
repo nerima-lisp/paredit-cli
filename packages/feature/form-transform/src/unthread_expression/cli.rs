@@ -81,7 +81,7 @@ pub fn unthread_expression(args: UnthreadExpressionArgs) -> CliResult<()> {
             .as_ref()
             .ok_or(paredit_core_cli::ArgumentError::WriteRequiresFile)?;
         if plan.changed {
-            write_file_with_rollback(file.clone(), plan.rewritten.clone())?;
+            write_file_with_rollback(file.clone(), plan.rewritten.clone(), dialect)?;
         }
         written = true;
     }

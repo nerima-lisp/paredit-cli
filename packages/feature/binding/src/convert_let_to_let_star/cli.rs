@@ -41,7 +41,7 @@ pub fn convert_let_to_let_star(args: ConvertLetToLetStarArgs) -> CliResult<()> {
     let written = args.write && plan.changed;
     if written {
         let file = require_output_file(input.file.as_ref())?;
-        write_file_with_rollback(file.clone(), plan.rewritten.clone())?;
+        write_file_with_rollback(file.clone(), plan.rewritten.clone(), dialect)?;
     }
     print_plan(&plan, written, args.output)
 }

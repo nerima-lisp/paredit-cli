@@ -18,7 +18,7 @@ pub fn sort_definitions(args: SortDefinitionsArgs) -> CliResult<()> {
         write: args.write,
     })?;
     if plan.written {
-        write_file_with_rollback(args.file.clone(), plan.rewritten.clone())?;
+        write_file_with_rollback(args.file.clone(), plan.rewritten.clone(), dialect)?;
     }
     print_sort_definitions_plan(&plan, args.output)
 }

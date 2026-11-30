@@ -147,7 +147,7 @@ pub fn run_callable_rename(
     let written_files = pending
         .iter()
         .filter(|file| command.write && file.changed)
-        .map(|file| (file.path.clone(), file.rewritten.clone()))
+        .map(|file| (file.path.clone(), file.rewritten.clone(), file.dialect))
         .collect::<Vec<_>>();
     if !written_files.is_empty() {
         paredit_core_cli::shared::write_files_with_rollback(written_files)?;

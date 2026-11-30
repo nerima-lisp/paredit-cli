@@ -31,6 +31,7 @@
 
 use std::path::{Path, PathBuf};
 
+use paredit_core_syntax::dialect::Dialect;
 use paredit_core_syntax::sexpr::{ByteOffset, ByteSpan};
 use serde_json::{Map, Value, json};
 use thiserror::Error;
@@ -89,6 +90,9 @@ pub struct UndoJournalFile {
     /// Hash of the content the write produced; undo requires it on disk.
     pub after_hash: String,
     pub edits: Vec<UndoEdit>,
+    /// The dialect the file was read in, used to reparse the restored
+    /// pre-image before writing it back.
+    pub dialect: Dialect,
 }
 
 impl UndoJournalFile {
@@ -101,6 +105,7 @@ impl UndoJournalFile {
         path: PathBuf,
         before: &str,
         forward: &[(ByteSpan, String)],
+        dialect: Dialect,
     ) -> Result<Self, JournalError> {
         let (edits, after) = invert_edits(before, forward)?;
         Ok(Self {
@@ -108,6 +113,7 @@ impl UndoJournalFile {
             before_hash: stable_text_hash(before),
             after_hash: stable_text_hash(&after),
             edits,
+            dialect,
         })
     }
 
@@ -151,6 +157,7 @@ impl UndoJournalFile {
             "path": self.path.display().to_string(),
             "before_hash": self.before_hash,
             "after_hash": self.after_hash,
+            "dialect": self.dialect.to_string(),
             "edits": self
                 .edits
                 .iter()
@@ -354,11 +361,28 @@ fn parse_file(value: &Value) -> Result<UndoJournalFile, JournalError> {
         .map(parse_edit)
         .collect::<Result<Vec<_>, _>>()?;
 
+    // Old journals predate the per-file dialect field; read them as Unknown.
+    // A present but non-string value, or a string this build does not know, is
+    // a corrupt journal rather than an old one — only a missing key is the
+    // backward-compatible fallback.
+    let dialect = match object.get("dialect") {
+        None => Dialect::Unknown,
+        Some(value) => {
+            let label = value.as_str().ok_or_else(|| {
+                JournalError::Malformed("journal file entry dialect must be a string".to_owned())
+            })?;
+            label.parse::<Dialect>().map_err(|error| {
+                JournalError::Malformed(format!("journal file entry dialect is invalid: {error}"))
+            })?
+        }
+    };
+
     Ok(UndoJournalFile {
         path: PathBuf::from(required_string(object, "path")?),
         before_hash: required_string(object, "before_hash")?,
         after_hash: required_string(object, "after_hash")?,
         edits,
+        dialect,
     })
 }
 
@@ -404,6 +428,7 @@ fn required_u64(object: &Map<String, Value>, field: &str) -> Result<u64, Journal
 mod tests {
     use super::{JournalError, UndoJournal, UndoJournalFile, invert_edits};
     use crate::hash::stable_text_hash;
+    use paredit_core_syntax::dialect::Dialect;
     use paredit_core_syntax::sexpr::{ByteOffset, ByteSpan};
     use std::path::PathBuf;
 
@@ -523,8 +548,13 @@ mod tests {
         let before = "(defun old (x) (old x))\n";
         let forward = vec![edit(7, 10, "renamed"), edit(16, 19, "renamed")];
         let (_, after) = invert_edits(before, &forward).expect("compute after");
-        let entry = UndoJournalFile::record(PathBuf::from("src/core.lisp"), before, &forward)
-            .expect("record journal entry");
+        let entry = UndoJournalFile::record(
+            PathBuf::from("src/core.lisp"),
+            before,
+            &forward,
+            Dialect::CommonLisp,
+        )
+        .expect("record journal entry");
 
         assert_eq!(after, "(defun renamed (x) (renamed x))\n");
         assert!(entry.changes_content());
@@ -535,8 +565,13 @@ mod tests {
     fn restore_refuses_a_file_that_changed_since_the_write() {
         let before = "(a)\n";
         let forward = vec![edit(1, 2, "b")];
-        let entry = UndoJournalFile::record(PathBuf::from("src/core.lisp"), before, &forward)
-            .expect("record journal entry");
+        let entry = UndoJournalFile::record(
+            PathBuf::from("src/core.lisp"),
+            before,
+            &forward,
+            Dialect::CommonLisp,
+        )
+        .expect("record journal entry");
 
         let error = entry
             .restore("(c)\n")
@@ -557,8 +592,13 @@ mod tests {
     fn a_journal_cannot_be_applied_twice() {
         let before = "(a)\n";
         let forward = vec![edit(1, 2, "b")];
-        let entry = UndoJournalFile::record(PathBuf::from("src/core.lisp"), before, &forward)
-            .expect("record journal entry");
+        let entry = UndoJournalFile::record(
+            PathBuf::from("src/core.lisp"),
+            before,
+            &forward,
+            Dialect::CommonLisp,
+        )
+        .expect("record journal entry");
         let restored = entry.restore("(b)\n").expect("first undo");
 
         assert_eq!(restored, before);
@@ -567,8 +607,13 @@ mod tests {
 
     #[test]
     fn a_no_op_write_records_an_entry_that_changes_nothing() {
-        let entry = UndoJournalFile::record(PathBuf::from("src/core.lisp"), "(a)\n", &[])
-            .expect("record empty journal entry");
+        let entry = UndoJournalFile::record(
+            PathBuf::from("src/core.lisp"),
+            "(a)\n",
+            &[],
+            Dialect::CommonLisp,
+        )
+        .expect("record empty journal entry");
 
         assert!(!entry.changes_content());
         assert_eq!(entry.restore("(a)\n").expect("restore"), "(a)\n");
@@ -584,6 +629,7 @@ mod tests {
                     PathBuf::from("src/core.lisp"),
                     before,
                     &[edit(7, 10, "n")],
+                    Dialect::CommonLisp,
                 )
                 .expect("record entry"),
             ],
@@ -596,6 +642,99 @@ mod tests {
             parsed
                 .entry_for(std::path::Path::new("src/core.lisp"))
                 .is_some()
+        );
+    }
+
+    #[test]
+    fn a_journal_round_trip_preserves_a_non_unknown_dialect() {
+        let before = "(defun old (x) x)\n";
+        let journal = UndoJournal::new(
+            "refactor apply",
+            vec![
+                UndoJournalFile::record(
+                    PathBuf::from("src/core.lisp"),
+                    before,
+                    &[edit(7, 10, "n")],
+                    Dialect::Racket,
+                )
+                .expect("record entry"),
+            ],
+        );
+
+        let parsed = UndoJournal::from_json(&journal.to_json()).expect("parse journal");
+        assert_eq!(parsed.files[0].dialect, Dialect::Racket);
+    }
+
+    #[test]
+    fn a_journal_without_a_dialect_field_parses_as_unknown() {
+        let before = "(defun old (x) x)\n";
+        let journal = UndoJournal::new(
+            "refactor apply",
+            vec![
+                UndoJournalFile::record(
+                    PathBuf::from("src/core.lisp"),
+                    before,
+                    &[edit(7, 10, "n")],
+                    Dialect::CommonLisp,
+                )
+                .expect("record entry"),
+            ],
+        );
+        let mut value = journal.to_json();
+        value["files"][0]
+            .as_object_mut()
+            .expect("file object")
+            .remove("dialect");
+
+        let parsed = UndoJournal::from_json(&value).expect("parse journal without dialect");
+        assert_eq!(parsed.files[0].dialect, Dialect::Unknown);
+    }
+
+    #[test]
+    fn a_journal_with_a_non_string_dialect_is_malformed() {
+        let journal = UndoJournal::new(
+            "refactor apply",
+            vec![
+                UndoJournalFile::record(
+                    PathBuf::from("src/core.lisp"),
+                    "(a)\n",
+                    &[edit(1, 2, "b")],
+                    Dialect::CommonLisp,
+                )
+                .expect("record entry"),
+            ],
+        );
+        let mut value = journal.to_json();
+        value["files"][0]["dialect"] = serde_json::json!(42);
+
+        let error = UndoJournal::from_json(&value).expect_err("a numeric dialect must be refused");
+        assert!(
+            matches!(error, JournalError::Malformed(ref message) if message.contains("must be a string")),
+            "unexpected error: {error:?}"
+        );
+    }
+
+    #[test]
+    fn a_journal_with_an_unknown_dialect_string_is_malformed() {
+        let journal = UndoJournal::new(
+            "refactor apply",
+            vec![
+                UndoJournalFile::record(
+                    PathBuf::from("src/core.lisp"),
+                    "(a)\n",
+                    &[edit(1, 2, "b")],
+                    Dialect::CommonLisp,
+                )
+                .expect("record entry"),
+            ],
+        );
+        let mut value = journal.to_json();
+        value["files"][0]["dialect"] = serde_json::json!("not-a-dialect");
+
+        let error = UndoJournal::from_json(&value).expect_err("an unknown dialect must be refused");
+        assert!(
+            matches!(error, JournalError::Malformed(ref message) if message.contains("dialect is invalid")),
+            "unexpected error: {error:?}"
         );
     }
 

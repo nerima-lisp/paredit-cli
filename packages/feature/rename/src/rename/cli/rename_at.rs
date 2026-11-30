@@ -24,7 +24,7 @@ pub fn rename_at(args: RenameAtArgs) -> CommandResult {
             .file
             .as_ref()
             .ok_or(paredit_core_cli::ArgumentError::WriteRequiresFile)?;
-        write_file_with_rollback(file.clone(), plan.rewritten.clone())?;
+        write_file_with_rollback(file.clone(), plan.rewritten.clone(), dialect)?;
     }
     print_rename_at_plan(&plan, written, args.output)?;
     ensure_rename_changed(args.fail_on_no_change, plan.changed, "rename-at")

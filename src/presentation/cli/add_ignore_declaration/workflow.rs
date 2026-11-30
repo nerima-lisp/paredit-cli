@@ -45,10 +45,10 @@ pub(in crate::presentation::cli) fn add_ignore_declaration(
     }
 
     if args.write {
-        let written: Vec<(PathBuf, String)> = plans
+        let written: Vec<(PathBuf, String, paredit_core_syntax::dialect::Dialect)> = plans
             .iter()
             .filter(|(before, plan)| plan.rewritten != *before)
-            .map(|(_, plan)| (plan.path.clone(), plan.rewritten.clone()))
+            .map(|(_, plan)| (plan.path.clone(), plan.rewritten.clone(), plan.dialect))
             .collect();
         if !written.is_empty() {
             write_files_with_rollback(written)?;

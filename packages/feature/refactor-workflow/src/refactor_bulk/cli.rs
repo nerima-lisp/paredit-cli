@@ -49,6 +49,7 @@ pub fn refactor_bulk(args: RefactorBulkArgs) -> CommandResult {
             args.file.clone(),
             plan.rewritten.clone(),
             expected,
+            dialect,
         )])?;
     }
     // The final tree is the planner's validated tree, not a second parse for

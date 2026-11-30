@@ -50,7 +50,7 @@ pub fn remove_unused_definitions(args: RemoveUnusedDefinitionsArgs) -> CliResult
         let mut written_files = Vec::new();
         for file in &plan.files {
             if file.changed {
-                written_files.push((file.path.clone(), file.rewritten.clone()));
+                written_files.push((file.path.clone(), file.rewritten.clone(), file.dialect));
             }
         }
         write_files_with_rollback(written_files)?;

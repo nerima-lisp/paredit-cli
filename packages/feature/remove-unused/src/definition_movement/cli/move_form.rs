@@ -145,8 +145,8 @@ pub fn move_form(args: MoveFormArgs) -> CliResult<()> {
     let written = args.write && changed;
     if written {
         write_files_with_rollback([
-            (args.from_file.clone(), from_rewritten.clone()),
-            (args.to_file.clone(), to_rewritten.clone()),
+            (args.from_file.clone(), from_rewritten.clone(), from_dialect),
+            (args.to_file.clone(), to_rewritten.clone(), to_dialect),
         ])?;
     }
 

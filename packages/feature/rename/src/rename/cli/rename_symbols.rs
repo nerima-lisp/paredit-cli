@@ -23,7 +23,7 @@ pub fn rename_symbols(args: RenameSymbolsArgs) -> CommandResult {
         let changed = rewritten != input.text;
         let written = args.write && changed;
         if written {
-            written_files.push((file.clone(), rewritten.clone()));
+            written_files.push((file.clone(), rewritten.clone(), dialect));
         }
         reports.push(RenameFileReport {
             path: file.clone(),

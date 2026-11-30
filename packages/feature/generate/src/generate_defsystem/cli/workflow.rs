@@ -29,7 +29,7 @@ pub fn generate_defsystem(args: GenerateDefsystemArgs) -> CliResult<()> {
     }
 
     let plan = plan_defsystem(&system_name, &parsed);
-    SyntaxTree::parse(&plan.generated).map_err(|source| {
+    SyntaxTree::parse_with_dialect(&plan.generated, Dialect::CommonLisp).map_err(|source| {
         crate::error::GeneratedOutputWouldNotParse {
             summary: "the generated defsystem would not be parseable",
             source,
@@ -46,7 +46,7 @@ pub fn generate_defsystem(args: GenerateDefsystemArgs) -> CliResult<()> {
             )
             .into());
         }
-        write_file_with_rollback(target, plan.generated.clone())?;
+        write_file_with_rollback(target, plan.generated.clone(), Dialect::CommonLisp)?;
         written = true;
     }
 

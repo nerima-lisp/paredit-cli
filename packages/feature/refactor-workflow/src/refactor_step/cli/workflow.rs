@@ -114,7 +114,7 @@ pub fn refactor_step(args: RefactorStepArgs) -> CommandResult {
             pending.push((file, rewritten));
         }
         for (file, rewritten) in pending {
-            write_file_with_rollback(file.path.clone(), rewritten)?;
+            write_file_with_rollback(file.path.clone(), rewritten, file.dialect)?;
             written.push(file.path.display().to_string());
         }
     }

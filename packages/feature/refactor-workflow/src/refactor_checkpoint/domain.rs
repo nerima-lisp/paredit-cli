@@ -169,8 +169,13 @@ mod tests {
         let journal = UndoJournal::new(
             "refactor create-checkpoint",
             vec![
-                UndoJournalFile::record(PathBuf::from("src/core.lisp"), "(a)\n", &[])
-                    .expect("record identity entry"),
+                UndoJournalFile::record(
+                    PathBuf::from("src/core.lisp"),
+                    "(a)\n",
+                    &[],
+                    paredit_core_syntax::dialect::Dialect::CommonLisp,
+                )
+                .expect("record identity entry"),
             ],
         );
         let checkpoint = Checkpoint {

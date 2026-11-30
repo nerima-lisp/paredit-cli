@@ -49,6 +49,7 @@ pub fn run(
         write_file_with_rollback(
             require_output_file(input.file.as_ref())?.clone(),
             plan.rewritten.clone(),
+            dialect,
         )?;
     }
     match args.output {

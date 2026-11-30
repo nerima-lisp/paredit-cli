@@ -35,7 +35,7 @@ use paredit_feature_project_analysis::impact_report::usecase::collect_impact_def
 use crate::presentation::cli::shared::{
     FileFailure, analyze_files, apply_byte_span_edits, expand_input_files,
     note_partial_file_failures, read_input_dialect_and_tree, stable_text_hash, total_file_failure,
-    unified_diff, write_file_with_rollback, write_files_with_rollback_dialects,
+    unified_diff, write_file_with_rollback, write_files_with_rollback,
 };
 
 /// The group key for a file with no `in-package` of its own.
@@ -866,7 +866,7 @@ fn lint_report_remove_unused_suppressions(
             removed: directives.len(),
             directives,
         });
-        write_file_with_rollback(file.clone(), text)?;
+        write_file_with_rollback(file.clone(), text, dialect)?;
     }
 
     print_lint_suppression_removal(&changed, removed_total, args.output)
@@ -1264,7 +1264,7 @@ fn lint_report_fix(
             // Each group is an independent rollback transaction. A group's
             // write failure does not undo earlier successful groups or stop
             // later groups from being attempted.
-            match write_files_with_rollback_dialects(members.clone()) {
+            match write_files_with_rollback(members.clone()) {
                 Ok(()) => {
                     any_written = true;
                     impact_area_groups.push(LintFixGroupResult {
@@ -1305,7 +1305,7 @@ fn lint_report_fix(
         // individual writes still fail fast on I/O errors, without a batch
         // rollback guarantee.
         for (path, content, _group, dialect) in deferred_writes {
-            write_files_with_rollback_dialects([(path, content, dialect)])?;
+            write_files_with_rollback([(path, content, dialect)])?;
         }
     }
 

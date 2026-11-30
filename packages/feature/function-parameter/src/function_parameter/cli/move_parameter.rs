@@ -29,7 +29,7 @@ pub fn move_function_parameter(args: MoveFunctionParameterArgs) -> CliResult<()>
     let written = args.write && plan.changed;
     if written {
         let file = require_output_file(input.file.as_ref())?;
-        write_file_with_rollback(file.clone(), plan.rewritten.clone())?;
+        write_file_with_rollback(file.clone(), plan.rewritten.clone(), dialect)?;
     }
 
     print_move_function_parameter_plan(&plan, written, args.output)

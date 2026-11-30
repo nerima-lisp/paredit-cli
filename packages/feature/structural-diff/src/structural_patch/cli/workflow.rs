@@ -15,7 +15,7 @@ pub fn structural_patch(args: StructuralPatchArgs) -> CommandResult {
     let (from_input, _, from_tree) =
         read_input_dialect_and_tree(Some(args.from.clone()), args.dialect)?;
     let (to_input, _, to_tree) = read_input_dialect_and_tree(Some(args.to.clone()), args.dialect)?;
-    let (target_input, _, target_tree) =
+    let (target_input, target_dialect, target_tree) =
         read_input_dialect_and_tree(Some(args.apply_to.clone()), args.dialect)?;
 
     let changes = diff_documents(
@@ -32,7 +32,7 @@ pub fn structural_patch(args: StructuralPatchArgs) -> CommandResult {
     // side ends mid-form would produce a document this tool could not read
     // back. Refusing here is the difference between a failed patch and a
     // corrupted file.
-    if let Err(error) = SyntaxTree::parse(&patched) {
+    if let Err(error) = SyntaxTree::parse_with_dialect(&patched, target_dialect) {
         return Err(crate::error::PatchWouldNotReparse {
             path: args.apply_to.display().to_string(),
             reason: error.to_string(),
@@ -53,7 +53,7 @@ pub fn structural_patch(args: StructuralPatchArgs) -> CommandResult {
 
     let written = args.write && patched != target_input.text;
     if written {
-        write_file_with_rollback(args.apply_to.clone(), patched.clone())?;
+        write_file_with_rollback(args.apply_to.clone(), patched.clone(), target_dialect)?;
     }
 
     print_patch_plan(

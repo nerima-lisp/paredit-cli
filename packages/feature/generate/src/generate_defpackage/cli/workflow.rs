@@ -68,7 +68,7 @@ pub fn generate_defpackage(args: GenerateDefpackageArgs) -> CliResult<()> {
             .file
             .as_ref()
             .ok_or(paredit_core_cli::ArgumentError::WriteRequiresFile)?;
-        write_file_with_rollback(file.clone(), rewritten.clone())?;
+        write_file_with_rollback(file.clone(), rewritten.clone(), dialect)?;
         written = true;
     }
 

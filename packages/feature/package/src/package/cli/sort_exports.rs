@@ -27,7 +27,7 @@ pub fn sort_package_exports(args: SortPackageExportsArgs) -> CliResult<()> {
     let written = args.write && changed;
 
     if written {
-        write_file_with_rollback(args.file.clone(), usecase_plan.rewritten.clone())?;
+        write_file_with_rollback(args.file.clone(), usecase_plan.rewritten.clone(), dialect)?;
     }
 
     let plan = SortPackageExportsPlan {

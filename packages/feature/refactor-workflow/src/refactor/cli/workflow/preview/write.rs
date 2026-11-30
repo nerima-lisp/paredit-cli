@@ -23,7 +23,7 @@ pub fn write_refactor_preview(preview: &mut RefactorPreview) -> CliResult<()> {
     let mut written_files = Vec::with_capacity(write_plan.writable_indexes().len());
     for index in write_plan.writable_indexes().iter().copied() {
         let file = &preview.files[index];
-        written_files.push((file.path.clone(), file.rewritten.clone()));
+        written_files.push((file.path.clone(), file.rewritten.clone(), file.dialect));
     }
     write_files_with_rollback(written_files)?;
 

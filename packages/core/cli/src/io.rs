@@ -588,23 +588,6 @@ pub fn read_file_or_empty(path: &FsPath) -> CliResult<(SourceInput, bool)> {
 
 pub fn write_files_with_rollback<I>(files: I) -> CliResult<()>
 where
-    I: IntoIterator<Item = (PathBuf, String)>,
-{
-    write_files_with_rollback_dialects(
-        files
-            .into_iter()
-            .map(|(path, content)| (path, content, Dialect::Unknown)),
-    )
-}
-
-/// [`write_files_with_rollback`] with the dialect each member was read in.
-///
-/// The reparse guard otherwise uses [`Dialect::Unknown`], the historical
-/// permissive reader. A command that resolved a real dialect for a file must
-/// pass it here, or a rewrite that is valid only under that dialect is
-/// refused.
-pub fn write_files_with_rollback_dialects<I>(files: I) -> CliResult<()>
-where
     I: IntoIterator<Item = (PathBuf, String, Dialect)>,
 {
     write_files_with_rollback_inner(
@@ -638,12 +621,12 @@ impl ExpectedWriteTarget {
 /// capturing the `ExpectedWriteTarget` each triple here needs.
 pub fn write_files_with_rollback_expected<I>(files: I) -> CliResult<()>
 where
-    I: IntoIterator<Item = (PathBuf, String, ExpectedWriteTarget)>,
+    I: IntoIterator<Item = (PathBuf, String, ExpectedWriteTarget, Dialect)>,
 {
     write_files_with_rollback_inner(
         files
             .into_iter()
-            .map(|(path, content, expected)| (path, content, Some(expected), Dialect::Unknown))
+            .map(|(path, content, expected, dialect)| (path, content, Some(expected), dialect))
             .collect(),
     )
 }
@@ -657,6 +640,7 @@ pub struct AnchoredExpectedWrite {
     pub file_name: OsString,
     pub content: String,
     pub expected: ExpectedWriteTarget,
+    pub dialect: Dialect,
 }
 
 pub fn write_files_with_rollback_expected_anchored(
@@ -667,7 +651,7 @@ pub fn write_files_with_rollback_expected_anchored(
         validate_write_inputs(
             files
                 .iter()
-                .map(|file| (&file.display_path, &file.content, Dialect::Unknown)),
+                .map(|file| (&file.display_path, &file.content, file.dialect)),
         )?;
         stage_and_apply(files, |file| {
             let parent = anchored_directory_from_retained(
@@ -696,7 +680,7 @@ pub fn write_files_with_rollback_expected_anchored(
         validate_write_inputs(
             files
                 .iter()
-                .map(|file| (&file.display_path, &file.content, Dialect::Unknown)),
+                .map(|file| (&file.display_path, &file.content, file.dialect)),
         )?;
         stage_and_apply_portable(
             files
@@ -760,9 +744,6 @@ fn validate_write_inputs<'a>(
 
 /// The index of the first member of `files` whose content does not reparse
 /// under the dialect it was read in.
-///
-/// `Dialect::Unknown` keeps the historical permissive reader, so callers that
-/// never resolved a dialect see the same verdict they always did.
 ///
 /// "First" is by input order, never by which thread noticed first. Workers
 /// publish failures through an atomic minimum, so a batch with two unparsable
@@ -1218,8 +1199,8 @@ fn apply_staged_writes(staged: Vec<StagedWriteTarget>) -> CliResult<()> {
     Ok(())
 }
 
-pub fn write_file_with_rollback(path: PathBuf, content: String) -> CliResult<()> {
-    write_files_with_rollback([(path, content)])
+pub fn write_file_with_rollback(path: PathBuf, content: String, dialect: Dialect) -> CliResult<()> {
+    write_files_with_rollback([(path, content, dialect)])
 }
 
 pub fn write_artifact_with_rollback(path: PathBuf, content: String) -> CliResult<()> {
@@ -4540,8 +4521,8 @@ mod tests {
         fs::write(&bad, "(b)\n").expect("write second target");
 
         let error = write_files_with_rollback([
-            (good.clone(), "(a2)\n".to_owned()),
-            (bad.clone(), "(unbalanced\n".to_owned()),
+            (good.clone(), "(a2)\n".to_owned(), Dialect::CommonLisp),
+            (bad.clone(), "(unbalanced\n".to_owned(), Dialect::CommonLisp),
         ])
         .expect_err("an unparsable member must fail the batch");
 
@@ -4583,7 +4564,7 @@ mod tests {
         let files = paths
             .iter()
             .zip(contents.iter())
-            .map(|(path, content)| (path, content, Dialect::Unknown))
+            .map(|(path, content)| (path, content, Dialect::CommonLisp))
             .collect::<Vec<_>>();
 
         for workers in 1..=BATCH + 1 {
@@ -4621,7 +4602,7 @@ mod tests {
         let files = paths
             .iter()
             .zip(contents.iter())
-            .map(|(path, content)| (path, content, Dialect::Unknown))
+            .map(|(path, content)| (path, content, Dialect::CommonLisp))
             .collect::<Vec<_>>();
 
         for workers in 1..=BATCH + 1 {
@@ -4650,7 +4631,7 @@ mod tests {
         let files = paths
             .iter()
             .zip(contents.iter())
-            .map(|(path, content)| (path, content, Dialect::Unknown))
+            .map(|(path, content)| (path, content, Dialect::CommonLisp))
             .collect::<Vec<_>>();
 
         for workers in 1..=BATCH + 4 {
@@ -4685,7 +4666,7 @@ mod tests {
             } else {
                 format!("(new {index})\n")
             };
-            (path.clone(), content)
+            (path.clone(), content, Dialect::CommonLisp)
         }))
         .expect_err("an unparsable member must fail the batch");
 
@@ -4721,8 +4702,8 @@ mod tests {
         std::os::unix::fs::symlink(&link_target, &symlinked).expect("create symlink target");
 
         let error = write_files_with_rollback([
-            (good.clone(), "(a2)\n".to_owned()),
-            (symlinked.clone(), "(b2)\n".to_owned()),
+            (good.clone(), "(a2)\n".to_owned(), Dialect::CommonLisp),
+            (symlinked.clone(), "(b2)\n".to_owned(), Dialect::CommonLisp),
         ])
         .expect_err("a symlinked target must fail the batch");
 
@@ -4763,8 +4744,8 @@ mod tests {
         std::os::unix::fs::symlink(&link_target, &symlinked).expect("create symlink target");
 
         write_files_with_rollback([
-            (symlinked.clone(), "(b2)\n".to_owned()),
-            (good.clone(), "(a2)\n".to_owned()),
+            (symlinked.clone(), "(b2)\n".to_owned(), Dialect::CommonLisp),
+            (good.clone(), "(a2)\n".to_owned(), Dialect::CommonLisp),
         ])
         .expect_err("a symlinked target must fail the batch");
 
@@ -4815,8 +4796,18 @@ mod tests {
         });
 
         let error = write_files_with_rollback_expected([
-            (first.clone(), "(a2)\n".to_owned(), first_expected),
-            (second.clone(), "(b2)\n".to_owned(), second_expected),
+            (
+                first.clone(),
+                "(a2)\n".to_owned(),
+                first_expected,
+                Dialect::CommonLisp,
+            ),
+            (
+                second.clone(),
+                "(b2)\n".to_owned(),
+                second_expected,
+                Dialect::CommonLisp,
+            ),
         ])
         .expect_err("a target changed under the writer must fail the batch");
 
@@ -4848,8 +4839,8 @@ mod tests {
         fs::write(&target, "(a)\n").expect("write target");
 
         let error = write_files_with_rollback([
-            (target.clone(), "(a2)\n".to_owned()),
-            (target.clone(), "(a3)\n".to_owned()),
+            (target.clone(), "(a2)\n".to_owned(), Dialect::CommonLisp),
+            (target.clone(), "(a3)\n".to_owned(), Dialect::CommonLisp),
         ])
         .expect_err("a duplicate target must fail the batch");
 
@@ -5171,9 +5162,13 @@ mod tests {
         fs::rename(&target, &preserved).expect("retain parsed inode");
         fs::write(&target, &text).expect("replace target with identical content");
 
-        let error =
-            write_files_with_rollback_expected([(target.clone(), "(new)".to_owned(), expected)])
-                .expect_err("different inode must be rejected");
+        let error = write_files_with_rollback_expected([(
+            target.clone(),
+            "(new)".to_owned(),
+            expected,
+            Dialect::CommonLisp,
+        )])
+        .expect_err("different inode must be rejected");
 
         assert!(error.chain().contains("replaced since parsing"));
         assert_eq!(
@@ -5240,8 +5235,18 @@ mod tests {
                 .expect("read second target");
 
         write_files_with_rollback_expected([
-            (first.clone(), "(a2)\n".to_owned(), first_expected),
-            (second.clone(), "(b2)\n".to_owned(), second_expected),
+            (
+                first.clone(),
+                "(a2)\n".to_owned(),
+                first_expected,
+                Dialect::CommonLisp,
+            ),
+            (
+                second.clone(),
+                "(b2)\n".to_owned(),
+                second_expected,
+                Dialect::CommonLisp,
+            ),
         ])
         .expect("transactional write of both captured targets");
 
@@ -5272,8 +5277,18 @@ mod tests {
         fs::write(&second, "(edited elsewhere)\n").expect("edit second target after reading");
 
         let error = write_files_with_rollback_expected([
-            (first.clone(), "(a2)\n".to_owned(), first_expected),
-            (second.clone(), "(b2)\n".to_owned(), second_expected),
+            (
+                first.clone(),
+                "(a2)\n".to_owned(),
+                first_expected,
+                Dialect::CommonLisp,
+            ),
+            (
+                second.clone(),
+                "(b2)\n".to_owned(),
+                second_expected,
+                Dialect::CommonLisp,
+            ),
         ])
         .expect_err("a target changed since it was read must refuse the whole batch");
 
@@ -5352,6 +5367,7 @@ mod tests {
             file_name: OsString::from("target.lisp"),
             content: "(new)".to_owned(),
             expected,
+            dialect: Dialect::CommonLisp,
         }])
         .expect("write through retained parent");
 
@@ -5385,6 +5401,7 @@ mod tests {
             file_name: OsString::from("target.lisp"),
             content: "(new)".to_owned(),
             expected,
+            dialect: Dialect::CommonLisp,
         }])
         .expect_err("replaced ambient parent must be rejected");
 
@@ -6579,7 +6596,8 @@ mod tests {
         fs::set_permissions(&target, fs::Permissions::from_mode(0o640))
             .expect("set original permissions");
 
-        write_file_with_rollback(target.clone(), "(new)".to_owned()).expect("commit write");
+        write_file_with_rollback(target.clone(), "(new)".to_owned(), Dialect::CommonLisp)
+            .expect("commit write");
 
         let mode = fs::metadata(&target)
             .expect("read target metadata")
@@ -6621,7 +6639,8 @@ mod tests {
         let before = file.metadata().expect("read metadata");
         drop(file);
 
-        write_file_with_rollback(target.clone(), "(new)".to_owned()).expect("commit write");
+        write_file_with_rollback(target.clone(), "(new)".to_owned(), Dialect::CommonLisp)
+            .expect("commit write");
 
         let file = fs::File::open(&target).expect("open committed target");
         let after = file.metadata().expect("read committed metadata");

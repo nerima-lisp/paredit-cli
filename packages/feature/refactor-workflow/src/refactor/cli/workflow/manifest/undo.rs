@@ -31,6 +31,7 @@ use paredit_core_cli::shared::{
     write_files_with_rollback_expected_anchored,
 };
 use paredit_core_safety::journal::UndoJournal;
+use paredit_core_syntax::dialect::Dialect;
 use std::path::{Path as FsPath, PathBuf};
 
 /// Reads a journal, reports what it can restore, and with `--write` restores it.
@@ -125,7 +126,7 @@ pub fn restore_from_journal(
 }
 
 /// One file that can be put back, with the guard the writer needs.
-type Restore = (PathBuf, String, ExpectedWriteTarget);
+type Restore = (PathBuf, String, ExpectedWriteTarget, Dialect);
 
 /// What an undo would do, decided before anything is written.
 struct UndoPlan {
@@ -142,7 +143,7 @@ impl UndoPlan {
         let restorable = self.blocked.is_empty();
         let mut files =
             Vec::with_capacity(self.restores.len() + self.blocked.len() + self.unchanged.len());
-        for (path, _, _) in &self.restores {
+        for (path, _, _, _) in &self.restores {
             files.push(RefactorUndoFileResult {
                 path: path.clone(),
                 changes_content: true,
@@ -220,7 +221,9 @@ fn plan_undo(journal: &UndoJournal, root_guard: Option<&RefactorRootGuard>) -> C
         };
 
         match entry.restore(&current) {
-            Ok(restored) => plan.restores.push((resolved_path, restored, expected)),
+            Ok(restored) => plan
+                .restores
+                .push((resolved_path, restored, expected, entry.dialect)),
             Err(error) => plan.blocked.push((entry.path.clone(), error.to_string())),
         }
     }
@@ -240,8 +243,8 @@ fn commit_restores(
         Some(root_guard) => {
             let anchored = restores
                 .into_iter()
-                .map(|(path, content, expected)| {
-                    root_guard.anchored_manifest_write(path, content, expected)
+                .map(|(path, content, expected, dialect)| {
+                    root_guard.anchored_manifest_write(path, content, expected, dialect)
                 })
                 .collect::<CliResult<Vec<_>>>()?;
             write_files_with_rollback_expected_anchored(anchored)?;

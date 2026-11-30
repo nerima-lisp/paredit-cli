@@ -609,6 +609,8 @@ mod workspace_entrypoint_contract;
 mod workspace_report;
 #[path = "cli/writability_report.rs"]
 mod writability_report;
+#[path = "cli/write_guard_dialect_property.rs"]
+mod write_guard_dialect_property;
 #[path = "cli/write_scope.rs"]
 mod write_scope;
 #[path = "cli/zero_divisor_report.rs"]
