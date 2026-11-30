@@ -26,6 +26,7 @@ use crate::presentation::cli::lint_report::render::{
 };
 use paredit_core_cli::report::FindingSeverity;
 use paredit_core_cli::report::interop::{self, Flattened, Row};
+use paredit_core_syntax::dialect::Dialect;
 use paredit_core_syntax::sexpr::{ByteOffset, ByteSpan, SyntaxTree};
 use paredit_feature_change_summary::change_summary::domain::{ChangeSummary, summarise};
 use paredit_feature_change_summary::change_summary::prose;
@@ -34,7 +35,7 @@ use paredit_feature_project_analysis::impact_report::usecase::collect_impact_def
 use crate::presentation::cli::shared::{
     FileFailure, analyze_files, apply_byte_span_edits, expand_input_files,
     note_partial_file_failures, read_input_dialect_and_tree, stable_text_hash, total_file_failure,
-    unified_diff, write_file_with_rollback, write_files_with_rollback,
+    unified_diff, write_file_with_rollback, write_files_with_rollback_dialects,
 };
 
 /// The group key for a file with no `in-package` of its own.
@@ -1087,7 +1088,7 @@ fn lint_report_fix(
     let mut change_summaries: Vec<ChangeSummary> = Vec::new();
     // Validate every rewritten file before starting any write. Grouped runs
     // also retain the declared-package key for each independent transaction.
-    let mut deferred_writes: Vec<(std::path::PathBuf, String, String)> = Vec::new();
+    let mut deferred_writes: Vec<(std::path::PathBuf, String, String, Dialect)> = Vec::new();
 
     for file in files {
         let (input, dialect, tree) = read_input_dialect_and_tree(Some(file.clone()), args.dialect)?;
@@ -1214,7 +1215,7 @@ fn lint_report_fix(
                 if let Some(summary) = summarise(&input.text, &text, dialect) {
                     change_summaries.push(summary);
                 }
-                deferred_writes.push((file.clone(), text, group_key));
+                deferred_writes.push((file.clone(), text, group_key, dialect));
             }
             fixes_applied += applied;
             file_fixes.push(LintFileFix {
@@ -1263,7 +1264,7 @@ fn lint_report_fix(
             // Each group is an independent rollback transaction. A group's
             // write failure does not undo earlier successful groups or stop
             // later groups from being attempted.
-            match write_files_with_rollback(members.clone()) {
+            match write_files_with_rollback_dialects(members.clone()) {
                 Ok(()) => {
                     any_written = true;
                     impact_area_groups.push(LintFixGroupResult {
@@ -1275,7 +1276,7 @@ fn lint_report_fix(
                 }
                 Err(error) => {
                     let message = paredit_core_cli::error::error_chain(&error);
-                    for (path, _content) in &members {
+                    for (path, _content, _dialect) in &members {
                         file_failures.push(FileFailure {
                             file: path.clone(),
                             message: message.clone(),
@@ -1303,8 +1304,8 @@ fn lint_report_fix(
         // Prevalidation prevents syntax refusals from leaving partial edits;
         // individual writes still fail fast on I/O errors, without a batch
         // rollback guarantee.
-        for (path, content, _group) in deferred_writes {
-            write_file_with_rollback(path, content)?;
+        for (path, content, _group, dialect) in deferred_writes {
+            write_files_with_rollback_dialects([(path, content, dialect)])?;
         }
     }
 
@@ -1323,6 +1324,10 @@ fn lint_report_fix(
     )?)
 }
 
+/// One group key with the files written together, each with the dialect it was
+/// read in.
+type WriteGroup = (String, Vec<(std::path::PathBuf, String, Dialect)>);
+
 /// Partitions `writes` by their own group key, in first-seen group order.
 ///
 /// First-seen rather than sorted: `files` lists the run's inputs in an order
@@ -1331,13 +1336,13 @@ fn lint_report_fix(
 /// mean something predictable rather than an alphabetical accident. Mirrors
 /// `refactor apply --group-by-impact-area`'s `group_indexes_by_key`.
 fn group_writes_by_key(
-    writes: Vec<(std::path::PathBuf, String, String)>,
-) -> Vec<(String, Vec<(std::path::PathBuf, String)>)> {
-    let mut groups: Vec<(String, Vec<(std::path::PathBuf, String)>)> = Vec::new();
-    for (path, content, key) in writes {
+    writes: Vec<(std::path::PathBuf, String, String, Dialect)>,
+) -> Vec<WriteGroup> {
+    let mut groups: Vec<WriteGroup> = Vec::new();
+    for (path, content, key, dialect) in writes {
         match groups.iter_mut().find(|(existing, _)| *existing == key) {
-            Some((_, members)) => members.push((path, content)),
-            None => groups.push((key, vec![(path, content)])),
+            Some((_, members)) => members.push((path, content, dialect)),
+            None => groups.push((key, vec![(path, content, dialect)])),
         }
     }
     groups
@@ -1401,16 +1406,19 @@ mod fix_group_tests {
                 std::path::PathBuf::from("a.lisp"),
                 "(a)".to_owned(),
                 "app".to_owned(),
+                Dialect::CommonLisp,
             ),
             (
                 std::path::PathBuf::from("u.lisp"),
                 "(u)".to_owned(),
                 "util".to_owned(),
+                Dialect::CommonLisp,
             ),
             (
                 std::path::PathBuf::from("b.lisp"),
                 "(b)".to_owned(),
                 "app".to_owned(),
+                Dialect::CommonLisp,
             ),
         ];
         let groups = group_writes_by_key(writes);

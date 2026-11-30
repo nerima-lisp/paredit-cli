@@ -590,10 +590,27 @@ pub fn write_files_with_rollback<I>(files: I) -> CliResult<()>
 where
     I: IntoIterator<Item = (PathBuf, String)>,
 {
+    write_files_with_rollback_dialects(
+        files
+            .into_iter()
+            .map(|(path, content)| (path, content, Dialect::Unknown)),
+    )
+}
+
+/// [`write_files_with_rollback`] with the dialect each member was read in.
+///
+/// The reparse guard otherwise uses [`Dialect::Unknown`], the historical
+/// permissive reader. A command that resolved a real dialect for a file must
+/// pass it here, or a rewrite that is valid only under that dialect is
+/// refused.
+pub fn write_files_with_rollback_dialects<I>(files: I) -> CliResult<()>
+where
+    I: IntoIterator<Item = (PathBuf, String, Dialect)>,
+{
     write_files_with_rollback_inner(
         files
             .into_iter()
-            .map(|(path, content)| (path, content, None))
+            .map(|(path, content, dialect)| (path, content, None, dialect))
             .collect(),
     )
 }
@@ -626,7 +643,7 @@ where
     write_files_with_rollback_inner(
         files
             .into_iter()
-            .map(|(path, content, expected)| (path, content, Some(expected)))
+            .map(|(path, content, expected)| (path, content, Some(expected), Dialect::Unknown))
             .collect(),
     )
 }
@@ -647,7 +664,11 @@ pub fn write_files_with_rollback_expected_anchored(
 ) -> CliResult<()> {
     #[cfg(unix)]
     {
-        validate_write_inputs(files.iter().map(|file| (&file.display_path, &file.content)))?;
+        validate_write_inputs(
+            files
+                .iter()
+                .map(|file| (&file.display_path, &file.content, Dialect::Unknown)),
+        )?;
         stage_and_apply(files, |file| {
             let parent = anchored_directory_from_retained(
                 &file.display_path,
@@ -672,7 +693,11 @@ pub fn write_files_with_rollback_expected_anchored(
         // wired up on this platform, so this falls back to plain path-based
         // staging with the same before/after digest guard, just without that
         // extra anchor.
-        validate_write_inputs(files.iter().map(|file| (&file.display_path, &file.content)))?;
+        validate_write_inputs(
+            files
+                .iter()
+                .map(|file| (&file.display_path, &file.content, Dialect::Unknown)),
+        )?;
         stage_and_apply_portable(
             files
                 .into_iter()
@@ -684,10 +709,19 @@ pub fn write_files_with_rollback_expected_anchored(
 }
 
 fn write_files_with_rollback_inner(
-    files: Vec<(PathBuf, String, Option<ExpectedWriteTarget>)>,
+    files: Vec<(PathBuf, String, Option<ExpectedWriteTarget>, Dialect)>,
 ) -> CliResult<()> {
-    validate_write_inputs(files.iter().map(|(path, content, _)| (path, content)))?;
-    write_files_transactionally(files)
+    validate_write_inputs(
+        files
+            .iter()
+            .map(|(path, content, _, dialect)| (path, content, *dialect)),
+    )?;
+    write_files_transactionally(
+        files
+            .into_iter()
+            .map(|(path, content, expected, _)| (path, content, expected))
+            .collect(),
+    )
 }
 
 fn write_files_transactionally(
@@ -708,10 +742,10 @@ fn write_files_transactionally(
 }
 
 fn validate_write_inputs<'a>(
-    files: impl IntoIterator<Item = (&'a PathBuf, &'a String)>,
+    files: impl IntoIterator<Item = (&'a PathBuf, &'a String, Dialect)>,
 ) -> CliResult<()> {
     let files = files.into_iter().collect::<Vec<_>>();
-    reject_duplicate_write_targets(files.iter().map(|(path, _)| *path))?;
+    reject_duplicate_write_targets(files.iter().map(|(path, _, _)| *path))?;
     // Central invariant: paredit never persists an unbalanced document, no
     // matter which command produced the rewrite.
     let workers = super::worker_count(files.len());
@@ -724,7 +758,11 @@ fn validate_write_inputs<'a>(
     }
 }
 
-/// The index of the first member of `files` whose content does not reparse.
+/// The index of the first member of `files` whose content does not reparse
+/// under the dialect it was read in.
+///
+/// `Dialect::Unknown` keeps the historical permissive reader, so callers that
+/// never resolved a dialect see the same verdict they always did.
 ///
 /// "First" is by input order, never by which thread noticed first. Workers
 /// publish failures through an atomic minimum, so a batch with two unparsable
@@ -736,11 +774,14 @@ fn validate_write_inputs<'a>(
 /// static chunk while the other workers go idle. Once a failure is known,
 /// members after it in input order are skipped because they cannot change the
 /// result; lower indices still run and can lower the atomic minimum.
-fn first_unparsable_index(files: &[(&PathBuf, &String)], workers: NonZeroUsize) -> Option<usize> {
+fn first_unparsable_index(
+    files: &[(&PathBuf, &String, Dialect)],
+    workers: NonZeroUsize,
+) -> Option<usize> {
     if workers.get() == 1 || files.is_empty() {
-        return files
-            .iter()
-            .position(|(_, content)| SyntaxTree::parse(content).is_err());
+        return files.iter().position(|(_, content, dialect)| {
+            SyntaxTree::parse_with_dialect(content, *dialect).is_err()
+        });
     }
 
     let mut claim_order = (0..files.len()).collect::<Vec<_>>();
@@ -761,7 +802,7 @@ fn first_unparsable_index(files: &[(&PathBuf, &String)], workers: NonZeroUsize) 
                     if index >= first_unparsable.load(Ordering::Relaxed) {
                         continue;
                     }
-                    if SyntaxTree::parse(files[index].1).is_err() {
+                    if SyntaxTree::parse_with_dialect(files[index].1, files[index].2).is_err() {
                         first_unparsable.fetch_min(index, Ordering::Relaxed);
                     }
                 }
@@ -4539,7 +4580,11 @@ mod tests {
                 }
             })
             .collect::<Vec<_>>();
-        let files = paths.iter().zip(contents.iter()).collect::<Vec<_>>();
+        let files = paths
+            .iter()
+            .zip(contents.iter())
+            .map(|(path, content)| (path, content, Dialect::Unknown))
+            .collect::<Vec<_>>();
 
         for workers in 1..=BATCH + 1 {
             let workers = NonZeroUsize::new(workers).expect("positive test worker count");
@@ -4573,7 +4618,11 @@ mod tests {
                 }
             })
             .collect::<Vec<_>>();
-        let files = paths.iter().zip(contents.iter()).collect::<Vec<_>>();
+        let files = paths
+            .iter()
+            .zip(contents.iter())
+            .map(|(path, content)| (path, content, Dialect::Unknown))
+            .collect::<Vec<_>>();
 
         for workers in 1..=BATCH + 1 {
             let workers = NonZeroUsize::new(workers).expect("positive test worker count");
@@ -4598,7 +4647,11 @@ mod tests {
         let contents = (0..BATCH)
             .map(|index| format!("(form {index})\n"))
             .collect::<Vec<_>>();
-        let files = paths.iter().zip(contents.iter()).collect::<Vec<_>>();
+        let files = paths
+            .iter()
+            .zip(contents.iter())
+            .map(|(path, content)| (path, content, Dialect::Unknown))
+            .collect::<Vec<_>>();
 
         for workers in 1..=BATCH + 4 {
             let workers = NonZeroUsize::new(workers).expect("positive test worker count");

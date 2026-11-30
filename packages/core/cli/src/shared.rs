@@ -36,7 +36,7 @@ pub use io::{
     read_input_dialect_and_tree, read_input_dialect_tree_and_expected_target,
     read_text_file_with_expected_target, read_text_file_with_limit, read_text_with_limit,
     write_artifact_with_rollback, write_file_with_rollback, write_files_with_rollback,
-    write_files_with_rollback_expected,
+    write_files_with_rollback_dialects, write_files_with_rollback_expected,
 };
 
 pub const fn terminal_safe<T: Display>(value: T) -> TerminalSafe<T> {
