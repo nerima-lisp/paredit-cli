@@ -42,6 +42,12 @@ pub fn run_rule_fixed(
         .collect()
 }
 
+/// A replacement span and its new text.
+pub type LintFixEdit = (paredit_core_syntax::sexpr::ByteSpan, String);
+
+/// A fix's replacements and the source produced by applying them.
+pub type AppliedLintFix = (Vec<LintFixEdit>, String);
+
 /// Runs a catalogue in a dialect and applies each finding's fix independently.
 ///
 /// # Panics
@@ -55,7 +61,7 @@ pub fn run_catalog_fixed(
     source: &str,
 ) -> Vec<(
     paredit_core_lint_engine::model::LintFinding,
-    Option<(Vec<(paredit_core_syntax::sexpr::ByteSpan, String)>, String)>,
+    Option<AppliedLintFix>,
 )> {
     run_catalog(catalog, index, dialect, source)
         .into_iter()
