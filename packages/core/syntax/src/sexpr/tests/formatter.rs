@@ -3101,6 +3101,11 @@ fn lfe_indentation_matches_emacs() {
             include_str!("fixtures/indent/lfe-local-functions.emacs"),
         ),
         (
+            "lfe-local-function-names",
+            include_str!("fixtures/indent/lfe-local-function-names.in"),
+            include_str!("fixtures/indent/lfe-local-function-names.emacs"),
+        ),
+        (
             "lfe-multiline-strings",
             include_str!("fixtures/indent/lfe-multiline-strings.in"),
             include_str!("fixtures/indent/lfe-multiline-strings.emacs"),

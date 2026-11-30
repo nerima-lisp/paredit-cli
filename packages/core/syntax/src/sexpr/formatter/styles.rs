@@ -619,6 +619,12 @@ impl Formatter {
         }
     }
 
+    /// Whether `lfe-indent-function` gives a call with this head a rule of its
+    /// own, rather than treating it as an ordinary call.
+    pub(super) fn lfe_head_has_rule(&self, head: Option<&str>) -> bool {
+        head.is_some_and(|head| lfe::indent_spec(head).is_some())
+    }
+
     pub(super) const fn do_end_has_extra_indent(&self) -> bool {
         matches!(self.dialect, Dialect::Scheme | Dialect::Racket)
     }

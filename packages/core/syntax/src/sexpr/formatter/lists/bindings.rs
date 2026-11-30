@@ -147,21 +147,29 @@ impl Formatter {
         }
 
         let delimiter = self.list_delimiter(node);
-        let mut body_column = self.add_indent(Self::last_line_width(output));
+        let entry_column = Self::last_line_width(output);
+        let mut body_column = self.add_indent(entry_column);
+        // `lfe-indent-function` treats the entry as a call to the function's
+        // name: a name with a rule of its own (`defhelper` takes the `def`
+        // rule) indents the body by that rule, and any other name lines the
+        // body up under the parameter list.
+        let name = self.head_text(tree, node_id);
+        let name_has_rule = self.dialect == Dialect::Lfe && self.lfe_head_has_rule(name);
         output.push(delimiter.open());
         for (position, child) in node.children.iter().enumerate() {
             match position {
                 0 => self.format_node(tree, *child, depth + 1, output),
                 1 => {
                     output.push(' ');
-                    // `lfe-indent-function` treats the entry as an ordinary
-                    // call, so the body lines up under the parameter list.
-                    if self.dialect == Dialect::Lfe {
+                    if self.dialect == Dialect::Lfe && !name_has_rule {
                         body_column = Self::last_line_width(output);
                     }
                     self.format_inline_or_node(tree, *child, depth + 1, output);
                 }
                 _ => {
+                    if name_has_rule {
+                        body_column = entry_column + self.body_clause_child_offset(name, position);
+                    }
                     self.break_between_nodes(
                         tree,
                         node.children[position - 1],
