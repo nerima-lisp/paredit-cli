@@ -70,12 +70,8 @@ pub fn examine(
         let locally_bound = candidate
             .head_symbol_span
             .is_some_and(|span| scope.symbol_span_is_locally_bound(span));
-        let fix_span =
-            (matches!(candidate.safety, RemovalSafety::Safe) && !locally_bound).then(|| {
-                candidate
-                    .removal_span
-                    .expect("Safe candidate carries a removal span")
-            });
+        let fix_span = (matches!(candidate.safety, RemovalSafety::Safe) && !locally_bound)
+            .then_some(candidate.view.span);
         violations.push(LeftoverBreakCallItem {
             path: path.to_path_buf(),
             span: candidate.view.span,
@@ -182,7 +178,7 @@ mod tests {
         let fix_span = violations[0].fix_span.expect("fix");
         let mut rewritten = input.to_owned();
         rewritten.replace_range(fix_span.start().get()..fix_span.end().get(), "");
-        assert_eq!(rewritten, "(defun f ()\n  (+ 1 2))");
+        assert_eq!(rewritten, "(defun f ()\n  \n  (+ 1 2))");
         SyntaxTree::parse_with_dialect(&rewritten, Dialect::CommonLisp).expect("must still parse");
     }
 
@@ -209,7 +205,7 @@ mod tests {
         rewritten.replace_range(fix_span.start().get()..fix_span.end().get(), "");
         assert_eq!(
             rewritten,
-            "(defun f ()\n  (princ \"a\\nb \\\"c\\\" \\\\ d\"))"
+            "(defun f ()\n  \n  (princ \"a\\nb \\\"c\\\" \\\\ d\"))"
         );
     }
 
@@ -235,7 +231,7 @@ mod tests {
         let fix_span = violations[0].fix_span.expect("fix");
         let mut rewritten = input.to_owned();
         rewritten.replace_range(fix_span.start().get()..fix_span.end().get(), "");
-        assert_eq!(rewritten, "(defun f ()\r\n  (+ 1 2))\r\n");
+        assert_eq!(rewritten, "(defun f ()\r\n  \r\n  (+ 1 2))\r\n");
         SyntaxTree::parse_with_dialect(&rewritten, Dialect::CommonLisp).expect("must still parse");
     }
 

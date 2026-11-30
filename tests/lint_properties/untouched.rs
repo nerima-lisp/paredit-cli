@@ -2,10 +2,7 @@ use paredit_cli::lint::{CATALOG, head_index};
 use paredit_core_syntax::{dialect::Dialect, sexpr::ByteSpan};
 use paredit_dev_test_support::lint::run_catalog;
 
-const KNOWN_OUTSIDE_EDITS: &[(&str, &str)] = &[(
-    "leftover-break-call",
-    "removes whitespace after the finding together with the break form",
-)];
+const KNOWN_OUTSIDE_EDITS: &[(&str, &str)] = &[];
 
 fn outside_is_whitespace(source: &str, finding: ByteSpan, edit: ByteSpan) -> bool {
     if finding.validate_against(source).is_err() || edit.validate_against(source).is_err() {

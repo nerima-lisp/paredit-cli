@@ -8,10 +8,7 @@ use paredit_core_syntax::{
 };
 use paredit_dev_test_support::lint::run_catalog_fixed;
 
-const KNOWN_PREFIX_VIOLATIONS: &[(&str, &str)] = &[(
-    "format-newline",
-    "the fix removes the quasiquote prefix from the formatted expression",
-)];
+const KNOWN_PREFIX_VIOLATIONS: &[(&str, &str)] = &[];
 
 const PREFIX_REMOVAL_RULES: &[(&str, ReaderPrefix)] = &[
     ("elisp-quoted-lambda", ReaderPrefix::Quote),
@@ -799,16 +796,15 @@ fn prefix_preservation() {
 }
 
 #[test]
-fn probe_format_newline_quasiquote() {
+fn format_newline_fix_preserves_the_quasiquote_prefix() {
     let source = "`(format t \"~%\")";
-    let (rule, reason) = KNOWN_PREFIX_VIOLATIONS[0];
     let (finding, fix) = run_catalog_fixed(CATALOG, head_index(), Dialect::CommonLisp, source)
         .into_iter()
-        .find(|(finding, _)| finding.rule == rule)
-        .expect("known finding");
-    let (edits, fixed) = fix.expect("known fix");
-    assert_eq!(fixed, "(terpri)", "{reason}");
-    let error = check_preservation(
+        .find(|(finding, _)| finding.rule == "format-newline")
+        .expect("format-newline finding");
+    let (edits, fixed) = fix.expect("format-newline fix");
+    assert_eq!(fixed, "`(terpri)");
+    check_preservation(
         Dialect::CommonLisp,
         source,
         &fixed,
@@ -816,12 +812,5 @@ fn probe_format_newline_quasiquote() {
         finding.span,
         &edits,
     )
-    .expect_err("known prefix loss must remain observable");
-    assert_eq!(
-        error,
-        format!(
-            "format-newline replaced protected expression {source:?} with nonliteral text in CommonLisp"
-        ),
-        "{reason}"
-    );
+    .expect("format-newline fix preserves the quasiquote prefix");
 }
