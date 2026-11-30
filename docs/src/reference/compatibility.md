@@ -97,7 +97,7 @@ build from source in automation.
 
 ## How releases are distributed
 
-A release *is* an annotated Git tag, plus the GitHub release built from it.
+A release *is* a Git tag, plus the GitHub release built from it.
 The crate is not published to a package registry, so pin the tag — or a
 reviewed commit — in whichever channel you use:
 

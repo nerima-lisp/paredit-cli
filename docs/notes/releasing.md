@@ -72,8 +72,25 @@ README and the MkDocs site describe the released command surface.
 `cargo install --git`; it is not published to a package registry, so the tag
 *is* the release artifact.
 
-1. Create the annotated Git tag on the verified commit and push the branch and
-   the tag: `git push origin main && git push origin vX.Y.Z`.
+1. Create a lightweight Git tag on the verified commit, then push `main` and
+   the tag. With jj:
+
+   ```sh
+   jj tag set vX.Y.Z -r <commit>
+   jj git push --bookmark main
+   jj git push --tag vX.Y.Z
+   ```
+
+   Or with git:
+
+   ```sh
+   git tag vX.Y.Z <commit>
+   git push origin main && git push origin vX.Y.Z
+   ```
+
+   `release.yml` never looks at whether the tag is lightweight or annotated:
+   its push trigger accepts only `v*.*.*` names, and the workflow checks that
+   the tag version matches `Cargo.toml`.
 2. Wait for `release.yml` to go green. It verifies the tag against
    `Cargo.toml`, runs `nix flake check` on the tagged tree, and creates the
    GitHub Release as an empty **draft** — it writes no body.
