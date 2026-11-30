@@ -43,10 +43,13 @@ impl LintRule for Rule {
         for item in items {
             let span = item.span;
             let fix = {
-                // (format t "~%") is (terpri).
+                // (format t "~%") is (terpri). The region is `content_span`, not
+                // `span`: `span` includes this form's own reader prefixes, so
+                // replacing it would delete a backquote the form still needs.
+                // The two spans coincide on unprefixed forms.
 
                 RuleFix::single(
-                    item.span,
+                    view.content_span,
                     "(terpri)".to_owned(),
                     "Rewrite (format t \"~%\") as (terpri)".to_owned(),
                 )
