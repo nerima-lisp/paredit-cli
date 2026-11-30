@@ -5,7 +5,7 @@ use paredit_core_syntax::{dialect::Dialect, sexpr::SyntaxTree};
 use paredit_dev_test_support::lint::run_catalog;
 
 fn allowed_dialects(rule: &str) -> &'static [Dialect] {
-    use Dialect::{Carp, CommonLisp, EmacsLisp, Racket, Scheme};
+    use Dialect::{Carp, Clojure, CommonLisp, EmacsLisp, Fennel, Hy, Janet, Lfe, Racket, Scheme};
 
     if rule == "scheme-memq-assq-literal-key" {
         &[Scheme]
@@ -17,12 +17,23 @@ fn allowed_dialects(rule: &str) -> &'static [Dialect] {
         &[Carp]
     } else if rule.starts_with("elisp-") {
         &[EmacsLisp]
+    } else if rule.starts_with("fennel-") {
+        &[Fennel]
+    } else if rule.starts_with("janet-") {
+        &[Janet]
+    } else if rule.starts_with("hy-") {
+        &[Hy]
+    } else if rule.starts_with("lfe-") {
+        &[Lfe]
+    } else if rule.starts_with("clojure-") {
+        &[Clojure]
     } else {
         &[CommonLisp]
     }
 }
 
-const NO_FOREIGN_DIALECT: &[(&str, &str)] = &[];
+// Raise this floor when the corpus reaches more rules.
+const MIN_RULES_WITH_SEEDS: usize = 146;
 
 #[test]
 fn rule_seeds_fire_only_in_allowed_dialects() {
@@ -30,6 +41,8 @@ fn rule_seeds_fire_only_in_allowed_dialects() {
     let mut findings = 0;
     let mut foreign_replays = BTreeMap::<String, usize>::new();
     let mut home_findings = BTreeMap::<String, usize>::new();
+    let mut allowed_replays = BTreeMap::<String, [usize; 11]>::new();
+    let mut allowed_findings = BTreeMap::<String, [usize; 11]>::new();
     super::support::lint_seeds()
         .replay_all(|seed| {
             if !CATALOG.names().any(|name| name == seed.name) {
@@ -38,7 +51,9 @@ fn rule_seeds_fire_only_in_allowed_dialects() {
             seeds += 1;
             foreign_replays.entry(seed.name.clone()).or_default();
             home_findings.entry(seed.name.clone()).or_default();
-            for dialect in Dialect::ALL {
+            allowed_replays.entry(seed.name.clone()).or_default();
+            allowed_findings.entry(seed.name.clone()).or_default();
+            for (index, dialect) in Dialect::ALL.into_iter().enumerate() {
                 if let Err(error) = SyntaxTree::parse_with_dialect(&seed.text, dialect) {
                     if dialect == seed.dialect {
                         return Err(format!(
@@ -51,12 +66,18 @@ fn rule_seeds_fire_only_in_allowed_dialects() {
                 if dialect != seed.dialect {
                     *foreign_replays.get_mut(&seed.name).unwrap() += 1;
                 }
+                if allowed_dialects(&seed.name).contains(&dialect) {
+                    allowed_replays.get_mut(&seed.name).unwrap()[index] += 1;
+                }
                 for outcome in run_catalog(CATALOG, head_index(), dialect, &seed.text) {
                     let (finding, _) = outcome.into_parts();
                     if finding.rule != seed.name {
                         continue;
                     }
                     findings += 1;
+                    if allowed_dialects(&seed.name).contains(&dialect) {
+                        allowed_findings.get_mut(&seed.name).unwrap()[index] += 1;
+                    }
                     if dialect == seed.dialect {
                         *home_findings.get_mut(&seed.name).unwrap() += 1;
                     }
@@ -84,23 +105,23 @@ fn rule_seeds_fire_only_in_allowed_dialects() {
         );
     }
     for (rule, count) in &foreign_replays {
-        let exception = NO_FOREIGN_DIALECT
-            .iter()
-            .find(|(name, _)| *name == rule.as_str());
         assert!(
-            *count > 0 || exception.is_some(),
+            *count > 0,
             "{rule} has no parseable seed outside its home dialect"
         );
-        assert!(
-            *count == 0 || exception.is_none(),
-            "{rule} no longer needs a foreign-dialect exception"
-        );
     }
-    for (rule, reason) in NO_FOREIGN_DIALECT {
-        assert!(!reason.is_empty(), "{rule} needs a reason");
-        assert!(
-            foreign_replays.contains_key(*rule),
-            "stale foreign-dialect exception: {rule}"
-        );
+    for (rule, replays) in &allowed_replays {
+        let findings = &allowed_findings[rule];
+        for (index, dialect) in Dialect::ALL.into_iter().enumerate() {
+            assert!(
+                replays[index] == 0 || findings[index] > 0,
+                "{rule} did not fire in allowed dialect {dialect:?} despite a parseable seed"
+            );
+        }
     }
+    assert!(
+        home_findings.len() >= MIN_RULES_WITH_SEEDS,
+        "only {} rules had a seed and were checked; expected at least {MIN_RULES_WITH_SEEDS}",
+        home_findings.len()
+    );
 }
