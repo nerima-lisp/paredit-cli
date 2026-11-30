@@ -2861,6 +2861,29 @@ fn cli_lint_fix_reparses_every_file_before_writing_any_file() {
     );
 }
 
+/// The write guard must reparse with the dialect the fix run read the file in.
+///
+/// `,.` is a two-byte splicing unquote in Common Lisp but not in the
+/// permissive reader the guard used to call, so this valid `.lisp` document
+/// was refused even though the rewrite itself parsed.
+#[test]
+fn cli_fix_apply_reparses_with_the_input_dialect() {
+    let dir = fresh_temp_dir("fix-apply-reparse-dialect");
+    let file = dir.join("valid.lisp");
+    fs::write(&file, "`(,.\" \")\n(* a)\n").expect("write valid.lisp");
+
+    paredit()
+        .args(["fix", "apply", "--preset", "all", "--output", "json"])
+        .arg(&file)
+        .assert()
+        .success();
+
+    assert_eq!(
+        fs::read_to_string(&file).expect("read valid.lisp"),
+        "`(,.\" \")\na\n"
+    );
+}
+
 #[test]
 fn cli_lint_a_custom_finding_obeys_a_suppression_comment() {
     let rules = rule_dir(
