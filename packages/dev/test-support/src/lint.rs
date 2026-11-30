@@ -52,7 +52,7 @@ pub type AppliedLintFix = (Vec<LintFixEdit>, String);
 ///
 /// # Panics
 ///
-/// Panics if parsing or linting fails, or a fix has invalid byte spans.
+/// Panics if parsing or linting fails, or a fix has invalid or overlapping byte spans.
 #[must_use]
 pub fn run_catalog_fixed(
     catalog: paredit_core_lint_engine::rule::RuleCatalog,
@@ -72,18 +72,33 @@ pub fn run_catalog_fixed(
                     .replacements()
                     .map(|edit| (edit.span(), edit.text().to_owned()))
                     .collect();
-                let mut ordered = edits.clone();
-                ordered.sort_by_key(|(span, _)| std::cmp::Reverse(span.start().get()));
-                let mut fixed = source.to_owned();
-                for (span, text) in ordered {
-                    fixed.replace_range(span.as_range(), &text);
-                }
+                let fixed = splice_fix(source, &edits);
                 (edits, fixed)
             });
             (finding, fixed)
         })
         .collect()
 }
+
+fn splice_fix(source: &str, edits: &[LintFixEdit]) -> String {
+    let mut ordered: Vec<_> = edits.iter().collect();
+    for (span, _) in &ordered {
+        span.validate_against(source).expect("invalid fix span");
+    }
+    ordered.sort_by_key(|(span, _)| span.start());
+    for pair in ordered.windows(2) {
+        assert!(
+            pair[0].0.end().get() <= pair[1].0.start().get(),
+            "overlapping fix spans"
+        );
+    }
+    let mut fixed = source.to_owned();
+    for (span, text) in ordered.into_iter().rev() {
+        fixed.replace_range(span.as_range(), text);
+    }
+    fixed
+}
+
 /// Runs a catalogue through the engine in the chosen dialect, retaining the
 /// original findings and fix spans for property tests. The index must be built
 /// from the same catalogue and can be reused across generated inputs.
@@ -190,6 +205,64 @@ mod tests {
         assert_eq!(replacements[0].span().end().get(), 14);
         assert_eq!(replacements[0].text(), "new");
         assert!(run_catalog(catalog, &index, Dialect::Scheme, "(keep) (old 1)").is_empty());
+    }
+
+    #[test]
+    #[should_panic(expected = "overlapping fix spans")]
+    fn catalog_fixed_rejects_overlapping_edits() {
+        use paredit_core_lint_engine::engine::build_head_index;
+        use paredit_core_lint_engine::model::Replacement;
+        use paredit_core_lint_engine::rule::RuleCatalog;
+        use paredit_core_syntax::dialect::Dialect;
+        use paredit_core_syntax::sexpr::{ByteOffset, ByteSpan};
+
+        #[derive(Debug)]
+        struct Overlap;
+        impl LintRule for Overlap {
+            fn head_filter(&self) -> HeadFilter {
+                HeadFilter::Heads(&HEADS)
+            }
+
+            fn check(
+                &self,
+                _: &RuleContext<'_>,
+                view: &ExpressionView,
+                sink: &mut RuleSink<'_, '_>,
+            ) -> LintResult {
+                let span = |start, end| ByteSpan::new(ByteOffset::new(start), ByteOffset::new(end));
+                sink.report_fixed(
+                    view.span,
+                    "overlap",
+                    RuleFix::multi(
+                        "overlap",
+                        Replacement::new(span(1, 4), "a"),
+                        [Replacement::new(span(3, 5), "b")],
+                    ),
+                );
+                Ok(())
+            }
+        }
+        static OVERLAP: Overlap = Overlap;
+        static OVERLAP_ENTRIES: [RuleEntry; 1] = [RuleEntry::new(&META, &OVERLAP)];
+        let catalog = RuleCatalog::new(&OVERLAP_ENTRIES);
+        let index = build_head_index(catalog);
+        let _ = run_catalog_fixed(catalog, &index, Dialect::CommonLisp, "(old 1)");
+    }
+
+    #[test]
+    #[should_panic(expected = "invalid fix span")]
+    fn splice_rejects_non_character_boundary() {
+        use paredit_core_syntax::sexpr::{ByteOffset, ByteSpan};
+        let span = ByteSpan::new(ByteOffset::new(1), ByteOffset::new(2));
+        let _ = splice_fix("é", &[(span, "x".to_owned())]);
+    }
+
+    #[test]
+    fn splice_applies_adjacent_edits_in_source_order() {
+        use paredit_core_syntax::sexpr::{ByteOffset, ByteSpan};
+        let span = |start, end| ByteSpan::new(ByteOffset::new(start), ByteOffset::new(end));
+        let edits = [(span(2, 4), "Y".to_owned()), (span(0, 2), "X".to_owned())];
+        assert_eq!(splice_fix("abcd", &edits), "XY");
     }
 
     #[test]
