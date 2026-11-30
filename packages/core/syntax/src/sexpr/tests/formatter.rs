@@ -2547,7 +2547,7 @@ fn a_reader_prefix_on_a_shape_specific_child_survives_formatting() {
         (
             Dialect::CommonLisp,
             "(do `((i 0 (1+ i))) ((> i 3)) x)",
-            "(do `((i 0 (1+ i)))\n  ((> i 3))\n  x)\n",
+            "(do `((i 0 (1+ i)))\n    ((> i 3))\n x)\n",
         ),
         // Not a Common Lisp defect wearing other dialects' clothes: the
         // renderers are shared, so every dialect that reaches one has it.
@@ -2993,11 +2993,28 @@ fn clojure_hy_fennel_indentation_matches_emacs() {
 
 #[test]
 fn common_lisp_indentation_matches_emacs() {
-    let cases = [(
-        "common-lisp-case-clauses",
-        include_str!("fixtures/indent/common-lisp-case-clauses.in"),
-        include_str!("fixtures/indent/common-lisp-case-clauses.emacs"),
-    )];
+    let cases = [
+        (
+            "common-lisp-case-clauses",
+            include_str!("fixtures/indent/common-lisp-case-clauses.in"),
+            include_str!("fixtures/indent/common-lisp-case-clauses.emacs"),
+        ),
+        (
+            "common-lisp-body-forms",
+            include_str!("fixtures/indent/common-lisp-body-forms.in"),
+            include_str!("fixtures/indent/common-lisp-body-forms.emacs"),
+        ),
+        (
+            "common-lisp-definition-forms",
+            include_str!("fixtures/indent/common-lisp-definition-forms.in"),
+            include_str!("fixtures/indent/common-lisp-definition-forms.emacs"),
+        ),
+        (
+            "common-lisp-do-tagbody",
+            include_str!("fixtures/indent/common-lisp-do-tagbody.in"),
+            include_str!("fixtures/indent/common-lisp-do-tagbody.emacs"),
+        ),
+    ];
     for (name, input, expected) in cases {
         let tree =
             SyntaxTree::parse_with_dialect(input, Dialect::CommonLisp).expect("valid fixture");

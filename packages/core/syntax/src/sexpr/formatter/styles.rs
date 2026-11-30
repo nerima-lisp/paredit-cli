@@ -1,3 +1,4 @@
+mod common_lisp;
 mod fennel;
 mod hy;
 mod janet;
@@ -168,6 +169,9 @@ impl Formatter {
         }
         match self.dialect {
             Dialect::Clojure => Self::clojure_style_for_head(head),
+            Dialect::CommonLisp => {
+                common_lisp::style(head).unwrap_or_else(|| Self::common_lisp_style_for_head(head))
+            }
             Dialect::Hy => {
                 hy::style(head).unwrap_or_else(|| Self::common_lisp_style_for_head(head))
             }

@@ -146,7 +146,9 @@ impl Formatter {
     ) {
         let node = tree.node(node_id);
         let delimiter = self.list_delimiter(node);
-        let body_column = self.add_indent(Self::last_line_width(output));
+        let base_column = Self::last_line_width(output);
+        let body_column = self.add_indent(base_column);
+        let arg_columns = self.arg_columns(tree, node_id);
         output.push(delimiter.open());
 
         for (position, child) in node.children.iter().enumerate() {
@@ -163,7 +165,9 @@ impl Formatter {
                     tree,
                     node.children[position - 1],
                     *child,
-                    body_column,
+                    arg_columns
+                        .column(tree, *child, position, base_column)
+                        .unwrap_or(body_column),
                     output,
                 );
                 self.format_node(tree, *child, depth + 1, output);
@@ -209,6 +213,7 @@ impl Formatter {
         let base_column = Self::last_line_width(output);
         let body_column = self.add_indent(base_column);
         let distinguished_column = self.add_indent(body_column);
+        let arg_columns = self.arg_columns(tree, node_id);
         output.push(delimiter.open());
 
         for (position, child) in node.children.iter().enumerate() {
@@ -236,7 +241,9 @@ impl Formatter {
                         tree,
                         node.children[position - 1],
                         *child,
-                        distinguished_column,
+                        arg_columns
+                            .column(tree, *child, position, base_column)
+                            .unwrap_or(distinguished_column),
                         output,
                     );
                     self.format_node(tree, *child, depth + 1, output);
@@ -246,7 +253,9 @@ impl Formatter {
                     tree,
                     node.children[position - 1],
                     *child,
-                    body_column,
+                    arg_columns
+                        .column(tree, *child, position, base_column)
+                        .unwrap_or(body_column),
                     output,
                 );
                 self.format_node(tree, *child, depth + 1, output);
@@ -440,7 +449,9 @@ impl Formatter {
     ) {
         let node = tree.node(node_id);
         let delimiter = self.list_delimiter(node);
-        let body_column = self.add_indent(Self::last_line_width(output));
+        let base_column = Self::last_line_width(output);
+        let body_column = self.add_indent(base_column);
+        let arg_columns = self.arg_columns(tree, node_id);
         output.push(delimiter.open());
 
         for (position, child) in node.children.iter().enumerate() {
@@ -451,7 +462,9 @@ impl Formatter {
                     tree,
                     node.children[position - 1],
                     *child,
-                    body_column,
+                    arg_columns
+                        .column(tree, *child, position, base_column)
+                        .unwrap_or(body_column),
                     output,
                 );
                 self.format_node(tree, *child, depth + 1, output);
