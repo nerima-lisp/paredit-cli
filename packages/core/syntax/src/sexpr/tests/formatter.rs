@@ -2802,6 +2802,11 @@ fn dialect_mode_heads_match_emacs() {
             include_str!("fixtures/indent/racket-mode-heads.in"),
             include_str!("fixtures/indent/racket-mode-heads.emacs"),
         ),
+        (
+            Dialect::CommonLisp,
+            include_str!("fixtures/indent/common-lisp-mode-heads.in"),
+            include_str!("fixtures/indent/common-lisp-mode-heads.emacs"),
+        ),
     ] {
         let tree = SyntaxTree::parse_with_dialect(input, dialect).expect("valid fixture");
         let actual = Formatter::with_dialect(2, dialect)
