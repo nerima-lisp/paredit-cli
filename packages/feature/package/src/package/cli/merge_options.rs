@@ -27,7 +27,7 @@ pub fn merge_package_options(args: MergePackageOptionsArgs) -> CliResult<()> {
     let written = args.write && changed;
 
     if written {
-        write_file_with_rollback(args.file.clone(), usecase_plan.rewritten.clone())?;
+        write_file_with_rollback(args.file.clone(), usecase_plan.rewritten.clone(), dialect)?;
     }
 
     let plan = MergePackageOptionsPlan {

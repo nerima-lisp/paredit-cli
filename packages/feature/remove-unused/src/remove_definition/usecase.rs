@@ -34,7 +34,7 @@ pub trait DefinitionSourcePort {
 
     fn load(&mut self, file: &FsPath) -> Result<LoadedDefinitionSource, Self::Error>;
 
-    fn write(&mut self, file: &FsPath, content: &str) -> Result<(), Self::Error>;
+    fn write(&mut self, file: &FsPath, content: &str, dialect: Dialect) -> Result<(), Self::Error>;
 }
 
 #[derive(Debug)]
@@ -111,7 +111,7 @@ pub fn remove_definition(
     let written = request.write && changed;
     if written {
         source
-            .write(&request.file, &rewritten)
+            .write(&request.file, &rewritten, loaded.dialect)
             .map_err(|error| RemoveUnusedError::Source(Box::new(error.into())))?;
     }
 
@@ -166,7 +166,12 @@ mod tests {
             })
         }
 
-        fn write(&mut self, _file: &Path, content: &str) -> Result<(), CliError> {
+        fn write(
+            &mut self,
+            _file: &Path,
+            content: &str,
+            _dialect: Dialect,
+        ) -> Result<(), CliError> {
             self.writes.push(content.to_owned());
             Ok(())
         }

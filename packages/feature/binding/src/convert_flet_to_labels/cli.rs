@@ -40,7 +40,7 @@ pub fn convert_flet_to_labels(args: ConvertFletToLabelsArgs) -> CliResult<()> {
     let written = args.write && plan.changed;
     if written {
         let file = require_output_file(input.file.as_ref())?;
-        write_file_with_rollback(file.clone(), plan.rewritten.clone())?;
+        write_file_with_rollback(file.clone(), plan.rewritten.clone(), dialect)?;
     }
     print_plan(&plan, written, args.output)
 }

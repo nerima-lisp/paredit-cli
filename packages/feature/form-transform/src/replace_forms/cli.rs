@@ -75,7 +75,7 @@ pub fn replace_forms(args: ReplaceFormsArgs) -> CliResult<()> {
             )
             .into());
         };
-        write_file_with_rollback(path.clone(), plan.rewritten.clone())?;
+        write_file_with_rollback(path.clone(), plan.rewritten.clone(), dialect)?;
     }
 
     print_replace_forms_plan(&plan, file.as_ref(), dialect, written, output)

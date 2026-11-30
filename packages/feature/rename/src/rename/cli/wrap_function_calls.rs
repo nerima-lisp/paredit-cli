@@ -66,7 +66,7 @@ pub fn wrap_function_calls(args: WrapFunctionCallsArgs) -> CommandResult {
     let written_files = pending
         .iter()
         .filter(|file| args.write && file.changed)
-        .map(|file| (file.path.clone(), file.rewritten.clone()))
+        .map(|file| (file.path.clone(), file.rewritten.clone(), file.dialect))
         .collect::<Vec<_>>();
     if !written_files.is_empty() {
         write_files_with_rollback(written_files)?;

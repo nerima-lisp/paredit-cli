@@ -10,6 +10,7 @@ use crate::remove_definition::usecase::{
 };
 use paredit_core_cli::args::DialectArg;
 use paredit_core_cli::shared::{read_input_and_dialect, write_file_with_rollback};
+use paredit_core_syntax::dialect::Dialect;
 
 pub fn remove_definition(args: RemoveDefinitionArgs) -> CliResult<()> {
     let output = args.output;
@@ -41,7 +42,7 @@ impl DefinitionSourcePort for CliDefinitionSource {
         })
     }
 
-    fn write(&mut self, file: &Path, content: &str) -> CliResult<()> {
-        write_file_with_rollback(file.to_path_buf(), content.to_owned())
+    fn write(&mut self, file: &Path, content: &str, dialect: Dialect) -> CliResult<()> {
+        write_file_with_rollback(file.to_path_buf(), content.to_owned(), dialect)
     }
 }

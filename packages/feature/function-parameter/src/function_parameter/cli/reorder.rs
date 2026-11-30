@@ -28,7 +28,7 @@ pub fn reorder_function_parameters(args: ReorderFunctionParametersArgs) -> CliRe
     let written = args.write && plan.changed;
     if written {
         let file = require_output_file(input.file.as_ref())?;
-        write_file_with_rollback(file.clone(), plan.rewritten.clone())?;
+        write_file_with_rollback(file.clone(), plan.rewritten.clone(), dialect)?;
     }
 
     print_reorder_function_parameters_plan(&plan, written, args.output)

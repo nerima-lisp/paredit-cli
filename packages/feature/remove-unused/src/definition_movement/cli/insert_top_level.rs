@@ -59,7 +59,7 @@ pub fn insert_top_level(args: InsertTopLevelArgs) -> CliResult<()> {
     let changed = input.text != rewritten;
     let written = args.write && changed;
     if written {
-        write_file_with_rollback(args.file.clone(), rewritten.clone())?;
+        write_file_with_rollback(args.file.clone(), rewritten.clone(), dialect)?;
     }
 
     match args.output {

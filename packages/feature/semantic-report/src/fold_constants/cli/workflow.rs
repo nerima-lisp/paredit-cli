@@ -98,10 +98,14 @@ pub fn fold_constants(args: FoldConstantsArgs) -> CliResult<()> {
     }
 
     if args.write {
-        let written: Vec<(std::path::PathBuf, String)> = plans
+        let written: Vec<(
+            std::path::PathBuf,
+            String,
+            paredit_core_syntax::dialect::Dialect,
+        )> = plans
             .iter()
             .filter(|plan| plan.rewritten != plan.before)
-            .map(|plan| (plan.path.clone(), plan.rewritten.clone()))
+            .map(|plan| (plan.path.clone(), plan.rewritten.clone(), plan.dialect))
             .collect();
         if !written.is_empty() {
             write_files_with_rollback(written)?;

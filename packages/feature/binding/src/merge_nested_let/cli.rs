@@ -42,6 +42,7 @@ pub fn merge_nested_let(args: MergeNestedLetArgs) -> CliResult<()> {
         write_file_with_rollback(
             require_output_file(input.file.as_ref())?.clone(),
             plan.rewritten.clone(),
+            dialect,
         )?;
     }
     print_plan(&plan, written, args.output)

@@ -25,7 +25,7 @@ pub fn rename_binding(args: RenameBindingArgs) -> CommandResult {
             .file
             .as_ref()
             .ok_or(paredit_core_cli::ArgumentError::WriteRequiresFile)?;
-        write_file_with_rollback(file.clone(), plan.rewritten.clone())?;
+        write_file_with_rollback(file.clone(), plan.rewritten.clone(), dialect)?;
     }
 
     print_rename_binding_plan(&plan, written, args.output)?;

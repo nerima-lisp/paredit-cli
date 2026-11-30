@@ -3,6 +3,7 @@ use std::path::PathBuf;
 
 use paredit_core_cli::shared::apply_byte_span_edits;
 use paredit_core_safety::journal::UndoJournalFile;
+use paredit_core_syntax::dialect::Dialect;
 use paredit_core_syntax::sexpr::{ByteOffset, ByteSpan};
 use paredit_dev_test_support::proptest_state_machine::{
     ReferenceStateMachine, StateMachineTest, prop_state_machine,
@@ -137,8 +138,13 @@ impl StateMachineTest for JournalMachine {
                     vec![(span, replacement)]
                 };
                 subject.journal = Some(
-                    UndoJournalFile::record(subject.path.clone(), &before, &edits)
-                        .expect("record valid edit"),
+                    UndoJournalFile::record(
+                        subject.path.clone(),
+                        &before,
+                        &edits,
+                        Dialect::CommonLisp,
+                    )
+                    .expect("record valid edit"),
                 );
                 let after = apply_byte_span_edits(&before, edits).expect("apply valid edits");
                 assert_eq!(after, model.text, "forward edit");

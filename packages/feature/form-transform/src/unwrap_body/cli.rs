@@ -51,6 +51,7 @@ impl PreparedUnwrapBody {
                 file.clone(),
                 self.plan.rewritten.clone(),
                 *expected,
+                self.plan.dialect,
             )])?;
         }
         Ok(())

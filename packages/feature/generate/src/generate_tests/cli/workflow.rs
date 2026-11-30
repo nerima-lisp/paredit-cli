@@ -42,13 +42,13 @@ pub fn generate_tests(args: GenerateTestsArgs) -> CliResult<()> {
             for stub in &stubs {
                 content.push_str(&stub.generated);
             }
-            SyntaxTree::parse(&content).map_err(|source| {
+            SyntaxTree::parse_with_dialect(&content, Dialect::CommonLisp).map_err(|source| {
                 crate::error::GeneratedOutputWouldNotParse {
                     summary: "the appended test skeleton(s) would leave the file unparseable",
                     source,
                 }
             })?;
-            write_file_with_rollback(into.clone(), content)?;
+            write_file_with_rollback(into.clone(), content, Dialect::CommonLisp)?;
             written = true;
         }
     }

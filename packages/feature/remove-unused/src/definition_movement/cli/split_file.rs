@@ -62,8 +62,12 @@ pub fn split_file(args: SplitFileArgs) -> CliResult<()> {
             })?;
         }
         write_files_with_rollback([
-            (args.from_file.clone(), plan.from_rewritten.clone()),
-            (args.to_file.clone(), plan.to_rewritten.clone()),
+            (
+                args.from_file.clone(),
+                plan.from_rewritten.clone(),
+                from_dialect,
+            ),
+            (args.to_file.clone(), plan.to_rewritten.clone(), to_dialect),
         ])?;
     }
 

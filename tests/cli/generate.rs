@@ -200,6 +200,35 @@ fn cli_generate_tests_requires_into_with_write() {
         .failure();
 }
 
+/// The pre-check and the write guard must agree on the dialect. `]` is a
+/// symbol constituent in Common Lisp but a closing bracket in the generic
+/// reader, so appending to a file that already contains `foo]` used to be
+/// refused by the pre-check even though the writer reparses it as Common Lisp.
+#[test]
+fn cli_generate_tests_appends_into_a_file_with_a_common_lisp_bracket_symbol() {
+    let dir = fresh_temp_dir("generate-tests-bracket-symbol");
+    let source = dir.join("app.lisp");
+    let target = dir.join("app-tests.lisp");
+    fs::write(&source, "(defun render (x) x)\n").expect("write fixture");
+    fs::write(&target, "(defparameter foo] 1)\n").expect("write target");
+
+    paredit()
+        .args(["generate", "tests"])
+        .arg(&source)
+        .arg("--into")
+        .arg(&target)
+        .arg("--write")
+        .arg("--output")
+        .arg("json")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("\"written\": true"));
+
+    let contents = fs::read_to_string(&target).expect("read target");
+    assert!(contents.contains("(defparameter foo] 1)"), "{contents}");
+    assert!(contents.contains("(deftest test-render ()"), "{contents}");
+}
+
 #[test]
 fn cli_generate_accessors_writes_accessors_for_bare_slots() {
     let dir = fresh_temp_dir("generate-accessors");

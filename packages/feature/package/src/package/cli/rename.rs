@@ -31,7 +31,7 @@ pub fn rename_package(args: RenamePackageArgs) -> CliResult<()> {
         let written = args.write && changed;
 
         if written {
-            write_file_with_rollback(file.clone(), usecase_plan.rewritten.clone())?;
+            write_file_with_rollback(file.clone(), usecase_plan.rewritten.clone(), dialect)?;
         }
 
         plans.push(RenamePackageFilePlan {

@@ -25,7 +25,7 @@ pub fn rename_in_form(args: RenameInFormArgs) -> CommandResult {
             .file
             .as_ref()
             .ok_or(paredit_core_cli::ArgumentError::WriteRequiresFile)?;
-        write_file_with_rollback(file.clone(), plan.rewritten.clone())?;
+        write_file_with_rollback(file.clone(), plan.rewritten.clone(), dialect)?;
     }
 
     print_rename_in_form_plan(&plan, written, args.output)?;

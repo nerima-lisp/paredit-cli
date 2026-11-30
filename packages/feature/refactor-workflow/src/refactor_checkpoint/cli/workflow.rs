@@ -73,7 +73,14 @@ pub fn create_checkpoint(args: CreateCheckpointArgs) -> CommandResult {
             read_refactor_manifest_source(path, root_guard.as_ref()).map_err(
                 RefactorContext::new(format!("failed to read {}", path.display())),
             )?;
-        let entry = UndoJournalFile::record(resolved_path.clone(), &text, &[]).map_err(
+        let dialect = paredit_core_cli::shared::detect_dialect(
+            &paredit_core_cli::args::SourceInput {
+                text: text.clone(),
+                file: Some(resolved_path.clone()),
+            },
+            None,
+        );
+        let entry = UndoJournalFile::record(resolved_path.clone(), &text, &[], dialect).map_err(
             RefactorContext::new(format!("failed to checkpoint {}", resolved_path.display())),
         )?;
         resolved_paths.push(resolved_path);

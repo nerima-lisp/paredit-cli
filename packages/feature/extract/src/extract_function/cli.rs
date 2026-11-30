@@ -93,7 +93,7 @@ pub fn extract_function(args: ExtractFunctionArgs) -> CliResult<()> {
     let written = args.write && plan.changed;
     if written {
         let file = require_output_file(input.file.as_ref())?;
-        write_file_with_rollback(file.clone(), plan.rewritten.clone())?;
+        write_file_with_rollback(file.clone(), plan.rewritten.clone(), dialect)?;
     }
 
     print_extract_function_plan(&plan, written, args.output)
