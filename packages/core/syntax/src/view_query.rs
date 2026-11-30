@@ -6,7 +6,8 @@
 //! of child N" — plus the same pre-order recursion. Keeping one copy here
 //! means a report body is just its own analysis, not re-derived boilerplate.
 
-use crate::sexpr::{Delimiter, ExpressionKind, ExpressionView};
+use crate::dialect::Dialect;
+use crate::sexpr::{Delimiter, ExpressionKind, ExpressionView, ReaderPrefix};
 
 /// The atom's text, or `None` for a non-atom (or a text-less atom).
 #[must_use]
@@ -33,6 +34,28 @@ pub fn is_paren_list(view: &ExpressionView) -> bool {
 #[must_use]
 pub fn list_head(view: &ExpressionView) -> Option<&str> {
     is_paren_list(view).then(|| atom_child(view, 0)).flatten()
+}
+
+/// Whether `view` is a `#(...)` vector literal in `dialect`: a datum, not a call.
+///
+/// The reader reads `#(` as a vector in Common Lisp, Scheme, Racket and Emacs
+/// Lisp (where it is the propertized-string literal), and none of the
+/// elements is evaluated, so the first one is not an operator. The parser
+/// still shapes it as a paren list, which `list_head` answers for, so a
+/// caller that means "a call" asks this first.
+///
+/// The other dialects that spell a paren list with `#` or `@` are left out on
+/// purpose. Clojure and Fennel read `#(` as a function literal, which is a
+/// call. LFE, Hy and Janet evaluate the elements of their `#(` and `@(`
+/// literals, so whether each is data depends on a decision this crate has not
+/// made for them.
+#[must_use]
+pub fn is_hash_vector_literal(dialect: Dialect, view: &ExpressionView) -> bool {
+    matches!(
+        dialect,
+        Dialect::CommonLisp | Dialect::EmacsLisp | Dialect::Scheme | Dialect::Racket
+    ) && is_paren_list(view)
+        && view.reader_prefixes.contains(&ReaderPrefix::HashLiteral)
 }
 
 /// The symbol without its package qualifier: `cl:append` → `append`.
@@ -103,6 +126,35 @@ mod tests {
     #[test]
     fn list_head_reads_the_first_symbol() {
         assert_eq!(list_head(&root("(defun f ())")), Some("defun"));
+    }
+
+    #[test]
+    fn a_hash_paren_list_is_a_vector_only_where_the_reader_makes_it_data() {
+        let vector = root("#(car x)");
+        for dialect in [
+            Dialect::CommonLisp,
+            Dialect::EmacsLisp,
+            Dialect::Scheme,
+            Dialect::Racket,
+        ] {
+            assert!(is_hash_vector_literal(dialect, &vector), "{dialect:?}");
+        }
+        for dialect in [Dialect::Clojure, Dialect::Fennel, Dialect::Lfe] {
+            assert!(!is_hash_vector_literal(dialect, &vector), "{dialect:?}");
+        }
+    }
+
+    #[test]
+    fn a_plain_or_quoted_list_is_not_a_vector() {
+        assert!(!is_hash_vector_literal(
+            Dialect::CommonLisp,
+            &root("(car x)")
+        ));
+        assert!(!is_hash_vector_literal(
+            Dialect::CommonLisp,
+            &root("'(car x)")
+        ));
+        assert!(!is_hash_vector_literal(Dialect::CommonLisp, &root("#'car")));
     }
 
     #[test]

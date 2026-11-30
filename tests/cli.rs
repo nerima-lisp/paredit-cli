@@ -279,6 +279,8 @@ mod lint_envelope_divergence_contract;
 mod lint_report;
 #[path = "cli/lint_report_golden.rs"]
 mod lint_report_golden;
+#[path = "cli/lint_vector_literal.rs"]
+mod lint_vector_literal;
 #[path = "cli/lisp_analysis_report.rs"]
 mod lisp_analysis_report;
 #[path = "cli/list_star_nil_report.rs"]

@@ -795,6 +795,7 @@ dependencies = [
  "paredit-core-safety",
  "paredit-core-semantics",
  "paredit-core-syntax",
+ "paredit-dev-test-support",
  "proptest",
  "thiserror",
 ]

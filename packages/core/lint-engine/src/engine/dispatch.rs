@@ -10,6 +10,7 @@ use paredit_core_syntax::view_query::list_head;
 use super::context::RuleContext;
 use super::head_index::{HeadIndex, head_key};
 use super::ordering::{RuleIndex, VisitIndex};
+use super::reading::Reading;
 use super::sink::FindingSink;
 use super::timings::RuleTimings;
 use crate::error::LintResult;
@@ -248,14 +249,16 @@ fn walk(
     mut timings: Option<&mut RuleTimings>,
     budget: &WalkBudget,
 ) -> LintResult {
-    let mut stack = vec![root];
+    let dialect = context.dialect();
+    let mut stack = vec![(root, Reading::default())];
     let mut visited = 0_usize;
 
-    while let Some(view) = stack.pop() {
+    while let Some((view, above)) = stack.pop() {
         visited += 1;
         budget.check(visited)?;
         *visit = visit.next();
         let position = *visit;
+        let reading = above.at(view);
 
         for rule in index.all_nodes() {
             if active.contains(*rule) {
@@ -271,8 +274,10 @@ fn walk(
             }
         }
 
-        if let Some(head) = list_head(view) {
-            let key = head_key(context.dialect(), head);
+        // A vector literal and the elements inside one have a list's shape but
+        // are data, so they are not routed by head (see `Reading`).
+        if let Some(head) = list_head(view).filter(|_| reading.is_call(dialect, view)) {
+            let key = head_key(dialect, head);
             for rule in index.for_head(&key) {
                 if active.contains(*rule) {
                     check(
@@ -288,7 +293,8 @@ fn walk(
             }
         }
 
-        stack.extend(view.children.iter().rev());
+        let below = reading.within(dialect, view);
+        stack.extend(view.children.iter().rev().map(|child| (child, below)));
     }
 
     Ok(())
