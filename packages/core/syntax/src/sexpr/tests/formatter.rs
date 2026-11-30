@@ -1453,9 +1453,16 @@ fn clojure_layouts_do_not_leak_into_other_dialects() {
         "      (str first-name \" \" last-name))\n"
     );
     assert_eq!(Formatter::new(2).format(&tree), common_lisp_layout);
+    // A top-level `def*` head without a spec takes the `(4 &lambda &body)`
+    // fallback of Emacs `cl-indent.el` in the Common Lisp dialect.
     assert_eq!(
         Formatter::with_dialect(2, Dialect::CommonLisp).format(&tree),
-        common_lisp_layout
+        concat!(
+            "(defn greet\n",
+            "    [first-name last-name]\n",
+            "  (log first-name)\n",
+            "  (str first-name \" \" last-name))\n"
+        )
     );
     assert_eq!(
         Formatter::with_dialect(2, Dialect::Clojure).format(&tree),
@@ -3018,6 +3025,36 @@ fn common_lisp_indentation_matches_emacs() {
             "common-lisp-loop-clauses",
             include_str!("fixtures/indent/common-lisp-loop-clauses.in"),
             include_str!("fixtures/indent/common-lisp-loop-clauses.emacs"),
+        ),
+        (
+            "common-lisp-package-forms",
+            include_str!("fixtures/indent/common-lisp-package-forms.in"),
+            include_str!("fixtures/indent/common-lisp-package-forms.emacs"),
+        ),
+        (
+            "common-lisp-defgeneric-methods",
+            include_str!("fixtures/indent/common-lisp-defgeneric-methods.in"),
+            include_str!("fixtures/indent/common-lisp-defgeneric-methods.emacs"),
+        ),
+        (
+            "common-lisp-lambda-lists",
+            include_str!("fixtures/indent/common-lisp-lambda-lists.in"),
+            include_str!("fixtures/indent/common-lisp-lambda-lists.emacs"),
+        ),
+        (
+            "common-lisp-quoted-lists",
+            include_str!("fixtures/indent/common-lisp-quoted-lists.in"),
+            include_str!("fixtures/indent/common-lisp-quoted-lists.emacs"),
+        ),
+        (
+            "common-lisp-name-fallbacks",
+            include_str!("fixtures/indent/common-lisp-name-fallbacks.in"),
+            include_str!("fixtures/indent/common-lisp-name-fallbacks.emacs"),
+        ),
+        (
+            "common-lisp-spec-lists",
+            include_str!("fixtures/indent/common-lisp-spec-lists.in"),
+            include_str!("fixtures/indent/common-lisp-spec-lists.emacs"),
         ),
     ];
     for (name, input, expected) in cases {

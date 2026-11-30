@@ -505,7 +505,10 @@ impl Formatter {
         }
     }
 
-    const fn distinguished_body(distinguished_args: usize, first_arg_offset: usize) -> ListStyle {
+    pub(super) const fn distinguished_body(
+        distinguished_args: usize,
+        first_arg_offset: usize,
+    ) -> ListStyle {
         Self::distinguished_body_with_compact(distinguished_args, first_arg_offset, true)
     }
 

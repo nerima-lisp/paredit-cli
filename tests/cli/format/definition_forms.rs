@@ -16,6 +16,6 @@ fn cli_breaks_long_defsystem_keeping_option_pairs_together() {
         "format-defsystem-long",
         "system.asd",
         "(defsystem \"my-really-quite-long-system-name\" :description \"a considerably longer description string here\" :version \"0.1.0\" :depends-on (:alexandria :bordeaux-threads))\n",
-        "(defsystem \"my-really-quite-long-system-name\"\n  :description \"a considerably longer description string here\"\n  :version \"0.1.0\"\n  :depends-on (:alexandria :bordeaux-threads))\n",
+        "(defsystem \"my-really-quite-long-system-name\"\n    :description \"a considerably longer description string here\"\n    :version \"0.1.0\"\n    :depends-on (:alexandria :bordeaux-threads))\n",
     );
 }
