@@ -2992,6 +2992,23 @@ fn clojure_hy_fennel_indentation_matches_emacs() {
 }
 
 #[test]
+fn common_lisp_indentation_matches_emacs() {
+    let cases = [(
+        "common-lisp-case-clauses",
+        include_str!("fixtures/indent/common-lisp-case-clauses.in"),
+        include_str!("fixtures/indent/common-lisp-case-clauses.emacs"),
+    )];
+    for (name, input, expected) in cases {
+        let tree =
+            SyntaxTree::parse_with_dialect(input, Dialect::CommonLisp).expect("valid fixture");
+        let actual = Formatter::with_dialect(2, Dialect::CommonLisp)
+            .with_max_width(80)
+            .format(&tree);
+        assert_eq!(actual, expected, "{name}");
+    }
+}
+
+#[test]
 fn nested_cond_clause_honors_indent_override() {
     for (dialect, input, expected) in [
         (

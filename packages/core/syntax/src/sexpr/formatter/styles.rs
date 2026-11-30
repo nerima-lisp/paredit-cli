@@ -540,7 +540,11 @@ impl Formatter {
     pub(super) const fn body_clause_offset(&self) -> Option<usize> {
         if matches!(
             self.dialect,
-            Dialect::EmacsLisp | Dialect::Hy | Dialect::Fennel | Dialect::Janet
+            Dialect::CommonLisp
+                | Dialect::EmacsLisp
+                | Dialect::Hy
+                | Dialect::Fennel
+                | Dialect::Janet
         ) {
             Some(1)
         } else {
@@ -551,6 +555,10 @@ impl Formatter {
     pub(super) fn body_clause_child_offset(&self, head: Option<&str>, position: usize) -> usize {
         let spec = head.and_then(|head| {
             match self.dialect {
+                // `cl-indent.el` gives a case or cond clause the spec
+                // `(&whole 2 &rest 1)`: its head is data, not an operator, so
+                // the elisp table below must not read it.
+                Dialect::CommonLisp => return None,
                 Dialect::Hy | Dialect::Fennel | Dialect::Janet => {
                     if !matches!(
                         self.style_for_head(head),
