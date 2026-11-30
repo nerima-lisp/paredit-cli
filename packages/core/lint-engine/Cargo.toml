@@ -21,6 +21,9 @@ thiserror.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
+# Integration tests only: this crate is a dependency of the test-support crate, so
+# its own unit tests would see two copies of every engine type.
+paredit-dev-test-support = { path = "../../dev/test-support" }
 
 # Mandatory: without it this package silently opts out of the workspace lint
 # table, including `unsafe_code = "deny"`, with no error at all.
