@@ -142,18 +142,13 @@ jobs:
   # the reviewer, not grounds for blocking a correctness fix. The job's failure
   # is visible in the checks list without gating the merge.
   #
-  # The timeout was 45 minutes when the job took 18, because two full workspace
-  # builds under fat LTO and one codegen unit accounted for roughly 800 of its
-  # 1082 seconds. `[profile.bench]` in Cargo.toml stopped that: the same two
-  # builds are now parallel rather than serial, which on a four-core runner is
-  # a 4x difference. A job that used to be the longest in this workflow — it
-  # set the wall clock of every pull request single-handed — should not still
-  # be allowed to run for three quarters of an hour before anyone notices it
-  # hung. 20 leaves better than 3x headroom over the measured cost.
+  # Recent benchmark jobs took 17 to 19.5 minutes. Rechecking every case adds
+  # about 5 minutes and 44 seconds of configured warm-up and measurement time,
+  # plus analysis.
   benchmark:
     name: Benchmark against the merge base
     if: github.event_name == 'pull_request'
-    timeout-minutes: 20
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
@@ -238,8 +233,8 @@ jobs:
           set -uo pipefail
           base="${{ steps.merge-base.outputs.sha }}"
           echo "merge base: $base"
-          REPORT="$RUNNER_TEMP/bench-report.md" nix develop --command ./scripts/bench-compare.sh "$base"
-          status=$?
+          status=0
+          REPORT="$RUNNER_TEMP/bench-report.md" nix develop --command ./scripts/bench-compare.sh "$base" || status=$?
           if [ -f "$RUNNER_TEMP/bench-report.md" ]; then
             cat "$RUNNER_TEMP/bench-report.md" >>"$GITHUB_STEP_SUMMARY"
           fi

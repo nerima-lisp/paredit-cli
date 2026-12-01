@@ -22,10 +22,9 @@
 #
 # ## What it reports
 #
-# Criterion's own `--save-baseline` / `--baseline` machinery does the
-# statistics; this reads the `change/estimates.json` it writes and fails when a
-# benchmark's mean regressed by more than THRESHOLD percent. An improvement is
-# reported and never fails.
+# Criterion calculates the mean change and its confidence interval. Cases that
+# clear THRESHOLD on the first pass are measured again in PR-before-baseline
+# order with the same binaries. A regression must clear THRESHOLD both times.
 #
 # ## Why the confidence interval and not just the point estimate
 #
@@ -35,11 +34,10 @@
 # revisions apart, and failing on it reports a regression that was never
 # observed. On a shared CI runner that is the common case, not the rare one.
 #
-# So the gate fails only when the interval's *lower* bound clears the
-# threshold — when the measurement is confident the regression is at least that
-# large. A point estimate over the threshold whose interval is not is still
-# printed, marked `noisy`, because it is worth a reviewer's glance; it just is
-# not evidence.
+# Each pass qualifies only when both the mean change and the 95% interval's
+# lower bound clear the threshold. If only the first pass qualifies, the report
+# marks the result inconclusive. An initial point estimate above the threshold
+# whose interval reaches below it is still marked `noisy`.
 #
 # ## The Markdown report
 #
@@ -57,15 +55,6 @@ report_path="${REPORT:-}"
 repository_root="$(git rev-parse --show-toplevel)"
 cd "$repository_root"
 
-write_missing_report() {
-  [ -n "$report_path" ] || return 0
-  {
-    printf '## Benchmark comparison: %s vs working tree\n\n' "$baseline_ref"
-    printf 'The baseline could not be benchmarked, so nothing was compared. This is not a\n'
-    printf 'verdict on the working tree — see the job log for why.\n'
-  } >"$report_path"
-}
-
 if ! git rev-parse --verify --quiet "$baseline_ref" >/dev/null; then
   printf 'bench-compare: %s is not a revision in this repository\n' "$baseline_ref" >&2
   exit 2
@@ -80,8 +69,8 @@ trap cleanup EXIT
 printf 'bench-compare: baseline %s -> %s\n' "$baseline_ref" "$worktree"
 git worktree add --detach --quiet "$worktree" "$baseline_ref"
 
-# Both runs must write into ONE Criterion data directory, or there is nothing
-# to compare against. They must NOT share a build directory.
+# Both runs share a Criterion data directory for each target. Their build
+# directories must be separate.
 #
 # Sharing `CARGO_TARGET_DIR` did both at once, and the second half is wrong.
 # The two trees hold packages of the same name and version — `paredit-core-syntax
@@ -97,9 +86,8 @@ git worktree add --detach --quiet "$worktree" "$baseline_ref"
 # failed with `no plan_rewrite in selector`, naming a module that is right
 # there in the source.
 #
-# So: separate build directories, one shared `CRITERION_HOME`. Criterion reads
-# that in preference to `$CARGO_TARGET_DIR/criterion`, which is exactly the
-# seam needed.
+# Criterion reads `CRITERION_HOME` in preference to `$CARGO_TARGET_DIR/criterion`.
+# Keeping data per target identifies the executable for each case.
 #
 # The cost is that the baseline no longer reuses the working tree's compiled
 # third-party dependencies and builds its own copy — a few minutes on a cold
@@ -181,114 +169,227 @@ fi
 export CARGO_PROFILE_BENCH_LTO="${CARGO_PROFILE_BENCH_LTO:-thin}"
 export CARGO_PROFILE_BENCH_CODEGEN_UNITS="${CARGO_PROFILE_BENCH_CODEGEN_UNITS:-4}"
 
-printf 'bench-compare: measuring baseline\n'
-# A baseline that cannot be benchmarked is not evidence about this branch.
-#
-# It happens for real and not rarely: the branch adds a benchmark the baseline
-# does not have, or — as on the change that introduced this script — the branch
-# *fixes* a benchmark that was broken on the baseline. Failing here would report
-# the branch as regressed for having repaired something, and the only way to
-# clear it would be to merge the fix first, which is the thing being gated.
-#
-# So: say so, loudly, and exit without a verdict. A missing comparison is
-# visible in the log; a wrong one is not.
-if ! (
-  cd "$worktree" &&
-    CARGO_TARGET_DIR="$baseline_target_dir" \
-      cargo bench --quiet --package paredit-cli "${bench_targets[@]}" \
-      -- --save-baseline bench-compare-base "${bench_args[@]}" >/dev/null
-); then
-  cat <<MESSAGE >&2
-
-bench-compare: the baseline ($baseline_ref) could not be benchmarked.
-
-This is not a verdict on the working tree. It usually means the branch adds or
-repairs a benchmark that the baseline does not have or cannot run. Nothing was
-compared.
-MESSAGE
-  write_missing_report
-  exit 0
-fi
-
-printf 'bench-compare: measuring working tree\n'
-cargo bench --quiet --package paredit-cli "${bench_targets[@]}" -- --baseline bench-compare-base "${bench_args[@]}" >/dev/null
-
-printf 'bench-compare: comparing (threshold %s%%)\n' "$threshold"
-python3 - "$CRITERION_HOME" "$threshold" "$baseline_ref" "$report_path" <<'PYTHON'
+python3 - "$CRITERION_HOME" "$threshold" "$baseline_ref" "$report_path" \
+  "$worktree" "$baseline_target_dir" "${#bench_targets[@]}" \
+  "${bench_targets[@]}" "${bench_args[@]}" <<'PYTHON'
 import json
+import math
 import os
+from pathlib import Path
+import re
+import subprocess
 import sys
+import tempfile
 
-criterion_root, threshold, baseline_ref, report_path = (
-    sys.argv[1],
-    float(sys.argv[2]),
-    sys.argv[3],
-    sys.argv[4],
-)
-changes = []  # (name, change_percent)
+root, threshold, baseline_ref, report_path, worktree, baseline_target_dir, target_arg_count = sys.argv[1:8]
+criterion_root = Path(root)
+baseline = Path(worktree)
+working_tree = Path.cwd()
+baseline_env = dict(os.environ, CARGO_TARGET_DIR=baseline_target_dir)
+working_env = dict(os.environ)
+target_arg_count = int(target_arg_count)
+target_args = sys.argv[8:8 + target_arg_count]
+targets = sorted(target_args[1::2])
+bench_args = sys.argv[8 + target_arg_count:]
+base_name = "bench-compare-base"
+pr_name = "bench-compare-pr"
 
-for directory, _, files in os.walk(criterion_root):
-    if os.path.basename(directory) != "change" or "estimates.json" not in files:
-        continue
-    with open(os.path.join(directory, "estimates.json")) as handle:
-        estimates = json.load(handle)
-    mean = estimates["mean"]
-    # Criterion reports the change as a fraction of the baseline mean.
-    change = mean["point_estimate"] * 100.0
-    # The interval is what makes the point estimate evidence. Fall back to the
-    # point estimate itself if a Criterion version ever stops writing one, so
-    # the gate degrades to its old behaviour rather than silently passing
-    # everything.
-    interval = mean.get("confidence_interval") or {}
-    lower = interval.get("lower_bound", mean["point_estimate"]) * 100.0
-    name = os.path.relpath(os.path.dirname(directory), criterion_root)
-    changes.append((name, change, lower))
 
-compared = len(changes)
-# Over the threshold *and* measured confidently enough to say so.
-regressions = [entry for entry in changes if entry[1] > threshold and entry[2] > threshold]
-noisy = [entry for entry in changes if entry[1] > threshold and entry[2] <= threshold]
-improvements = [entry for entry in changes if entry[1] < -threshold]
-
-if report_path:
-    with open(report_path, "w") as handle:
-        handle.write(f"## Benchmark comparison: {baseline_ref} vs working tree\n\n")
-        if compared == 0:
-            handle.write("No comparable benchmarks were found.\n")
-        else:
-            handle.write("| Benchmark | Change | At least | |\n| --- | ---: | ---: | --- |\n")
-            for name, change, lower in sorted(changes, key=lambda entry: -entry[1]):
-                if change > threshold:
-                    flag = "SLOWER" if lower > threshold else "noisy"
-                elif change < -threshold:
-                    flag = "faster"
-                else:
-                    flag = ""
-                handle.write(f"| `{name}` | {change:+.1f}% | {lower:+.1f}% | {flag} |\n")
-            handle.write(
-                f"\n{compared} benchmark(s) compared, {len(regressions)} over the "
-                f"{threshold:g}% threshold, {len(noisy)} over it but within the "
-                "measurement's own noise.\n\n"
-                "\"At least\" is the lower bound of Criterion's confidence interval for "
-                "the change. A benchmark is only counted as a regression when that bound "
-                "clears the threshold too — a point estimate whose interval reaches back "
-                "below it is a measurement that could not tell the two revisions apart.\n"
+def write_report(body):
+    if report_path:
+        try:
+            Path(report_path).write_text(
+                f"## Benchmark comparison: {baseline_ref} vs working tree\n\n{body}\n",
+                encoding="utf-8",
             )
+        except OSError as error:
+            print(f"bench-compare: measurement error writing report {report_path}: {error}", file=sys.stderr)
+            sys.exit(2)
 
-if compared == 0:
-    print("bench-compare: no comparisons found; did both runs execute?", file=sys.stderr)
+
+def build(tree, env):
+    output = subprocess.check_output(
+        ["cargo", "bench", "--quiet", "--no-run", "--message-format=json-render-diagnostics",
+         "--package", "paredit-cli", *target_args],
+        cwd=tree, env=env, text=True,
+    )
+    binaries = {}
+    for line in output.splitlines():
+        if not line.startswith("{"):
+            continue
+        message = json.loads(line)
+        if message["reason"] == "compiler-artifact" and message.get("executable"):
+            target = message["target"]
+            if "bench" in target["kind"] and target["name"] in targets:
+                binaries[target["name"]] = tree / message["executable"]
+    missing = set(targets) - binaries.keys()
+    if missing:
+        raise ValueError(f"Cargo did not build benchmark targets: {', '.join(sorted(missing))}")
+    return binaries
+
+
+def run(binary, tree, env, data, *args):
+    env = dict(env, CRITERION_HOME=str(data))
+    # Match the workspace's Cargo environment when invoking the bench directly.
+    env.setdefault("RUST_MIN_STACK", "8388608")
+    subprocess.run([binary, "--bench", *args], cwd=tree, env=env, stdout=subprocess.DEVNULL, check=True)
+
+
+def measure(tree, env, *args):
+    binaries = build(tree, env)
+    for target in targets:
+        run(binaries[target], tree, env, criterion_root / target, *args, *bench_args)
+    return binaries
+
+
+def read_change(path):
+    mean = json.loads(path.read_text(encoding="utf-8"))["mean"]
+    interval = mean["confidence_interval"]
+    point = float(mean["point_estimate"])
+    lower = float(interval["lower_bound"])
+    upper = float(interval["upper_bound"])
+    if (interval["confidence_level"] != 0.95 or lower > upper
+            or not all(map(math.isfinite, (point, lower, upper)))):
+        raise ValueError(f"invalid 95% confidence interval in {path}")
+    return point * 100, lower * 100
+
+
+def exact_args(case):
+    # Criterion takes one positional filter. Keep the options that controlled
+    # the first measurement and replace only its filter.
+    value_options = {
+        "--color", "--colour", "--format", "--profile-time", "--sample-size",
+        "--warm-up-time", "--measurement-time", "--nresamples", "--noise-threshold",
+        "--confidence-level", "--significance-level", "--plotting-backend", "--output-format",
+    }
+    options = []
+    remaining = iter(bench_args)
+    for arg in remaining:
+        if arg == "--":
+            break
+        if arg.startswith("-") and arg not in ("-", "--exact"):
+            options.append(arg)
+            if arg in value_options or re.fullmatch(r"-[nv]*c", arg):
+                options.append(next(remaining))
+    return [*options, "--exact", "--", case]
+
+
+def benchmark_id(case_dir, saved_as):
+    path = case_dir / saved_as / "benchmark.json"
+    name = json.loads(path.read_text(encoding="utf-8"))["full_id"]
+    if not isinstance(name, str) or not name:
+        raise ValueError(f"missing benchmark ID in {path}")
+    return name
+
+
+def confirm(target, case, base_binaries, pr_binaries):
+    args = exact_args(case)
+    with tempfile.TemporaryDirectory(prefix="recheck-", dir=criterion_root) as scratch:
+        data = Path(scratch)
+        run(pr_binaries[target], working_tree, working_env, data, "--save-baseline", pr_name, *args)
+        run(base_binaries[target], baseline, baseline_env, data, "--save-baseline", base_name, *args)
+        # Reuse the saved PR samples as the numerator, even though they ran first.
+        run(
+            pr_binaries[target], working_tree, working_env, data,
+            "--baseline", base_name, "--load-baseline", pr_name, *args,
+        )
+        changes = list(data.rglob("change/estimates.json"))
+        if len(changes) != 1:
+            raise ValueError(f"expected one recheck result, found {len(changes)}")
+        result = changes[0]
+        for saved_as in (pr_name, base_name):
+            if benchmark_id(result.parent.parent, saved_as) != case:
+                raise ValueError(f"recheck result does not match {case}")
+        return read_change(result)
+
+
+def exceeds(values):
+    point, lower = values
+    return point > threshold and lower > threshold
+
+
+def report_rows(rows):
+    body = [
+        "| Benchmark | Initial change | Initial lower | Recheck change | Recheck lower | Status |",
+        "| --- | ---: | ---: | ---: | ---: | --- |",
+    ]
+    for name, initial, recheck, status in rows:
+        point, lower = initial
+        again, again_lower = (f"{v:+.1f}%" for v in recheck) if recheck is not None else ("", "")
+        body.append(f"| `{name}` | {point:+.1f}% | {lower:+.1f}% | {again} | {again_lower} | {status} |")
+        if status:
+            suffix = f", recheck {again} (at least {again_lower})" if recheck is not None else ""
+            print(f"  {status}  {point:+.1f}%  {name} (at least {lower:+.1f}%{suffix})")
+    slower = sum(status == "SLOWER" for _, _, _, status in rows)
+    noisy = sum(status == "noisy" for _, _, _, status in rows)
+    pending = sum(status == "inconclusive" for _, _, _, status in rows)
+    errors = sum(status == "measurement error" for _, _, _, status in rows)
+    summary = (
+        f"{len(rows)} benchmark(s) compared at the {threshold:g}% threshold, "
+        f"{slower} confirmed slower, {pending} inconclusive, {noisy} noisy, "
+        f"{errors} measurement error(s)."
+    )
+    print(f"bench-compare: {summary}")
+    write_report("\n".join([
+        *body, "", summary, "",
+        "Lower values are the lower bounds of the 95% confidence intervals.",
+        "The recheck measures the working tree first. Both changes are relative to the baseline.",
+    ]))
+    return 2 if errors else int(slower > 0)
+
+
+measurement_errors = (subprocess.CalledProcessError, OSError, KeyError, TypeError, ValueError)
+try:
+    threshold = float(threshold)
+    if not math.isfinite(threshold):
+        raise ValueError("THRESHOLD must be finite")
+except ValueError as error:
+    print(f"bench-compare: {error}", file=sys.stderr)
     sys.exit(2)
 
-for name, change, _ in sorted(improvements, key=lambda entry: entry[1]):
-    print(f"  faster  {change:+7.1f}%  {name}")
-for name, change, lower in sorted(noisy, key=lambda entry: -entry[1]):
-    print(f"  noisy   {change:+7.1f}%  {name}  (interval reaches {lower:+.1f}%)")
-for name, change, lower in sorted(regressions, key=lambda entry: -entry[1]):
-    print(f"  SLOWER  {change:+7.1f}%  {name}  (at least {lower:+.1f}%)")
+print("bench-compare: measuring baseline", flush=True)
+try:
+    base_binaries = measure(baseline, baseline_env, "--save-baseline", base_name)
+except measurement_errors as error:
+    # A baseline that cannot build or run gives no verdict on the change.
+    print(f"bench-compare: the baseline ({baseline_ref}) could not be benchmarked: {error}", file=sys.stderr)
+    write_report("The baseline could not be benchmarked, so nothing was compared. See the job log.")
+    sys.exit(0)
 
-print(
-    f"bench-compare: {compared} benchmark(s) compared, {len(regressions)} over threshold, "
-    f"{len(noisy)} over threshold but within noise"
-)
-sys.exit(1 if regressions else 0)
+print("bench-compare: measuring working tree", flush=True)
+try:
+    pr_binaries = measure(working_tree, working_env, "--baseline", base_name)
+    comparisons = [
+        (target, path.parent.parent, read_change(path))
+        for target in targets
+        for path in (criterion_root / target).rglob("change/estimates.json")
+    ]
+    if not comparisons:
+        raise ValueError("no comparisons found; did both runs execute?")
+except measurement_errors as error:
+    print(f"bench-compare: measurement error: {error}", file=sys.stderr)
+    write_report(f"Measurement error: {error}")
+    sys.exit(2)
+
+rows = []
+for target, case_dir, initial in sorted(comparisons, key=lambda entry: -entry[2][0]):
+    name = case_dir.relative_to(criterion_root / target).as_posix()
+    recheck = None
+    status = ""
+    if exceeds(initial):
+        try:
+            name = benchmark_id(case_dir, "new")
+            print(f"bench-compare: rechecking {name} (working tree first)", flush=True)
+            recheck = confirm(target, name, base_binaries, pr_binaries)
+            status = "SLOWER" if exceeds(recheck) else "inconclusive"
+        except measurement_errors as error:
+            print(f"bench-compare: measurement error for {name}: {error}", file=sys.stderr)
+            status = "measurement error"
+    elif initial[0] > threshold:
+        status = "noisy"
+    elif initial[0] < -threshold:
+        status = "faster"
+    rows.append((name, initial, recheck, status))
+
+sys.exit(report_rows(rows))
 PYTHON
