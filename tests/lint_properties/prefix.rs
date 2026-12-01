@@ -127,11 +127,11 @@ struct MappedEdit {
 }
 
 impl MappedEdit {
-    fn covers_output(&self, span: ByteSpan) -> bool {
+    const fn covers_output(&self, span: ByteSpan) -> bool {
         self.output.start <= span.start().get() && span.end().get() <= self.output.end
     }
 
-    fn touches_output(&self, span: ByteSpan) -> bool {
+    const fn touches_output(&self, span: ByteSpan) -> bool {
         span.start().get() < self.output.end && self.output.start < span.end().get()
     }
 }
@@ -265,13 +265,14 @@ fn prefix_matches(
             }
         } else if operand.end <= edit.input.start().get() + edit.common_prefix {
             let start = edit.output.start + prefix.span().start().get() - edit.input.start().get();
-            if let Some(&candidate) = after_at.get(&start)
-                && prefix.same_operand(candidate, source, fixed)
-                && candidate.operand().end
-                    == edit.output.start + operand.end - edit.input.start().get()
-                && reserved.insert(candidate.span())
-            {
-                matched.insert(prefix.span());
+            if let Some(&candidate) = after_at.get(&start) {
+                if prefix.same_operand(candidate, source, fixed)
+                    && candidate.operand().end
+                        == edit.output.start + operand.end - edit.input.start().get()
+                    && reserved.insert(candidate.span())
+                {
+                    matched.insert(prefix.span());
+                }
             }
         }
     }
