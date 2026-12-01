@@ -25,7 +25,21 @@ fn allowed_dialects(rule: &str) -> &'static [Dialect] {
         &[Hy]
     } else if rule.starts_with("lfe-") {
         &[Lfe]
-    } else if rule.starts_with("clojure-") {
+    } else if rule == "var-never-set" {
+        &[Fennel, Janet]
+    } else if rule.starts_with("clojure-")
+        || matches!(
+            rule,
+            "apply-with-literal-collection"
+                | "contains-on-non-associative"
+                | "def-inside-function-body"
+                | "go-block-blocking-channel-op"
+                | "parking-op-outside-go-machinery"
+                | "reference-type-operator-mismatch"
+                | "single-key-nested-path"
+                | "with-open-returns-lazy-seq"
+        )
+    {
         &[Clojure]
     } else {
         &[CommonLisp]
@@ -33,14 +47,13 @@ fn allowed_dialects(rule: &str) -> &'static [Dialect] {
 }
 
 // Raise this floor when the corpus reaches more rules.
-const MIN_RULES_WITH_SEEDS: usize = 146;
+const MIN_RULES_WITH_SEEDS: usize = 181;
 
 #[test]
 fn rule_seeds_fire_only_in_allowed_dialects() {
     let mut seeds = 0;
     let mut findings = 0;
     let mut foreign_replays = BTreeMap::<String, usize>::new();
-    let mut home_findings = BTreeMap::<String, usize>::new();
     let mut allowed_replays = BTreeMap::<String, [usize; 11]>::new();
     let mut allowed_findings = BTreeMap::<String, [usize; 11]>::new();
     super::support::lint_seeds()
@@ -50,9 +63,9 @@ fn rule_seeds_fire_only_in_allowed_dialects() {
             }
             seeds += 1;
             foreign_replays.entry(seed.name.clone()).or_default();
-            home_findings.entry(seed.name.clone()).or_default();
             allowed_replays.entry(seed.name.clone()).or_default();
             allowed_findings.entry(seed.name.clone()).or_default();
+            let mut home_fired = false;
             for (index, dialect) in Dialect::ALL.into_iter().enumerate() {
                 if let Err(error) = SyntaxTree::parse_with_dialect(&seed.text, dialect) {
                     if dialect == seed.dialect {
@@ -79,7 +92,7 @@ fn rule_seeds_fire_only_in_allowed_dialects() {
                         allowed_findings.get_mut(&seed.name).unwrap()[index] += 1;
                     }
                     if dialect == seed.dialect {
-                        *home_findings.get_mut(&seed.name).unwrap() += 1;
+                        home_fired = true;
                     }
                     if !allowed_dialects(&seed.name).contains(&dialect) {
                         return Err(format!(
@@ -88,6 +101,12 @@ fn rule_seeds_fire_only_in_allowed_dialects() {
                         ));
                     }
                 }
+            }
+            if !home_fired {
+                return Err(format!(
+                    "{} did not fire in its home dialect {:?}: {:?}",
+                    seed.name, seed.dialect, seed.text
+                ));
             }
             Ok(())
         })
@@ -98,12 +117,6 @@ fn rule_seeds_fire_only_in_allowed_dialects() {
         foreign_replays.values().any(|count| *count > 0),
         "no seed was replayed outside its home dialect"
     );
-    for (rule, count) in &home_findings {
-        assert!(
-            *count > 0,
-            "{rule} did not fire on any seed in its home dialect"
-        );
-    }
     for (rule, count) in &foreign_replays {
         assert!(
             *count > 0,
@@ -120,8 +133,8 @@ fn rule_seeds_fire_only_in_allowed_dialects() {
         }
     }
     assert!(
-        home_findings.len() >= MIN_RULES_WITH_SEEDS,
+        foreign_replays.len() >= MIN_RULES_WITH_SEEDS,
         "only {} rules had a seed and were checked; expected at least {MIN_RULES_WITH_SEEDS}",
-        home_findings.len()
+        foreign_replays.len()
     );
 }
