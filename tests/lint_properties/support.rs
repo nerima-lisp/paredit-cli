@@ -96,6 +96,182 @@ pub(super) fn lint_seeds() -> SeedCorpus {
             "carp-deprecated-thread-macro",
             "(=> state (update-pos) (draw))",
         ),
+        (
+            Dialect::Clojure,
+            "apply-with-literal-collection",
+            "(apply #(+ %1 %2) [1 2])",
+        ),
+        (
+            Dialect::Clojure,
+            "clojure-pre-post-vacuous",
+            "(defn f [x] {:pre [true]} x)",
+        ),
+        (
+            Dialect::Clojure,
+            "contains-on-non-associative",
+            "(contains? (keys m) :id)",
+        ),
+        (
+            Dialect::Clojure,
+            "def-inside-function-body",
+            "(defn load! [p] (def config (read-edn p)) config)",
+        ),
+        (
+            Dialect::Clojure,
+            "go-block-blocking-channel-op",
+            "(go (alts!! [c d]))",
+        ),
+        (
+            Dialect::Clojure,
+            "parking-op-outside-go-machinery",
+            "(go (run! #(>! % v) chs))",
+        ),
+        (
+            Dialect::Clojure,
+            "reference-type-operator-mismatch",
+            "(let [v (volatile! 0)] (swap! v inc))",
+        ),
+        (
+            Dialect::Clojure,
+            "single-key-nested-path",
+            "(get-in m [:k])",
+        ),
+        (
+            Dialect::Clojure,
+            "with-open-returns-lazy-seq",
+            "(with-open [r (io/reader p)] (line-seq r))",
+        ),
+        (
+            Dialect::EmacsLisp,
+            "elisp-hook-lambda",
+            "(add-hook 'text-mode-hook #'(lambda () (setq fill-column 72)))",
+        ),
+        (
+            Dialect::EmacsLisp,
+            "elisp-interactive-arity-mismatch",
+            "(defun my-go (n) (interactive \"*^\") (forward-line n))",
+        ),
+        (
+            Dialect::EmacsLisp,
+            "elisp-process-filter-assumes-whole-output",
+            "(set-process-filter p (lambda (proc string) (my-handle (json-parse-string string))))",
+        ),
+        (
+            Dialect::EmacsLisp,
+            "elisp-repeating-timer-handle-discarded",
+            "`(a ,(run-with-timer 0 60 #'my-refresh) b)",
+        ),
+        (
+            Dialect::EmacsLisp,
+            "elisp-require-obsolete-cl",
+            "(eval-when-compile (require 'cl))",
+        ),
+        (
+            Dialect::EmacsLisp,
+            "elisp-save-excursion-set-buffer",
+            "(defun f (b) (save-excursion (set-buffer b) (point)))",
+        ),
+        (
+            Dialect::Fennel,
+            "fennel-bad-unpack",
+            "(+ 1 (table.unpack [2 3 4]))",
+        ),
+        (
+            Dialect::Fennel,
+            "fennel-deprecated-form",
+            "(require-macros :my.macros)",
+        ),
+        (
+            Dialect::Fennel,
+            "fennel-each-over-non-iterator",
+            "(each [k v {:a 1}] (print k v))",
+        ),
+        (
+            Dialect::Fennel,
+            "fennel-nested-associative-operator",
+            "(and a (and b c))",
+        ),
+        (
+            Dialect::Fennel,
+            "fennel-redundant-do",
+            "(fn [] (do (f) (g)))",
+        ),
+        (
+            Dialect::Fennel,
+            "var-never-set",
+            "(var total 0)\n(print total)",
+        ),
+        (
+            Dialect::Hy,
+            "hy-bare-except",
+            "(try (risky) (except [] (log \"x\")))",
+        ),
+        (
+            Dialect::Hy,
+            "hy-identity-comparison-with-literal",
+            "(print (is x #(1 2)))",
+        ),
+        (
+            Dialect::Hy,
+            "hy-mutable-default-argument",
+            "(defn f [[acc []]] (.append acc 1) acc)",
+        ),
+        (
+            Dialect::Hy,
+            "hy-unreachable-except-clause",
+            "(try (f) (except [e Exception] 1) (except [e ValueError] 2))",
+        ),
+        (
+            Dialect::Janet,
+            "janet-dead-branch-on-constant-condition",
+            "(if true :a :b)",
+        ),
+        (Dialect::Janet, "janet-empty-loop-body", "(loop [x :in xs])"),
+        (
+            Dialect::Janet,
+            "janet-mutating-immutable-literal",
+            "(put {:a 1} :b 2)",
+        ),
+        (
+            Dialect::Janet,
+            "janet-unreachable-match-clause",
+            "(match v x :first 99 :second)",
+        ),
+        (
+            Dialect::Janet,
+            "var-never-set",
+            "(var- total :private 0)\n(print total)",
+        ),
+        (
+            Dialect::Lfe,
+            "lfe-catch-swallows-exit",
+            "(defmacro m () `(a ,(catch (risky))))",
+        ),
+        (
+            Dialect::Lfe,
+            "lfe-clause-after-catch-all",
+            "(defun a (x) (case x ('one 1) (_ 'fallback) ('two 2)))",
+        ),
+        (
+            Dialect::Lfe,
+            "lfe-illegal-guard-call",
+            "(defun f ((x) (when (lists:member x '(1 2))) 'yes) ((_) 'no))",
+        ),
+        (
+            Dialect::Racket,
+            "racket-for-comprehension-value-discarded",
+            "(define (f l) (for/list ([x l]) (displayln x)) 'done)",
+        ),
+        (
+            Dialect::Racket,
+            "racket-match-unreachable-clause",
+            "(match x [_ 'other] [(? string?) 'str])",
+        ),
+        (
+            Dialect::Racket,
+            "racket-parameterize-empty-bindings",
+            "(parameterize () (run))",
+        ),
     ] {
         assert!(
             CATALOG.names().any(|name| name == rule),
