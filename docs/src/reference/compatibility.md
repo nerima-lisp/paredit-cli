@@ -102,9 +102,9 @@ The crate is not published to a package registry, so pin the tag — or a
 reviewed commit — in whichever channel you use:
 
 ```sh
-nix run github:nerima-lisp/paredit-cli/v1.7.2 -- --help
-nix profile install github:nerima-lisp/paredit-cli/v1.7.2
-cargo install --git https://github.com/nerima-lisp/paredit-cli --tag v1.7.2 --locked
+nix run github:nerima-lisp/paredit-cli/v1.7.3 -- --help
+nix profile install github:nerima-lisp/paredit-cli/v1.7.3
+cargo install --git https://github.com/nerima-lisp/paredit-cli --tag v1.7.3 --locked
 ```
 
 Release notes must call out anything that affects automation: new or
