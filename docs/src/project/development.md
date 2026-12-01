@@ -313,22 +313,28 @@ THRESHOLD=15 ./scripts/bench-compare.sh             # allow 15% instead of 10%
 REPORT=bench-report.md ./scripts/bench-compare.sh   # also write a Markdown table
 ```
 
-The script checks the baseline out into a temporary git worktree, benchmarks
-it, benchmarks the working tree, and compares the two runs Criterion just made.
-Nothing is stored between invocations.
+The script checks the baseline out into a temporary git worktree and measures
+it first, then measures the working tree. Only cases whose mean change and
+95% confidence interval lower bound both exceed the threshold are measured
+again, with the working tree first. A case is confirmed `SLOWER` when both
+values exceed the threshold in both passes. The report marks a case that
+falls short on the recheck as `inconclusive`. Each invocation starts with
+fresh Criterion data.
 
-That structure is the point. Criterion's absolute numbers are a property of the
-machine as much as of the code — a different runner model, a noisy neighbour,
-or thermal state moves them by tens of percent — so a gate that compared
-today's number against a remembered one would fire constantly and mean nothing.
-Two revisions measured back to back on one machine is the only comparison that
-survives it, and it is what the `benchmark` CI job runs on every pull request.
+The script exits `0` when there are no confirmed regressions. It also returns
+`0` if the baseline could not be benchmarked and reports that it made no
+comparison. A confirmed `SLOWER` yields `1`. A comparison or report error takes
+precedence and yields `2`.
+
+The `benchmark` CI job runs on every pull request and uses the merge base as
+its baseline. Measuring both revisions close together on one runner limits
+the effects of runner model, other workloads, and thermal state.
 
 That job reports rather than blocks: a performance regression is information
-for the reviewer, not grounds for stopping a correctness fix. It also writes
-the `REPORT` table to the job's step summary, unconditionally — every
-benchmark's change, not only the ones over threshold, so the reviewer sees
-the whole picture in the PR's Checks tab instead of having to open the log.
+for the reviewer, not grounds for stopping a correctness fix. When the script
+writes a report, the job appends it to the step summary before returning the
+script's exit status. The table shows every benchmark's initial change and
+includes the recheck values for cases measured twice.
 
 #### What the benchmarks are built with
 

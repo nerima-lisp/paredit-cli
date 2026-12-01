@@ -29,9 +29,9 @@ differs by tens of percent; thermal state and a noisy neighbour are enough. A
 gate comparing today's number against a stored one would fire constantly and
 mean nothing.
 
-So nothing is stored. `scripts/bench-compare.sh` checks a baseline revision out
-into a temporary worktree, benchmarks it, benchmarks the working tree, and
-compares the two runs it just made:
+Each comparison starts with fresh Criterion data. `scripts/bench-compare.sh`
+checks a baseline revision out into a temporary worktree, measures it first,
+then measures the working tree:
 
 ```console
 $ ./scripts/bench-compare.sh                  # against origin/main
@@ -39,12 +39,18 @@ $ ./scripts/bench-compare.sh v1.3.0           # against a tag
 $ THRESHOLD=15 ./scripts/bench-compare.sh     # allow 15% instead of 10%
 ```
 
-The script reports each benchmark's mean change **and** the lower bound of
-Criterion's confidence interval for it, and fails only when *both* clear the
-threshold. A point estimate over the threshold whose interval reaches back
-below it is printed as `noisy` rather than failed: it is a measurement that
-could not tell the two revisions apart, and reporting it as a regression would
-report something nobody observed.
+With `REPORT` set, the table shows each benchmark's mean change **and** the
+lower bound of its 95% confidence interval. If both exceed the threshold on
+the first pass, the script remeasures that case with the working tree first.
+Both passes express changes relative to the baseline. The case is `SLOWER`
+only if both values exceed the threshold on both passes. A case that falls
+short on the recheck is `inconclusive`. An initial mean above the threshold
+with a lower bound at or below it is `noisy`.
+
+Exit status `0` means there are no confirmed regressions. The script also
+returns `0` if the baseline could not be benchmarked and reports that it made
+no comparison. Status `1` means at least one confirmed `SLOWER`. A comparison
+or report error takes precedence and returns `2`.
 
 !!! warning "A new benchmark must be declared in `Cargo.toml`"
 
