@@ -1202,6 +1202,12 @@ impl<'a> Selection<'a> {
         self.node().reader_prefixes()
     }
 
+    /// Returns the byte spans of the selected reader prefixes in source order.
+    #[must_use]
+    pub fn reader_prefix_spans(self) -> &'a [ByteSpan] {
+        self.node().reader_prefix_spans()
+    }
+
     /// Returns the zero-based path from the virtual root to this selection.
     ///
     /// The inverse of [`SyntaxTree::select_path`]. Every command in this tool
