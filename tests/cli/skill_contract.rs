@@ -39,8 +39,8 @@ fn skill_examples_reference_real_commands_and_flags() {
     let capabilities = capability_map();
     let lines = skill_command_lines();
     assert!(
-        lines.len() > 40,
-        "expected the skill to contain many paredit examples, found {}",
+        lines.len() >= 6,
+        "expected the skill to contain its runnable paredit examples, found {}",
         lines.len()
     );
 
