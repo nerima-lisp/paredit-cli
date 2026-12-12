@@ -66,9 +66,9 @@ The examples above follow the latest default branch. For CI, production
 automation, or a reproducible developer environment, pin a release tag:
 
 ```sh
-nix run github:nerima-lisp/paredit-cli/v1.7.4 -- --help
-nix profile install github:nerima-lisp/paredit-cli/v1.7.4
-cargo install --git https://github.com/nerima-lisp/paredit-cli --tag v1.7.4 --locked
+nix run github:nerima-lisp/paredit-cli/v1.7.5 -- --help
+nix profile install github:nerima-lisp/paredit-cli/v1.7.5
+cargo install --git https://github.com/nerima-lisp/paredit-cli --tag v1.7.5 --locked
 ```
 
 A tag is the release artifact — the crate is not published to a package
