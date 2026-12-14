@@ -1,4 +1,4 @@
-#![doc = include_str!("../README.md")]
+#![doc = include_str!("../README.org")]
 
 pub mod docstring_example_stale_arity;
 pub mod docstring_summary_line_too_long;

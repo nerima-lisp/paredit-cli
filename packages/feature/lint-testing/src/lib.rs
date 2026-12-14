@@ -1,4 +1,4 @@
-#![doc = include_str!("../README.md")]
+#![doc = include_str!("../README.org")]
 
 pub mod disabled_test_left_in;
 pub mod duplicate_test_name;

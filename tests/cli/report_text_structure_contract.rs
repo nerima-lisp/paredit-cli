@@ -1,4 +1,4 @@
-//! docs/src/project/feature-candidates.md section L: `--output text` is flat
+//! docs/src/project/feature-candidates.org section L: `--output text` is flat
 //! and linear — tab-separated rows, no headings, no boxes, no cursor control —
 //! and that shape happens to be exactly what a screen reader needs. A sighted
 //! reader scans a table by its borders and alignment; a screen reader has no
@@ -31,7 +31,7 @@
 //! through `grep`/`cut`, and repainting a screen in place is the only way it
 //! can work at all. Making `paredit tui` itself screen-reader accessible is
 //! its own, separate concern — tracked as H7 in
-//! docs/src/project/feature-candidates.md — and is explicitly out of scope
+//! docs/src/project/feature-candidates.org — and is explicitly out of scope
 //! here. This test does not read that file, and must never be changed to.
 //!
 //! # Scope

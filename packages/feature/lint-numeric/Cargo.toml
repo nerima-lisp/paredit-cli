@@ -1,7 +1,7 @@
 [package]
 name = "paredit-feature-lint-numeric"
 description = "Lint rules for equality predicates, arithmetic identities and iteration steps"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

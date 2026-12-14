@@ -1,7 +1,7 @@
 [package]
 name = "paredit-feature-lint-pathname-io"
 description = "Lint rules for Common Lisp pathname construction and stream lifetime"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

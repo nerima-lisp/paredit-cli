@@ -1,7 +1,7 @@
 [package]
 name = "paredit-feature-semantic-report"
 description = "Reports that expose the semantic layer directly: proved types, flow narrowing, constant values, value propagation, and side-effect purity"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

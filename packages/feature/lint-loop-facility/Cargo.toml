@@ -1,7 +1,7 @@
 [package]
 name = "paredit-feature-lint-loop-facility"
 description = "Lint rules for the Common Lisp `loop` macro's own clause grammar, where the defect is in how the clauses relate rather than in any one form"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true
@@ -29,7 +29,7 @@ paredit-core-lint-engine = { path = "../../core/lint-engine" }
 #    reads-sibling` is about.
 #
 # The overlap and the case for merging the two readers are written up in
-# README.md under "Relationship to lint-iteration-flow".
+# README.org under "Relationship to lint-iteration-flow".
 #
 # The two packages are named by directory rather than by crate name on purpose:
 # `tests/cli/feature_dependency_contract.rs` scans this file as whole text

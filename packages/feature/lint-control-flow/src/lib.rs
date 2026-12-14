@@ -1,4 +1,4 @@
-#![doc = include_str!("../README.md")]
+#![doc = include_str!("../README.org")]
 
 pub mod binds_constant;
 pub mod block_name_shadows_outer_block;

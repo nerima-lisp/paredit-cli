@@ -1,4 +1,4 @@
-#![doc = include_str!("../README.md")]
+#![doc = include_str!("../README.org")]
 
 pub mod hook_lambda;
 pub mod interactive_arity_mismatch;

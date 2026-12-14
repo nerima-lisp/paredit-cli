@@ -1,4 +1,4 @@
-#![doc = include_str!("../README.md")]
+#![doc = include_str!("../README.org")]
 
 pub mod accumulation_discarded_by_finally_return;
 pub mod into_accumulator_never_read;

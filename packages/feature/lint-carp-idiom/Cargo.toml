@@ -1,7 +1,7 @@
 [package]
 name = "paredit-feature-lint-carp-idiom"
 description = "Lint rules for Carp idiom, where the defects worth reporting are the ones its ownership-tracking compiler accepts"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

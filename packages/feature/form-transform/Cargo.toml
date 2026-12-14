@@ -1,7 +1,7 @@
 [package]
 name = "paredit-feature-form-transform"
 description = "Reshaping call forms: threading, replacement, unwrapping, ordering, and splitting"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

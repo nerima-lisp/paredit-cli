@@ -63,7 +63,7 @@ jobs:
           # treefmt/lint-format-integration instead, so a PR's wall clock is
           # not bound by a whole-program-LTO compile of the release binary. A
           # fat-LTO-only compile break is therefore caught on main, not on the
-          # PR — see docs/src/project/development.md.
+          # PR — see docs/src/project/development.org.
           #
           # main/release do NOT drop the `-pr-check` names the way a pull
           # request drops `package`/`treefmt`/`lint-format-integration`: a

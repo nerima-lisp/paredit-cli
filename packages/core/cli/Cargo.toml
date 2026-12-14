@@ -1,7 +1,7 @@
 [package]
 name = "paredit-core-cli"
 description = "CLI I/O conventions: input, diffing, atomic writes, and shared argument types"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

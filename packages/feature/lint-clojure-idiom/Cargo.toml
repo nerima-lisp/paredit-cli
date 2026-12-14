@@ -1,7 +1,7 @@
 [package]
 name = "paredit-feature-lint-clojure-idiom"
 description = "Lint rules for Clojure idiom: laziness across a resource scope, call-time Var interning, nested-path arity, and spread literals"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

@@ -1,4 +1,4 @@
-#![doc = include_str!("../README.md")]
+#![doc = include_str!("../README.org")]
 
 pub mod process_filter_assumes_whole_output;
 pub mod repeating_timer_handle_discarded;

@@ -1,7 +1,7 @@
 [package]
 name = "paredit-feature-lint-fennel-janet-idiom"
 description = "Lint rules for Fennel and Janet idiom, the two dialects the catalogue had no dedicated rules for"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

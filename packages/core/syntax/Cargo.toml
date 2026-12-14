@@ -1,7 +1,7 @@
 [package]
 name = "paredit-core-syntax"
 description = "Lisp syntax kernel: parsing, dialects, Common Lisp forms, and definition shapes"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

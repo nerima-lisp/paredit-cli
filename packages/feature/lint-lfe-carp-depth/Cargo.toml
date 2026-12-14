@@ -1,7 +1,7 @@
 [package]
 name = "paredit-feature-lint-lfe-carp-depth"
 description = "Lint rules for LFE and Carp, grounded in what each language's own compiler rejects"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

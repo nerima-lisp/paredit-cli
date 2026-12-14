@@ -1,7 +1,7 @@
 [package]
 name = "paredit-dev-test-support"
 description = "Dev-only shared property-test support: strategies, generators, seeds, coverage counters and an Emacs indent oracle"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

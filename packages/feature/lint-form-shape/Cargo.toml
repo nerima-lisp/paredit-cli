@@ -1,7 +1,7 @@
 [package]
 name = "paredit-feature-lint-form-shape"
 description = "Lint rules for form shape: assignment, quoting, lambda, keywords, arity and defaults"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

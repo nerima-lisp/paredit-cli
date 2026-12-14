@@ -1,4 +1,4 @@
-#![doc = include_str!("../README.md")]
+#![doc = include_str!("../README.org")]
 
 pub mod fennel_deprecated_form;
 pub mod fennel_each_over_non_iterator;

@@ -1,4 +1,4 @@
-#![doc = include_str!("../README.md")]
+#![doc = include_str!("../README.org")]
 
 pub mod defconstant_non_eql_value;
 pub mod eval_when_body_never_runs;

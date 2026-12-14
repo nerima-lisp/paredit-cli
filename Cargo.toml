@@ -9,7 +9,7 @@ description = "Structure-editing CLI for safe S-expression refactoring by AI cod
 repository = "https://github.com/nerima-lisp/paredit-cli"
 homepage = "https://github.com/nerima-lisp/paredit-cli"
 documentation = "https://nerima-lisp.github.io/paredit-cli/"
-readme = "README.md"
+readme = "README.org"
 keywords = ["lisp", "paredit", "refactoring", "cli", "sexp"]
 categories = ["command-line-utilities", "development-tools"]
 

@@ -1,7 +1,7 @@
 [package]
 name = "paredit-feature-lint-build-system"
 description = "Lint rules for ASDF system definitions and package declarations"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

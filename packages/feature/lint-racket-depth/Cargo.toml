@@ -1,7 +1,7 @@
 [package]
 name = "paredit-feature-lint-racket-depth"
 description = "Lint rules for Racket's own surface — match, contract-out, for comprehensions, and the single-form wrappers Scheme rules cannot reach"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

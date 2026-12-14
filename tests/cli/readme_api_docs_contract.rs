@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn readme_links_manifest_documentation_url_when_library_api_is_public() {
-    let readme = fs::read_to_string("README.md").expect("read README");
+    let readme = fs::read_to_string("README.org").expect("read README");
     let manifest = fs::read_to_string("Cargo.toml").expect("read Cargo.toml");
 
     let documentation_url = manifest
@@ -16,7 +16,7 @@ fn readme_links_manifest_documentation_url_when_library_api_is_public() {
         "contract only applies while README advertises a public Rust library API"
     );
     assert!(
-        readme.contains(&format!("]({documentation_url})")),
+        readme.contains(&format!("[[{documentation_url}][")),
         "README must link Cargo.toml documentation URL for API discoverability"
     );
 }

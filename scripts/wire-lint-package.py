@@ -150,7 +150,7 @@ def scaffold(theme: str, rules: list[str], description: str) -> None:
             "//! rest is the report it drives.\n\n"
             + "".join(f"pub mod {l};\n" for l in layers)
         )
-    lib = '#![doc = include_str!("../README.md")]\n\n'
+    lib = '#![doc = include_str!("../README.org")]\n\n'
     lib += "".join(f"pub mod {r};\n" for r in sorted(rules))
     lib += ("\n// The root's REGISTRY names each rule's META and RULE across this crate\n"
             "// boundary (section 4.2), and each slice's cli owns its own subcommand.\n")
@@ -158,7 +158,7 @@ def scaffold(theme: str, rules: list[str], description: str) -> None:
     (pkg / "Cargo.toml").write_text(f'''[package]
 name = "paredit-feature-lint-{theme}"
 description = "{description}"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true
@@ -255,7 +255,7 @@ def main() -> int:
     scaffold(args.theme, args.rules, args.description)
     wire(args.theme, args.rules)
     print("  scaffolded, REGISTRY repointed, facades written")
-    print(f"  WRITE packages/feature/lint-{args.theme}/README.md listing every rule (section 3.3)")
+    print(f"  WRITE packages/feature/lint-{args.theme}/README.org listing every rule (section 3.3)")
     return 0
 
 

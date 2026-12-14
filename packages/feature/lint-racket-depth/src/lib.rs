@@ -1,4 +1,4 @@
-#![doc = include_str!("../README.md")]
+#![doc = include_str!("../README.org")]
 
 pub mod begin0_single_form;
 pub mod case_lambda_single_clause;

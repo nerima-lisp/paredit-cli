@@ -136,7 +136,7 @@ fn definitions(version: u8) -> Value {
                 "possible_error_codes": {
                     "type": "array",
                     "description":
-                        "The `ErrorCode` labels (see `docs/src/reference/errors.md`) this \
+                        "The `ErrorCode` labels (see `docs/src/reference/errors.org`) this \
                          command can realistically exit with, such as \
                          `input.dialect-unsupported` or `selection.no-match`. A superset \
                          gathered from the command's own argument shape rather than a \

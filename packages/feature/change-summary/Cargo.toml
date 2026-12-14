@@ -1,7 +1,7 @@
 [package]
 name = "paredit-feature-change-summary"
 description = "Describing what an edit changed, in prose a pull request can use"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

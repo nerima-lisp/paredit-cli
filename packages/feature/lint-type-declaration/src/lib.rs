@@ -1,4 +1,4 @@
-#![doc = include_str!("../README.md")]
+#![doc = include_str!("../README.org")]
 
 pub mod declaim_inside_body;
 pub mod declare_not_at_head_of_body;

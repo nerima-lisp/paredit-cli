@@ -1,4 +1,4 @@
-#![doc = include_str!("../README.md")]
+#![doc = include_str!("../README.org")]
 
 pub mod asdf_perform_without_call_next_method;
 pub mod asdf_self_referential_depends_on;

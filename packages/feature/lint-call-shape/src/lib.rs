@@ -1,4 +1,4 @@
-#![doc = include_str!("../README.md")]
+#![doc = include_str!("../README.org")]
 
 pub mod deeply_nested_anonymous_lambda;
 pub mod nested_function_parameter_shadows_enclosing_parameter;

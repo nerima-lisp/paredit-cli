@@ -1,7 +1,7 @@
 //! `--explain-error`: the `doc_url` section body, expanded inline.
 //!
 //! FR-001. Runs through the real binary because the thing being checked is
-//! the wiring — the flag reaching `report_failure` and the embedded markdown
+//! the wiring — the flag reaching `report_failure` and the embedded Org document
 //! actually being sliced correctly — not the extraction logic itself, which
 //! `packages/core/cli/src/diagnosis.rs` already covers as unit tests.
 
@@ -53,7 +53,7 @@ fn the_flag_adds_the_sections_prose_to_the_json_envelope() {
     let explanation = report["error"]["explanation"]
         .as_str()
         .expect("explanation");
-    // Exact text of `docs/src/reference/errors.md`'s
+    // Exact text of `docs/src/reference/errors.org`'s
     // `selection.path-not-reachable` section — this assertion breaks, on
     // purpose, if that prose and this flag's output ever drift apart.
     assert!(

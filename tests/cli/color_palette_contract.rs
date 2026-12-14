@@ -1,4 +1,4 @@
-//! docs/src/project/feature-candidates.md section L2: the terminal palette is
+//! docs/src/project/feature-candidates.org section L2: the terminal palette is
 //! a fixed, reviewed set rather than whatever a renderer happened to reach
 //! for.
 //!
@@ -18,7 +18,7 @@ use std::collections::BTreeSet;
 use std::fs;
 
 const COLOR_SOURCE: &str = "packages/core/cli/src/color.rs";
-const PALETTE_DOC: &str = "docs/src/reference/color-palette.md";
+const PALETTE_DOC: &str = "docs/src/reference/color-palette.org";
 
 /// SGR code, the `Painter` method that emits it, and the ANSI name the doc
 /// page uses for it.
@@ -139,11 +139,11 @@ fn the_palette_page_documents_every_approved_code() {
 
     for (code, method, name) in APPROVED {
         assert!(
-            doc.contains(&format!("`{code}`")),
+            doc.contains(&format!("={code}=")),
             "{PALETTE_DOC} does not document SGR code `{code}`"
         );
         assert!(
-            doc.contains(&format!("`Painter::{method}`")),
+            doc.contains(&format!("=Painter::{method}=")),
             "{PALETTE_DOC} does not name `Painter::{method}` as the emitter of `{code}`"
         );
         assert!(
@@ -166,10 +166,10 @@ fn the_palette_page_documents_every_approved_code() {
 
 #[test]
 fn the_palette_page_is_navigable() {
-    let nav = fs::read_to_string("docs/mkdocs.yml").expect("read docs/mkdocs.yml");
+    let nav = fs::read_to_string("docs/orgsite.org").expect("read docs/orgsite.org");
     assert!(
-        nav.contains("reference/color-palette.md"),
-        "docs/mkdocs.yml must list reference/color-palette.md in `nav`; \
-         an unlisted page fails the --strict build"
+        nav.contains("file:src/reference/color-palette.org"),
+        "docs/orgsite.org must list reference/color-palette.org in its nav; \
+         an unlisted page fails the orgsite build"
     );
 }

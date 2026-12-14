@@ -1,0 +1,25 @@
+#+TITLE: paredit-cli
+#+DESCRIPTION: Structure-editing CLI for safe S-expression refactoring, built for both people and AI coding agents.
+#+SITE_URL: https://nerima-lisp.github.io/paredit-cli/
+#+REPO_URL: https://github.com/nerima-lisp/paredit-cli
+
+- [[file:src/index.org][Home]]
+- [[file:src/getting-started.org][Getting Started]]
+- Guide
+  - [[file:src/guide/workflows.org][Refactor Workflow]]
+  - [[file:src/guide/safety.org][Safety Reference]]
+  - [[file:src/guide/agents.org][Agent Interface]]
+  - [[file:src/guide/integrations.org][Integrations]]
+- Reference
+  - [[file:src/reference/api.org][API]]
+  - [[file:src/reference/selectors.org][Selecting Forms]]
+  - [[file:src/reference/workspace-inputs.org][Choosing Files]]
+  - [[file:src/reference/configuration.org][Configuration]]
+  - [[file:src/reference/color-palette.org][Terminal Color]]
+  - [[file:src/reference/errors.org][Error Codes]]
+  - [[file:src/reference/architecture.org][Architecture]]
+  - [[file:src/reference/benchmarks.org][Benchmarks]]
+  - [[file:src/reference/compatibility.org][Compatibility]]
+- Project
+  - [[file:src/project/development.org][Development]]
+  - [[file:src/project/feature-candidates.org][Feature Candidates]]

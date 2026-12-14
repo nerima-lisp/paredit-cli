@@ -1,4 +1,4 @@
-#![doc = include_str!("../README.md")]
+#![doc = include_str!("../README.org")]
 
 pub mod class_allocated_slot_with_initarg;
 pub mod defgeneric_method_option_incongruent;

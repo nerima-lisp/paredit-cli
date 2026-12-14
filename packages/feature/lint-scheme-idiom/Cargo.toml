@@ -1,7 +1,7 @@
 [package]
 name = "paredit-feature-lint-scheme-idiom"
 description = "Lint rules for Scheme and Racket idiom, scoped to the R7RS and Racket semantics Common Lisp rules cannot express"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

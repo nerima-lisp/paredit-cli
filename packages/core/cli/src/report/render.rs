@@ -259,7 +259,7 @@ fn clip_to_width(line: &str, width: usize) -> String {
 /// its own `clip()`, and already depends on this crate for
 /// `paredit_core_cli::terminal::width`. Fixing that sibling is out of scope
 /// here — `paredit tui`'s accessibility is tracked separately as H7 in
-/// `docs/src/project/feature-candidates.md` — but there is no reason to make
+/// `docs/src/project/feature-candidates.org` — but there is no reason to make
 /// the fix unreachable for whoever picks that up.
 #[must_use]
 pub fn display_width(s: &str) -> usize {

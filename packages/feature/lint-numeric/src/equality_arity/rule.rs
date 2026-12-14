@@ -45,7 +45,7 @@ use paredit_core_syntax::sexpr::ExpressionView;
 /// blocks builds on correct programs.
 ///
 /// So the finding stays — a real `(eq x)` is still worth saying — but it stops
-/// being a gate. See `packages/feature/lint-numeric/README.md` if this is ever
+/// being a gate. See `packages/feature/lint-numeric/README.org` if this is ever
 /// revisited with a macroexpander behind it, which is what would actually
 /// settle which argument positions are evaluated.
 pub const META: RuleMeta = RuleMeta::new(

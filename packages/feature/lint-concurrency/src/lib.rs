@@ -1,4 +1,4 @@
-#![doc = include_str!("../README.md")]
+#![doc = include_str!("../README.org")]
 
 pub mod atom_swap_with_side_effect;
 pub mod dynamic_var_bound_across_thread_boundary;

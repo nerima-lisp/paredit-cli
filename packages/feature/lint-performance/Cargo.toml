@@ -1,7 +1,7 @@
 [package]
 name = "paredit-feature-lint-performance"
 description = "Lint rules for asymptotically avoidable work and avoidable consing"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

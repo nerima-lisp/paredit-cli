@@ -8,17 +8,17 @@ fn readme_commands_match_top_level_help() {
 
     assert_eq!(
         readme_commands, help_commands,
-        "README ## Commands block drifted from `paredit --help`"
+        "README Commands block drifted from `paredit --help`"
     );
 }
 
 fn readme_command_set() -> BTreeSet<String> {
-    let readme = std::fs::read_to_string("README.md").expect("read README");
-    let marker = "## Commands\n\n```sh\n";
+    let readme = std::fs::read_to_string("README.org").expect("read README");
+    let marker = "* Commands\n\n#+begin_src sh\n";
     let commands_start = readme.find(marker).expect("README commands section") + marker.len();
     let commands_end = readme[commands_start..]
-        .find("\n```")
-        .expect("README commands code fence");
+        .find("\n#+end_src")
+        .expect("README commands source block");
     let commands_block = &readme[commands_start..commands_start + commands_end];
 
     commands_block

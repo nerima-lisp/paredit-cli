@@ -1,7 +1,7 @@
 [package]
 name = "paredit-feature-query"
 description = "The query namespace: workspace-wide pattern search, tallies, and structural search-and-replace"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

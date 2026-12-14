@@ -1,7 +1,7 @@
 [package]
 name = "paredit-feature-function-parameter"
 description = "Adding, removing, reordering and swapping function parameters, with call-site updates"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

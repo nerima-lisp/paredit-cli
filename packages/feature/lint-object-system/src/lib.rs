@@ -1,4 +1,4 @@
-#![doc = include_str!("../README.md")]
+#![doc = include_str!("../README.org")]
 
 pub mod around_method_missing_call_next_method;
 pub mod defclass_required_slot_no_initform_or_initarg;

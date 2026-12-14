@@ -1,4 +1,4 @@
-#![doc = include_str!("../README.md")]
+#![doc = include_str!("../README.org")]
 
 // The composition root. Command implementations live in the core and feature
 // packages; this crate exposes only the remaining top-level modules.

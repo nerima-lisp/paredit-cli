@@ -703,7 +703,7 @@ pub fn html(flat: &Flattened) -> String {
 /// (vermillion `#D55E00` / blue `#0072B2`) rather than red/green: the
 /// `gate`/`code`/`passed`/`failed` text around them always prints regardless
 /// of color, but a plain red/green pair is still hard to tell apart under
-/// deuteranopia/protanopia. See docs/src/reference/color-palette.md.
+/// deuteranopia/protanopia. See docs/src/reference/color-palette.org.
 const HTML_STYLE: &str = "\
 body{font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;margin:2rem;color:#111}\
 h1{font-size:1.2rem}h2{font-size:1rem;margin-top:2rem}\

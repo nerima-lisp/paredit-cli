@@ -1,4 +1,4 @@
-#![doc = include_str!("../README.md")]
+#![doc = include_str!("../README.org")]
 
 pub mod corpus;
 pub mod defstruct_boa_aux_uninitialized_slot;

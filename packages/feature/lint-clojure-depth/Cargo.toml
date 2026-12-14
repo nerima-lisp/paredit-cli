@@ -1,7 +1,7 @@
 [package]
 name = "paredit-feature-lint-clojure-depth"
 description = "Lint rules for Clojure depth: core.async go-block discipline, contains? on a non-associative collection, and reference-type operator crossover"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

@@ -129,7 +129,7 @@ def scaffold(name: str, slices: list[str], description: str, deps: list[str]) ->
         )
         print(f"  {slice_:34s} {'+'.join(layers)}")
 
-    lib = '#![doc = include_str!("../README.md")]\n\n'
+    lib = '#![doc = include_str!("../README.org")]\n\n'
     lib += "".join(f"pub mod {s};\n" for s in sorted(slices))
     if with_cli:
         lib += ("\n// The contract with the composition root (section 4.2): each slice that\n"
@@ -150,7 +150,7 @@ def scaffold(name: str, slices: list[str], description: str, deps: list[str]) ->
     (pkg / "Cargo.toml").write_text(f'''[package]
 name = "paredit-feature-{name}"
 description = "{description}"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true
@@ -174,7 +174,7 @@ proptest.workspace = true
 workspace = true
 ''')
     print(f"\n  {len(slices)} slices, {len(with_cli)} with a subcommand")
-    print(f"  WRITE packages/feature/{name}/README.md by hand (section 3.3's six sections),")
+    print(f"  WRITE packages/feature/{name}/README.org by hand (section 3.3's six sections),")
     print("  labelling fenced blocks `text` or `rust,ignore`.")
     return 0
 

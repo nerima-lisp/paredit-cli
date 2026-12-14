@@ -1,7 +1,7 @@
 [package]
 name = "paredit-feature-similarity"
 description = "Similarity and duplicate reporting over workspace forms"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

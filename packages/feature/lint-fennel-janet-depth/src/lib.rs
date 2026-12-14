@@ -1,4 +1,4 @@
-#![doc = include_str!("../README.md")]
+#![doc = include_str!("../README.org")]
 
 pub mod fennel_bad_unpack;
 pub mod fennel_nested_associative_operator;

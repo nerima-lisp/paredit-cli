@@ -1,7 +1,7 @@
 [package]
 name = "paredit-core-lint-engine"
 description = "The lint rule contract and the single pass that runs a rule set"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

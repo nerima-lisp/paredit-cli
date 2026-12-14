@@ -1,4 +1,4 @@
-#![doc = include_str!("../README.md")]
+#![doc = include_str!("../README.org")]
 
 pub mod autoload_cookie_without_form;
 pub mod condition_case_without_handler;

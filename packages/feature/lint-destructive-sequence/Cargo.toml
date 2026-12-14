@@ -1,7 +1,7 @@
 [package]
 name = "paredit-feature-lint-destructive-sequence"
 description = "Lint rules for Common Lisp destructive sequence functions whose return value is discarded"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

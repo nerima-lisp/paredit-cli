@@ -1,4 +1,4 @@
-//! docs/src/project/feature-candidates.md section L2: the HTML report's
+//! docs/src/project/feature-candidates.org section L2: the HTML report's
 //! `.gate.fail`/`.gate.pass` pair must not be a plain red/green distinction.
 //!
 //! `--output html` is a separate rendering surface from the terminal palette
@@ -16,7 +16,7 @@
 use std::fs;
 
 const INTEROP_SOURCE: &str = "packages/core/cli/src/report/interop.rs";
-const PALETTE_DOC: &str = "docs/src/reference/color-palette.md";
+const PALETTE_DOC: &str = "docs/src/reference/color-palette.org";
 
 const GATE_FAIL_HEX: &str = "#D55E00";
 const GATE_PASS_HEX: &str = "#0072B2";
@@ -81,7 +81,7 @@ fn the_palette_page_documents_the_html_gate_colors() {
 
     for hex in [GATE_FAIL_HEX, GATE_PASS_HEX] {
         assert!(
-            doc.contains(&format!("`{hex}`")),
+            doc.contains(&format!("={hex}=")),
             "{PALETTE_DOC} does not document the HTML gate color `{hex}`"
         );
     }

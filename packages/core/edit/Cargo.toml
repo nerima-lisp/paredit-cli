@@ -1,7 +1,7 @@
 [package]
 name = "paredit-core-edit"
 description = "Refactor plans, previews, mutation safety, and binding-form edits"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

@@ -140,7 +140,7 @@ fn capabilities_documents_edit_write_flag_and_enum_values() {
 fn command_reference_documents_every_leaf_command() {
     let report = capabilities_json();
     let reference =
-        fs::read_to_string("docs/src/reference/api.md").expect("read docs/src/reference/api.md");
+        fs::read_to_string("docs/src/reference/api.org").expect("read docs/src/reference/api.org");
 
     let mut missing = Vec::new();
     for namespace in report["commands"].as_array().expect("commands") {
@@ -149,7 +149,7 @@ fn command_reference_documents_every_leaf_command() {
         };
         for command in subcommands {
             let name = command["name"].as_str().expect("command name");
-            if !reference.contains(&format!("`{name}`")) {
+            if !reference.contains(&format!("={name}=")) {
                 missing.push(format!(
                     "{} {name}",
                     namespace["name"].as_str().expect("namespace name")
@@ -160,7 +160,7 @@ fn command_reference_documents_every_leaf_command() {
 
     assert!(
         missing.is_empty(),
-        "docs/src/reference/api.md is missing commands that exist in the CLI:\n{}",
+        "docs/src/reference/api.org is missing commands that exist in the CLI:\n{}",
         missing.join("\n")
     );
 }

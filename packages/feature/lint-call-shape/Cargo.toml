@@ -1,7 +1,7 @@
 [package]
 name = "paredit-feature-lint-call-shape"
 description = "Lint rules for call and definition shape: nesting, parameter counts, and stringly-typed dispatch"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

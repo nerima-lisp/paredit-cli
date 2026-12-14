@@ -28,7 +28,7 @@
 //! tool never evaluates what it inspects, and a schema language that *could*
 //! run arbitrary code would break that invariant at exactly the point a
 //! caller is most likely to hand it something untrusted (see
-//! `docs/src/guide/safety.md`).
+//! `docs/src/guide/safety.org`).
 //!
 //! `:matches`'s pattern is a small hand-rolled glob (`*` = any run of
 //! characters, `?` = one character, everything else literal), not a regular

@@ -1,4 +1,4 @@
-#![doc = include_str!("../README.md")]
+#![doc = include_str!("../README.org")]
 
 pub mod case_key_eql_pitfall;
 pub mod case_nil_key;

@@ -1,7 +1,7 @@
 [package]
 name = "paredit-feature-lint-convention"
 description = "Lint rules for naming conventions, docstrings, declarations and CLOS definitions"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

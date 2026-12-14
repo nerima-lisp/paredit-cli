@@ -20,7 +20,7 @@
 //!
 //! Read the results as a ratio between the arms of one run, never as absolute
 //! numbers: see the header of `scripts/bench-compare.sh` for why, and
-//! `docs/src/reference/benchmarks.md` for how the gate reports them.
+//! `docs/src/reference/benchmarks.org` for how the gate reports them.
 
 use std::fs;
 use std::hint::black_box;

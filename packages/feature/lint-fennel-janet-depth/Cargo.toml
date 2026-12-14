@@ -1,7 +1,7 @@
 [package]
 name = "paredit-feature-lint-fennel-janet-depth"
 description = "Depth pass for Fennel and Janet: rules transcribed from fennel-ls, Fennel's linter plugin, and Janet's own compiler lints"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

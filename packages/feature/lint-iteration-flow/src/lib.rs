@@ -1,4 +1,4 @@
-#![doc = include_str!("../README.md")]
+#![doc = include_str!("../README.org")]
 
 pub mod dolist_result_form_references_loop_variable;
 pub mod dotimes_bound_mutation_has_no_effect;

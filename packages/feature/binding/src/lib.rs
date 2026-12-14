@@ -1,4 +1,4 @@
-#![doc = include_str!("../README.md")]
+#![doc = include_str!("../README.org")]
 
 pub mod convert_flet_to_labels;
 pub mod convert_labels_to_flet;

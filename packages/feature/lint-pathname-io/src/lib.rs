@@ -1,4 +1,4 @@
-#![doc = include_str!("../README.md")]
+#![doc = include_str!("../README.org")]
 
 pub mod directory_without_wild_component;
 pub mod output_stream_without_if_exists;

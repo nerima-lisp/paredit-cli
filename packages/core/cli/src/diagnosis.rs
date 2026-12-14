@@ -299,7 +299,7 @@ impl ErrorCode {
     ///
     /// Built from the label rather than a second table, so a code and its
     /// anchor cannot drift from each other — `tests/cli/errors_doc.rs` checks
-    /// that the anchor this produces actually exists in `docs/src/reference/errors.md`.
+    /// that the anchor this produces actually exists in `docs/src/reference/errors.org`.
     #[must_use]
     pub fn doc_url(self) -> String {
         format!(
@@ -308,7 +308,7 @@ impl ErrorCode {
         )
     }
 
-    /// The body of this code's own section in `docs/src/reference/errors.md`
+    /// The body of this code's own section in `docs/src/reference/errors.org`
     /// — what `--explain-error` prints, and what `doc_url` links to.
     ///
     /// `None` only if the anchor is missing, which
@@ -317,7 +317,7 @@ impl ErrorCode {
     /// unwrap it, since printing an explanation is always optional.
     #[must_use]
     pub fn explanation(self) -> Option<&'static str> {
-        explanation_section(errors_markdown(), self.label())
+        explanation_section(errors_document(), self.label())
     }
 
     /// Every code, so a contract test can check the table is total and the
@@ -376,29 +376,40 @@ impl fmt::Display for ErrorCode {
     }
 }
 
-/// The embedded copy of `docs/src/reference/errors.md`.
+/// The embedded copy of `docs/src/reference/errors.org`.
 ///
 /// One `include_str!` call site, used both by [`ErrorCode::explanation`] at
 /// run time and by `every_error_code_has_a_documented_anchor` in the test
 /// below — so `--explain-error` and the contract test that guarantees its
 /// anchors exist read literally the same bytes, embedded in the binary at
 /// compile time rather than fetched over the network.
-const fn errors_markdown() -> &'static str {
-    include_str!("../../../../docs/src/reference/errors.md")
+const fn errors_document() -> &'static str {
+    include_str!("../../../../docs/src/reference/errors.org")
 }
 
-/// The body of `label`'s own `### \`label\` { #label }` section: everything
-/// up to the next `##`-or-deeper heading, or the end of the file.
+/// The body of `label`'s own `** =label=` section: everything up to the next
+/// heading, or the end of the file, with the properties drawer skipped.
 ///
 /// `None` when the anchor itself is not in `doc`, which for a code in
 /// [`ErrorCode::ALL`] the contract test below already refuses to allow.
 fn explanation_section<'a>(doc: &'a str, label: &str) -> Option<&'a str> {
-    let heading = format!("### `{label}` {{ #{label} }}");
+    let heading = format!("** ={label}=\n:PROPERTIES:\n:CUSTOM_ID: {label}\n:END:\n");
     let start = doc.find(&heading)?;
-    let body_start = start + heading.len();
-    let body = &doc[body_start..];
-    let body_end = body.find("\n##").unwrap_or(body.len());
+    let body = &doc[start + heading.len()..];
+    let body_end = next_heading_offset(body);
     Some(body[..body_end].trim())
+}
+
+/// The byte offset of the next Org heading line in `text`, if any.
+fn next_heading_offset(text: &str) -> usize {
+    let mut offset = 0;
+    for line in text.split_inclusive('\n') {
+        if line.starts_with('*') && line.trim_start_matches('*').starts_with(' ') {
+            return offset;
+        }
+        offset += line.len();
+    }
+    text.len()
 }
 
 /// One thing that would plausibly get past this failure.
@@ -1457,19 +1468,19 @@ mod tests {
         assert_eq!(render_caret("é", 1), None);
     }
 
-    /// `doc_url` promises an anchor exists at `docs/src/reference/errors.md`. Checked
+    /// `doc_url` promises an anchor exists at `docs/src/reference/errors.org`. Checked
     /// against the file itself — via `include_str!`, so this runs regardless
     /// of the test binary's working directory — rather than trusted, so a
     /// code added without its documentation section fails here instead of
     /// producing a dead link.
     #[test]
     fn every_error_code_has_a_documented_anchor() {
-        let doc = errors_markdown();
+        let doc = errors_document();
         for code in ErrorCode::ALL {
-            let anchor = format!("{{ #{} }}", code.label());
+            let anchor = format!(":CUSTOM_ID: {}", code.label());
             assert!(
                 doc.contains(&anchor),
-                "docs/src/reference/errors.md is missing an anchor for {}: expected `{anchor}`",
+                "docs/src/reference/errors.org is missing an anchor for {}: expected `{anchor}`",
                 code.label()
             );
         }
@@ -1491,7 +1502,7 @@ mod tests {
             let body = explanation.unwrap();
             assert!(!body.is_empty(), "{}: empty explanation", code.label());
             assert!(
-                !body.contains("\n##"),
+                !body.lines().any(|line| line.starts_with('*')),
                 "{}: explanation ran past its section boundary",
                 code.label()
             );
@@ -1503,30 +1514,31 @@ mod tests {
         assert_eq!(
             ErrorCode::SelectionAmbiguous.explanation(),
             Some(
-                "A selector matched more than one form, and the command needs exactly one.\n\
-                 Pass `--all` to act on every match, or narrow the selector."
+                "A selector matched more than one form, and the command needs exactly one. \
+                 Pass =--all= to act on every match, or narrow the selector."
             )
         );
     }
 
     #[test]
     fn a_section_stops_before_the_next_top_level_heading() {
-        // `input.dialect-unsupported` is the last code before a `## Refusal`
-        // heading, so this exercises the `##` boundary as well as `###`.
+        // `input.dialect-unsupported` is the last code before a `* Refusal`
+        // heading, so this exercises the section boundary.
         let explanation = ErrorCode::InputDialectUnsupported.explanation().unwrap();
-        assert!(!explanation.contains("## Refusal"));
+        assert!(!explanation.contains("* Refusal"));
         assert!(explanation.contains("no selection in it will help"));
     }
 
     /// `explanation_section` itself, not `ErrorCode::explanation`: every real
-    /// `ErrorCode` has an anchor in `errors.md` (`every_code_has_a_unique_label`
+    /// `ErrorCode` has an anchor in `errors.org` (`every_code_has_a_unique_label`
     /// and `every_error_code_has_a_nonempty_explanation` above make sure of
     /// that), so the "label not found" branch is unreachable through any real
     /// code today. It is still part of the function's contract, so it gets
     /// its own direct test rather than staying an untested `?`.
     #[test]
     fn explanation_section_returns_none_when_the_label_has_no_heading() {
-        let doc = "### `input.not-utf8` { #input.not-utf8 }\nsome body\n";
+        let doc =
+            "** =input.not-utf8=\n:PROPERTIES:\n:CUSTOM_ID: input.not-utf8\n:END:\nsome body\n";
         assert_eq!(explanation_section(doc, "no.such.label"), None);
     }
 }

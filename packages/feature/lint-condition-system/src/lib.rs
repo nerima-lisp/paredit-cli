@@ -1,4 +1,4 @@
-#![doc = include_str!("../README.md")]
+#![doc = include_str!("../README.org")]
 
 pub mod cerror_missing_continue_format;
 pub mod define_condition_empty_superclass_list;

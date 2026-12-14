@@ -1,7 +1,7 @@
 [package]
 name = "paredit-feature-lint-repl-debug"
 description = "Lint rules for leftover REPL-debugging artifacts left in committed source"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

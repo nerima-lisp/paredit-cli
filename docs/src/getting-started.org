@@ -1,0 +1,97 @@
+#+TITLE: Getting Started
+=paredit= ships as a single binary. Nix is the primary distribution channel; Cargo works anywhere a Rust toolchain is available.
+
+* Run without installing (Nix)
+#+begin_src sh
+nix run github:nerima-lisp/paredit-cli -- inspect check --file source.lisp
+#+end_src
+
+The companion lint and format gates are exposed as flake apps:
+
+#+begin_src sh
+nix run github:nerima-lisp/paredit-cli#lint -- .
+nix run github:nerima-lisp/paredit-cli#format -- --check .
+#+end_src
+
+* Install into a Nix profile
+#+begin_src sh
+nix profile install github:nerima-lisp/paredit-cli
+#+end_src
+
+Prebuilt binaries are published to the public [[https://takeokunn-paredit-cli.cachix.org][=takeokunn-paredit-cli=]] Cachix cache, so neither command has to compile the crate from source:
+
+#+begin_src sh
+cachix use takeokunn-paredit-cli
+#+end_src
+
+* Use as a flake input
+Add the flake and pick the packages or the overlay:
+
+#+begin_src nix
+{
+  inputs.paredit-cli.url = "github:nerima-lisp/paredit-cli";
+
+  outputs = { nixpkgs, paredit-cli, ... }: {
+    # Directly as a package:
+    #   paredit-cli.packages.${system}.default
+    # Or through the overlay, which provides pkgs.paredit-cli,
+    # pkgs.paredit-lint, pkgs.paredit-format, and pkgs.paredit-format-files:
+    #   nixpkgs.overlays = [ paredit-cli.overlays.default ];
+  };
+}
+#+end_src
+
+The flake also exports =lib.${system}.mkLintCheck=, =mkFormatCheck=, and =treefmtFormatter= for wiring structural checks into another project's =nix flake check= — see [[file:guide/integrations.org][Integrations]].
+
+* Install with Cargo
+#+begin_src sh
+cargo install --git https://github.com/nerima-lisp/paredit-cli --locked
+#+end_src
+
+The minimum supported Rust version is =1.85= (edition 2024).
+
+* Pin automation
+The examples above follow the latest default branch. For CI, production automation, or a reproducible developer environment, pin a release tag:
+
+#+begin_src sh
+nix run github:nerima-lisp/paredit-cli/v1.7.5 -- --help
+nix profile install github:nerima-lisp/paredit-cli/v1.7.5
+cargo install --git https://github.com/nerima-lisp/paredit-cli --tag v1.7.5 --locked
+#+end_src
+
+A tag is the release artifact — the crate is not published to a package registry. For the strongest guarantee, pin an immutable commit instead and replace =<commit>= with a full commit SHA that you have reviewed:
+
+#+begin_src sh
+nix run github:nerima-lisp/paredit-cli/<commit> -- --help
+nix profile install github:nerima-lisp/paredit-cli/<commit>
+cargo install --git https://github.com/nerima-lisp/paredit-cli --rev <commit> --locked
+#+end_src
+
+When upgrading a pin, inspect the release notes and compare the machine-readable command catalog before accepting the new revision:
+
+#+begin_src sh
+paredit inspect capabilities --output json
+#+end_src
+
+* Verify
+#+begin_src sh
+paredit --help
+paredit inspect --help
+#+end_src
+
+* Run one task
+Check a file's structure, format it, and rename a symbol across it:
+
+#+begin_src sh
+paredit inspect check --file source.lisp
+paredit edit format --file source.lisp
+paredit refactor rename-symbol --file source.lisp --from old-name --to new-name
+#+end_src
+
+=inspect= is read-only. =edit= writes to stdout by default — add =--diff= for a unified diff, or =--write= to update the file in place. =refactor= is the planned, previewable path for semantic changes; see the [[file:guide/workflows.org][refactor workflow]].
+
+* Next steps
+- [[file:reference/api.org][Command Model]] for the full subcommand surface.
+- [[file:reference/selectors.org][Selecting Forms]] for tree paths and byte offsets.
+- [[file:guide/agents.org][Agent Interface]] for exit codes, JSON output, and =paredit inspect capabilities=.
+- [[file:project/development.org][Development]] for the contributor loop.

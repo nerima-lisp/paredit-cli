@@ -144,7 +144,7 @@ struct Cli {
     #[arg(long, global = true)]
     plain_language: bool,
     /// On a failure, print the full explanation from this error code's own
-    /// `docs/src/reference/errors.md` section — the same text `doc_url`
+    /// `docs/src/reference/errors.org` section — the same text `doc_url`
     /// links to — inline, with no network access. Named `--explain-error`
     /// rather than `--explain` because `inspect lint --explain <RULE>` and
     /// `migrate explain` already claim that spelling for unrelated things.

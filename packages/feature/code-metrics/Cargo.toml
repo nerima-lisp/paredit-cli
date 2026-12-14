@@ -1,7 +1,7 @@
 [package]
 name = "paredit-feature-code-metrics"
 description = "Quality metrics over a whole tree: docstrings, task comments, line shape, indentation convention, duplication ratio, package cohesion, change hotspots, and the debt score that aggregates them"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

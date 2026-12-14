@@ -4,8 +4,8 @@ result-*
 .DS_Store
 .direnv/
 .serena/
-# MkDocs local build output (docs/mkdocs.yml sets site_dir: ../site)
+# Local static-site output; never a build input.
 /site/
-# Stale mdBook output from the pre-MkDocs layout; never a build input.
+# Stale book output from an earlier documentation layout; never a build input.
 /docs/book/
 .worktrees/

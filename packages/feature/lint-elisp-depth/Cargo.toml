@@ -1,7 +1,7 @@
 [package]
 name = "paredit-feature-lint-elisp-depth"
 description = "Emacs Lisp lint rules for the runtime surface: process filters, buffer narrowing, timers and text-property writes"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

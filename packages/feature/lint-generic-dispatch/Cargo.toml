@@ -1,7 +1,7 @@
 [package]
 name = "paredit-feature-lint-generic-dispatch"
 description = "Lint rules for the CLOS generic-function dispatch protocol"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

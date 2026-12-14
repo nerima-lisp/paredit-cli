@@ -10,8 +10,8 @@ fn manifest_version() -> String {
 }
 
 fn releases_guide() -> String {
-    fs::read_to_string("docs/src/reference/compatibility.md")
-        .expect("read docs/src/reference/compatibility.md")
+    fs::read_to_string("docs/src/reference/compatibility.org")
+        .expect("read docs/src/reference/compatibility.org")
 }
 
 fn release_workflow() -> String {
@@ -32,15 +32,15 @@ fn compatibility_guide_covers_the_released_major_series() {
 
     assert!(
         guide.contains("Semantic Versioning"),
-        "docs/src/reference/compatibility.md must declare that the project follows Semantic Versioning"
+        "docs/src/reference/compatibility.org must declare that the project follows Semantic Versioning"
     );
     assert!(
-        guide.contains(&format!("`{major}.x`")),
-        "docs/src/reference/compatibility.md must state the guarantees for the released `{major}.x` series"
+        guide.contains(&format!("={major}.x=")),
+        "docs/src/reference/compatibility.org must state the guarantees for the released `{major}.x` series"
     );
     assert!(
         major.parse::<u32>().expect("major version is numeric") >= 1,
-        "the stability guarantees in docs/src/reference/compatibility.md require a 1.0.0 or later release"
+        "the stability guarantees in docs/src/reference/compatibility.org require a 1.0.0 or later release"
     );
 }
 
@@ -56,32 +56,32 @@ fn compatibility_guide_enumerates_every_stable_surface() {
     // halves are checked separately.
     let (stable, unstable) = guide
         .split_once("Not stable —")
-        .expect("docs/src/reference/compatibility.md must keep its stable/not-stable split");
+        .expect("docs/src/reference/compatibility.org must keep its stable/not-stable split");
 
     for surface in [
-        "**Command paths.**",
-        "**Flags.**",
-        "**Exit codes.**",
-        "**JSON reports.**",
-        "**The Nix interface**",
+        "*Command paths.*",
+        "*Flags.*",
+        "*Exit codes.*",
+        "*JSON reports.*",
+        "*The Nix interface*",
     ] {
         assert!(
             stable.contains(surface),
-            "docs/src/reference/compatibility.md must keep the stable surface documented: {surface}"
+            "docs/src/reference/compatibility.org must keep the stable surface documented: {surface}"
         );
     }
 
     for surface in [
-        "**Human-readable text output.**",
-        "**Diagnostic and error message text**",
-        "**Everything below the crate root**",
+        "*Human-readable text output.*",
+        "*Diagnostic and error message text*",
+        "*Everything below the crate root*",
         // Not stable since 1.2.0: the crate is `publish = false` and the CLI is
         // the supported interface, so the library is free to change shape.
-        "**The Rust library API**",
+        "*The Rust library API*",
     ] {
         assert!(
             unstable.contains(surface),
-            "docs/src/reference/compatibility.md must keep the explicitly unstable surface documented: {surface}"
+            "docs/src/reference/compatibility.org must keep the explicitly unstable surface documented: {surface}"
         );
     }
 }
@@ -104,12 +104,13 @@ fn documented_schema_version_matches_the_emitted_reports() {
         .as_u64()
         .expect("capabilities reports a numeric schema_version");
 
-    let documented = format!("(currently `{schema_version}`)");
+    let documented = format!("(currently ={schema_version}=)");
     for (path, text) in [
-        ("docs/src/reference/compatibility.md", releases_guide()),
+        ("docs/src/reference/compatibility.org", releases_guide()),
         (
-            "docs/src/guide/agents.md",
-            fs::read_to_string("docs/src/guide/agents.md").expect("read docs/src/guide/agents.md"),
+            "docs/src/guide/agents.org",
+            fs::read_to_string("docs/src/guide/agents.org")
+                .expect("read docs/src/guide/agents.org"),
         ),
     ] {
         assert!(
@@ -124,24 +125,24 @@ fn documented_schema_version_matches_the_emitted_reports() {
 #[test]
 fn release_checklist_and_compatibility_guide_reference_each_other() {
     let checklist =
-        fs::read_to_string("docs/notes/releasing.md").expect("read docs/notes/releasing.md");
+        fs::read_to_string("docs/notes/releasing.org").expect("read docs/notes/releasing.org");
 
     assert!(
-        checklist.contains("(../src/reference/compatibility.md)"),
-        "docs/notes/releasing.md must link the release and compatibility guide"
+        checklist.contains("../src/reference/compatibility.org"),
+        "docs/notes/releasing.org must link the release and compatibility guide"
     );
     assert!(
         checklist.contains("nix flake check"),
-        "docs/notes/releasing.md must run the verification gate before releasing"
+        "docs/notes/releasing.org must run the verification gate before releasing"
     );
     assert!(
         !checklist.contains("cargo publish") && !checklist.contains("crates.io"),
         "paredit-cli is released as a Git tag, not a registry package; \
-         docs/notes/releasing.md must not describe a registry publish"
+         docs/notes/releasing.org must not describe a registry publish"
     );
     assert!(
-        releases_guide().contains("docs/notes/releasing.md)"),
-        "docs/src/reference/compatibility.md must link the maintainer release checklist"
+        releases_guide().contains("docs/notes/releasing.org"),
+        "docs/src/reference/compatibility.org must link the maintainer release checklist"
     );
 }
 
@@ -189,11 +190,11 @@ fn release_workflow_creates_an_empty_draft_release() {
 #[test]
 fn release_checklist_describes_publishing_the_draft() {
     let guide =
-        fs::read_to_string("docs/notes/releasing.md").expect("read docs/notes/releasing.md");
+        fs::read_to_string("docs/notes/releasing.org").expect("read docs/notes/releasing.org");
 
     assert!(
         guide.contains("--draft=false"),
-        "docs/notes/releasing.md must tell the maintainer how to publish the \
+        "docs/notes/releasing.org must tell the maintainer how to publish the \
          draft release the workflow creates"
     );
 }

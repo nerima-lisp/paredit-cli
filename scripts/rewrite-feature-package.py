@@ -395,7 +395,7 @@ def rewrite(name: str, slices: list[str]) -> int:
 
     print("\n  Remaining manual steps:")
     print(f"    1. packages/feature/{name}/Cargo.toml  (needs `[lints] workspace = true`)")
-    print(f"    2. packages/feature/{name}/README.md   (section 3.3's six sections)")
+    print(f"    2. packages/feature/{name}/README.org   (section 3.3's six sections)")
     print(f"    3. src/lib.rs for the package, plus a mod.rs per slice")
     print(f"    4. each slice's cli publishes its Args type and run fn (section 4.2)")
     print(f"    5. root facade in src/{{domain,application/usecase,presentation}}, and the")

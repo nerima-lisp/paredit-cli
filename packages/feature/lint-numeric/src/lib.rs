@@ -1,4 +1,4 @@
-#![doc = include_str!("../README.md")]
+#![doc = include_str!("../README.org")]
 
 pub mod division_result_precision_loss;
 pub mod epsilon_less_float_loop_bound;

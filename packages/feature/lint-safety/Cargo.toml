@@ -1,7 +1,7 @@
 [package]
 name = "paredit-feature-lint-safety"
 description = "Lint rules for shared state, untrusted input, leaked resources and swallowed errors"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

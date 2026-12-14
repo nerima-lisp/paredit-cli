@@ -1,4 +1,4 @@
-#![doc = include_str!("../README.md")]
+#![doc = include_str!("../README.org")]
 
 pub mod contains_on_non_associative;
 pub mod go_block_blocking_channel_op;

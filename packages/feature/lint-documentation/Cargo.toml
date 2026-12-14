@@ -1,7 +1,7 @@
 [package]
 name = "paredit-feature-lint-documentation"
 description = "Lint rules for docstring and comment quality"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

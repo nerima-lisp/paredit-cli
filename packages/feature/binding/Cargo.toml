@@ -1,7 +1,7 @@
 [package]
 name = "paredit-feature-binding"
 description = "Reshaping let, let*, flet, labels and progn binding forms"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

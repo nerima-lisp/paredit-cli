@@ -70,19 +70,19 @@ fn every_workspace_package_documents_itself() {
             .unwrap_or_else(|| panic!("{} has no name", manifest_path.display()));
 
         assert!(
-            manifest.contains("readme = \"README.md\""),
-            "{} must declare readme = \"README.md\"",
+            manifest.contains("readme = \"README.org\""),
+            "{} must declare readme = \"README.org\"",
             manifest_path.display()
         );
 
-        let readme_path = member.join("README.md");
+        let readme_path = member.join("README.org");
         let readme = fs::read_to_string(&readme_path)
             .unwrap_or_else(|_| panic!("{} is missing", readme_path.display()));
 
         let heading = readme.lines().next().unwrap_or_default();
         assert_eq!(
             heading,
-            format!("# {name}"),
+            format!("#+TITLE: {name}"),
             "{}'s first heading must name the package",
             readme_path.display()
         );
@@ -90,7 +90,7 @@ fn every_workspace_package_documents_itself() {
         let lib_rs = member.join("src/lib.rs");
         let lib = fs::read_to_string(&lib_rs).expect("read member lib.rs");
         assert!(
-            lib.contains("#![doc = include_str!(\"../README.md\")]"),
+            lib.contains("#![doc = include_str!(\"../README.org\")]"),
             "{} must embed its README, so a stale one shows up in rustdoc",
             lib_rs.display()
         );

@@ -1,7 +1,7 @@
 [package]
 name = "paredit-feature-lint-compile-time"
 description = "Lint rules for the Common Lisp compile-time / load-time phase distinction"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

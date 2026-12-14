@@ -1,4 +1,4 @@
-#![doc = include_str!("../README.md")]
+#![doc = include_str!("../README.org")]
 
 pub mod apply_with_literal_collection;
 pub mod def_inside_function_body;

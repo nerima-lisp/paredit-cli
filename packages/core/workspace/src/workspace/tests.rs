@@ -27,7 +27,7 @@ fn discovery_skips_unknown_hidden_and_generated_paths_by_default() -> Result<()>
     fs::create_dir_all(root.join(".hidden"))?;
     fs::create_dir_all(root.join("target"))?;
     fs::write(root.join("main.lisp"), "(defun main () nil)")?;
-    fs::write(root.join("README.md"), "not lisp")?;
+    fs::write(root.join("README.org"), "not lisp")?;
     fs::write(
         root.join(".hidden").join("secret.lisp"),
         "(defun secret () nil)",
@@ -62,7 +62,7 @@ fn discovery_can_include_unknown_hidden_and_generated_paths() -> Result<()> {
     fs::create_dir_all(root.join(".hidden"))?;
     fs::create_dir_all(root.join("target"))?;
     fs::write(root.join("main.lisp"), "(defun main () nil)")?;
-    fs::write(root.join("README.md"), "not lisp")?;
+    fs::write(root.join("README.org"), "not lisp")?;
     fs::write(
         root.join(".hidden").join("secret.el"),
         "(defun secret () nil)",
@@ -86,7 +86,7 @@ fn discovery_can_include_unknown_hidden_and_generated_paths() -> Result<()> {
         discovery.files,
         vec![
             root.join(".hidden").join("secret.el"),
-            root.join("README.md"),
+            root.join("README.org"),
             root.join("main.lisp"),
             root.join("target").join("generated.scm"),
         ]

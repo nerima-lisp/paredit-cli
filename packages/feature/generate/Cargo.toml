@@ -1,7 +1,7 @@
 [package]
 name = "paredit-feature-generate"
 description = "Generators that produce new Common Lisp source from what the analyzer already knows: a defpackage from a file's definitions, an ASDF defsystem from a directory, test skeletons for untested definitions, CLOS accessors for bare slots, a defgeneric for an undeclared method group, and a docstring template for a definition"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

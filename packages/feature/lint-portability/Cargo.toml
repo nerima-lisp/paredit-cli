@@ -1,7 +1,7 @@
 [package]
 name = "paredit-feature-lint-portability"
 description = "Lint rules for implementation-specific and precision-dependent code"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

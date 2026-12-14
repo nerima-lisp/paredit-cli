@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn readme_installation_and_msrv_match_manifest_contract() {
-    let readme = fs::read_to_string("README.md").expect("read README");
+    let readme = fs::read_to_string("README.org").expect("read README");
     let manifest = fs::read_to_string("Cargo.toml").expect("read Cargo.toml");
 
     assert!(
@@ -22,7 +22,7 @@ fn readme_installation_and_msrv_match_manifest_contract() {
 
     assert!(
         readme.contains(&format!(
-            "The current minimum supported Rust version is `{rust_version}`."
+            "The current minimum supported Rust version is ={rust_version}=."
         )),
         "README MSRV text must match Cargo.toml rust-version"
     );

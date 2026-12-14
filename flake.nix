@@ -17,6 +17,15 @@
       url = "github:numtide/treefmt-nix";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    cl-nix-forge = {
+      url = "github:nerima-lisp/cl-nix-forge/v0.8.0";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.orgsite.follows = "orgsite";
+    };
+    orgsite = {
+      url = "github:nerima-lisp/orgsite/v0.1.0";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
@@ -26,6 +35,8 @@
       crane,
       rust-overlay,
       treefmt-nix,
+      cl-nix-forge,
+      orgsite,
     }:
     let
       inherit (nixpkgs) lib;
@@ -38,7 +49,7 @@
       # -- comes from this one list, so leaving aarch64-darwin out takes `nix
       # build` and `nix develop` off the development machine as well. That trade
       # was made on 2026-08-01 and reverted on 2026-08-02; aarch64-darwin carries
-      # no CI gate, which PACKAGE_STANDARD.md's "systems" section accepts
+      # no CI gate, which PACKAGE_STANDARD.org's "systems" section accepts
       # explicitly. aarch64-linux and x86_64-darwin are nobody's verification and
       # are not declared.
       systems = [
@@ -212,30 +223,18 @@
       mkParedit = pkgs: (mkCargoSet pkgs).package;
       mkParateditPrCheck = pkgs: (mkCargoSet pkgs).packagePrCheck;
 
-      mkDocs =
+      mkOrgsiteDocs =
         pkgs:
-        pkgs.stdenvNoCC.mkDerivation {
+        let
+          system = pkgs.stdenv.hostPlatform.system;
+        in
+        cl-nix-forge.lib.${system}.mkOrgsiteDocs {
+          root = ./docs;
+          orgsite = orgsite.packages.${system}.default;
           pname = "paredit-cli-docs";
           version = cargoToml.package.version;
-          src = lib.fileset.toSource {
-            root = ./docs;
-            fileset = lib.fileset.unions [
-              ./docs/mkdocs.yml
-              ./docs/src
-            ];
-          };
-          nativeBuildInputs = [ pkgs.python3Packages.mkdocs-material ];
-          # Build fully offline: Material for MkDocs bundles all of its assets,
-          # so no network access is required inside the Nix sandbox. --strict
-          # promotes broken links and unlisted pages to build failures.
-          buildPhase = ''
-            runHook preBuild
-            mkdocs build --strict --config-file mkdocs.yml --site-dir "$out"
-            runHook postBuild
-          '';
-          dontInstall = true;
           meta = {
-            description = "Rendered MkDocs (Material) documentation for paredit-cli";
+            description = "Rendered orgsite documentation for paredit-cli";
             homepage = cargoToml.package.homepage;
             license = lib.licenses.mit;
           };
@@ -521,7 +520,7 @@
     {
       packages = forAllSystems (pkgs: {
         default = mkParedit pkgs;
-        docs = mkDocs pkgs;
+        docs = mkOrgsiteDocs pkgs;
         lint = mkLint pkgs;
         format = mkFormat pkgs;
         format-files = mkFormatFiles pkgs;
@@ -590,7 +589,7 @@
             pkgs.cargo-audit
             pkgs.rustfmt
             pkgs.clippy
-            pkgs.python3Packages.mkdocs-material
+            orgsite.packages.${pkgs.stdenv.hostPlatform.system}.default
           ];
           shellHook = ''
             cat <<'USAGE_EOF'
@@ -609,7 +608,7 @@
 
             Build and run:
               nix build .#              # result/bin/paredit
-              nix build .#docs          # result/index.html (MkDocs Material site)
+              nix build .#docs          # result/index.html (orgsite documentation site)
               nix run .# -- inspect check --file source.lisp
               nix run .#lint -- .       # structural lint gate
               nix run .#format -- --check .

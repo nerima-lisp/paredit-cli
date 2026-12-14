@@ -1,7 +1,7 @@
 [package]
 name = "paredit-core-semantics"
 description = "Lexical scope, binding tables, and cross-file project resolution"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

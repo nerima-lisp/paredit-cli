@@ -1,7 +1,7 @@
 [package]
 name = "paredit-core-config"
 description = "Layered paredit.toml configuration with per-key file and line provenance"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

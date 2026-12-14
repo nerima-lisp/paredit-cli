@@ -1,4 +1,4 @@
-#![doc = include_str!("../README.md")]
+#![doc = include_str!("../README.org")]
 
 pub mod intern_dynamic_package_target;
 pub mod introspection_probe_unchecked;

@@ -1,7 +1,7 @@
 [package]
 name = "paredit-feature-data-report"
 description = "Schema-free structural sanity checks for S-expression data files: duplicate alist/plist keys, odd-length plists, and mismatched tuple arity"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

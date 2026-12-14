@@ -1,7 +1,7 @@
 [package]
 name = "paredit-core-workspace"
 description = "Workspace discovery and filesystem identity for source inputs"
-readme = "README.md"
+readme = "README.org"
 publish = false
 version.workspace = true
 edition.workspace = true

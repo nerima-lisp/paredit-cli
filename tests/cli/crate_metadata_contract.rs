@@ -8,7 +8,7 @@ fn cargo_manifest_keeps_public_crate_metadata_explicit() {
         "name = \"paredit-cli\"",
         "publish = false",
         "license = \"MIT\"",
-        "readme = \"README.md\"",
+        "readme = \"README.org\"",
         "repository = \"https://github.com/nerima-lisp/paredit-cli\"",
         "homepage = \"https://github.com/nerima-lisp/paredit-cli\"",
         "documentation = \"https://nerima-lisp.github.io/paredit-cli/\"",
@@ -105,15 +105,15 @@ fn every_workspace_member_inherits_the_shared_lints() {
 #[test]
 fn rustdoc_entrypoint_stays_aligned_with_readme_and_public_library_surface() {
     let lib_rs = fs::read_to_string("src/lib.rs").expect("read src/lib.rs");
-    let readme = fs::read_to_string("README.md").expect("read README.md");
+    let readme = fs::read_to_string("README.org").expect("read README.org");
 
     assert!(
         readme.contains("A typed Rust library API behind the CLI"),
         "contract only applies while README advertises a public Rust library API"
     );
     assert!(
-        lib_rs.contains("#![doc = include_str!(\"../README.md\")]"),
-        "src/lib.rs must use README.md as the crate-level rustdoc entrypoint"
+        lib_rs.contains("#![doc = include_str!(\"../README.org\")]"),
+        "src/lib.rs must use README.org as the crate-level rustdoc entrypoint"
     );
 
     let reexports: Vec<&str> = lib_rs

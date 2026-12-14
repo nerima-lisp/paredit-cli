@@ -184,8 +184,8 @@ def rewrite(kind: str, name: str, layer: str, crate: str, owners: dict[str, str]
 
     print("\n  Remaining manual steps:")
     print(f"    1. packages/{kind}/{name}/Cargo.toml   (needs `[lints] workspace = true`)")
-    print(f"    2. packages/{kind}/{name}/README.md    (section 3.3's six sections)")
-    print(f"    3. packages/{kind}/{name}/src/lib.rs   (#![doc = include_str!(\"../README.md\")])")
+    print(f"    2. packages/{kind}/{name}/README.org    (section 3.3's six sections)")
+    print(f"    3. packages/{kind}/{name}/src/lib.rs   (#![doc = include_str!(\"../README.org\")])")
     print(f"    4. src/{layer}/mod.rs facade, mirroring each module's ORIGINAL visibility")
     print(f"    5. root Cargo.toml: {crate.replace('_', '-')} = {{ path = \"packages/{kind}/{name}\" }}")
     print(f"    6. git add -N packages/{kind}/{name}   (Nix only sees tracked files)")
