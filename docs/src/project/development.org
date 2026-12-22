@@ -50,7 +50,7 @@ It builds and runs every check the project defines:
 | =treefmt=                          | Rust, Nix, and Lisp sources are canonically formatted                       |
 | =actionlint=                       | GitHub Actions workflows are well-formed                                    |
 | =clippy=                           | No clippy warnings with =-D warnings=, across all targets and features      |
-| =nextest=                          | The full test suite under cargo-nextest                                     |
+| =nextest-1=, =nextest-2=           | The full test suite under cargo-nextest, split in two disjoint halves       |
 | =msrv=                             | The workspace still compiles on the declared MSRV toolchain                 |
 | =package=                          | The release binary builds                                                   |
 | =documentation=                    | The orgsite site builds to a valid =index.html=                             |
@@ -58,7 +58,7 @@ It builds and runs every check the project defines:
 | =treefmt-pr-check=                 | Same as =treefmt=, against a thin-LTO paredit binary — see "How CI runs it" |
 | =lint-format-integration-pr-check= | Same as =lint-format-integration=, against a thin-LTO paredit binary        |
 
-Each check is defined exactly once, and each one is the only place its work happens. =package= does not run the test suite — that is =nextest='s job — and =msrv= stops at =cargo check=, because "does it still compile on 1.85" is the only question it exists to answer. Duplicating either would compile every test target a second time under ~lto = "fat"~, for no coverage the other checks do not already give.
+Each check is defined exactly once, and each one is the only place its work happens. =package= does not run the test suite — that is the job of the =nextest-N= shards — and =msrv= stops at =cargo check=, because "does it still compile on 1.85" is the only question it exists to answer. Duplicating either would compile every test target a second time under ~lto = "fat"~, for no coverage the other checks do not already give.
 
 ** How CI runs it
 CI does not run =nix flake check= as one command. A =plan= job runs =nix flake check --no-build=, which instantiates every flake output — packages, apps, devShells, overlays, formatter, checks — without building any of them, and then reads =lib.<system>.ciCheckNames= out of the flake to produce a job matrix. Every check then builds on a runner of its own.
@@ -72,7 +72,7 @@ The Rust checks are [[https://github.com/ipetkov/crane][crane]] derivations shar
 
 #+begin_src text
 depsRelease ─▶ package
-depsDev     ─▶ clippy, nextest
+depsDev     ─▶ clippy, nextest-1, nextest-2
 depsMsrv    ─▶ msrv                                    (pinned MSRV toolchain)
 depsPrCheck ─▶ treefmt-pr-check, lint-format-integration-pr-check
 #+end_src

@@ -196,6 +196,8 @@
               cargoArtifacts = depsDev;
               CARGO_PROFILE = "dev";
               cargoExtraArgs = "--locked";
+              # Set only by the `nextest-N` shard checks, through overrideAttrs.
+              cargoNextestExtraArgs = "\${nextestPartition:+--partition $nextestPartition}";
               # Explicit property budgets ignore Proptest's default
               # environment handling. This reaches the Nix sandbox and the
               # helpers retain their smaller local budgets outside CI.
@@ -423,15 +425,24 @@
       # The checks that actually build something, without the conformance
       # aliases layered on below. CI turns `builtins.attrNames` of this into one
       # GitHub job per check (see `lib.<system>.ciCheckNames`), and the aliases
-      # have to stay out of that list: `default`, `formatting` and `docs` are
-      # the *same* store paths as `nextest`, `treefmt` and `documentation`, so
-      # including them would put three of the most expensive derivations on two
-      # runners each with nothing shared between them.
+      # have to stay out of that list: `default`, `formatting` and `docs` only
+      # repeat work listed here (`default` bundles the two `nextest-N` shards,
+      # the others are the *same* store paths as `treefmt` and `documentation`),
+      # so including them would run it on two runners each with nothing shared
+      # between them.
       mkCoreChecks =
         system:
         let
           pkgs = pkgsFor.${system};
           cargoChecks = cargoFor.${system};
+          # The suite is split so each half gets a CI runner of its own.
+          # `count:N/2` shards are disjoint and together cover every test.
+          nextestShard =
+            index:
+            cargoChecks.nextest.overrideAttrs (previous: {
+              pname = "${previous.pname}-${index}of2";
+              nextestPartition = "count:${index}/2";
+            });
           # Shared body for lint-format-integration and its PR-only
           # thin-LTO sibling: only which paredit-lint/paredit-format
           # binaries are on PATH differs between the two.
@@ -514,7 +525,9 @@
           lint-format-integration-pr-check =
             mkLintFormatIntegrationCheck "paredit-cli-lint-format-integration-pr-check" (mkLintPrCheck pkgs)
               (mkFormatPrCheck pkgs);
-          inherit (cargoChecks) clippy nextest msrv;
+          inherit (cargoChecks) clippy msrv;
+          nextest-1 = nextestShard "1";
+          nextest-2 = nextestShard "2";
           package = self.packages.${system}.default;
         };
     in
@@ -628,7 +641,11 @@
         system:
         let
           core = mkCoreChecks system;
-          inherit (core) treefmt nextest documentation;
+          inherit (core) treefmt documentation;
+          nextest = pkgsFor.${system}.linkFarmFromDrvs "paredit-cli-nextest" [
+            core.nextest-1
+            core.nextest-2
+          ];
         in
         core
         // {
