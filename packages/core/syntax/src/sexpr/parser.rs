@@ -341,12 +341,9 @@ impl<'a> Parser<'a> {
                 continue;
             }
             if self.pos.get() < self.bytes.len() {
-                if let Some(width) = self.policy.line_comment_width(self.bytes, self.pos.get()) {
+                if let Some(len) = self.policy.line_comment_len(self.bytes, self.pos.get()) {
                     let start = self.pos;
-                    self.advance_by(width);
-                    while self.pos.get() < self.bytes.len() && self.current_byte() != b'\n' {
-                        self.advance();
-                    }
+                    self.advance_by(len);
                     self.record_comment(start, self.pos, CommentKind::Line);
                     continue;
                 }

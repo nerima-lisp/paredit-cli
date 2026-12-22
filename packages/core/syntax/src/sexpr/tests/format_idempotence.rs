@@ -51,3 +51,15 @@ fn whitespace_inside_a_datum_comment_is_not_trimmed() {
         assert_format_stable(&format!("#_{blank}"));
     }
 }
+#[test]
+fn trimming_a_line_comment_keeps_whitespace_that_opens_it() {
+    assert_format_stable("#! ");
+}
+#[test]
+fn trimming_a_line_comment_does_not_continue_it_onto_the_next_line() {
+    assert_format_stable("#!/x\\\n\n(b)\n");
+    assert_format_stable("a b #!/x\\");
+    assert_format_stable(
+        "d#\u{c}i!#\u{c}\u{11}\u{c}#!/\u{7f}#\u{c}i|\\i|!/{#\u{c}i!#\u{c}\u{11}\u{c}#!/\u{7f}#\u{c}i|\\i|\\",
+    );
+}

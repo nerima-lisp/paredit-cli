@@ -615,7 +615,8 @@ impl Formatter {
                     .iter()
                     .enumerate()
                     .map(|(index, &comment)| {
-                        let mut rendered = self.render_comment_text(&comments[comment], 0);
+                        let mut rendered =
+                            self.render_comment_text(tree.dialect, &comments[comment], 0);
                         if let (Some(max), Some(&next)) =
                             (self.max_blank_lines, leading.get(index + 1))
                         {
@@ -642,8 +643,8 @@ impl Formatter {
                 }
                 let body_last_line_width = Self::last_line_width(&body);
 
-                let trailing =
-                    trailing.map(|comment| self.render_comment_text(&comments[comment], 0));
+                let trailing = trailing
+                    .map(|comment| self.render_comment_text(tree.dialect, &comments[comment], 0));
 
                 RenderedItem::Form {
                     leading,
@@ -656,7 +657,7 @@ impl Formatter {
             TopLevelItem::Comments(indices) => RenderedItem::Comments(
                 indices
                     .iter()
-                    .map(|&comment| self.render_comment_text(&comments[comment], 0))
+                    .map(|&comment| self.render_comment_text(tree.dialect, &comments[comment], 0))
                     .collect(),
             ),
         }
@@ -729,12 +730,13 @@ impl Formatter {
     /// an unrelated reason (an opaque reader form, or a top-level item kept
     /// exactly as written because it carries an interior comment) and stays
     /// untouched either way.
-    fn render_comment_text(&self, comment: &Comment, depth: usize) -> String {
+    fn render_comment_text(&self, dialect: Dialect, comment: &Comment, depth: usize) -> String {
         let text = comment.text.as_str();
         // A datum comment ends with its datum, whose last character can be one
-        // `trim_end` calls whitespace and the reader does not.
-        let trimmed = if self.trim_trailing_whitespace && comment.kind != CommentKind::Datum {
-            text.trim_end()
+        // `trim_end` calls whitespace and the reader does not. A block comment
+        // ends with its closing marker.
+        let trimmed = if self.trim_trailing_whitespace && comment.kind == CommentKind::Line {
+            DialectReaderPolicy::new(dialect).trim_line_comment(text)
         } else {
             text
         };

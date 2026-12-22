@@ -139,6 +139,29 @@ impl DialectReaderPolicy {
             || matches!(self.dialect, Dialect::Clojure | Dialect::Carp) && byte == b','
     }
 
+    /// How far the line comment starting at `pos` reaches: up to, but not
+    /// including, the newline that ends it.
+    pub(super) fn line_comment_len(self, bytes: &[u8], pos: usize) -> Option<usize> {
+        let width = self.line_comment_width(bytes, pos)?;
+        let rest = bytes.get(pos + width..).unwrap_or_default();
+        Some(width + newline_offset(rest).unwrap_or(rest.len()))
+    }
+
+    /// `comment`, a whole line comment, without its trailing whitespace, or
+    /// unchanged where the shorter text would be read differently: `#! ` needs
+    /// its space, and a Racket `#!` comment ending in `\` would continue onto
+    /// the line after it.
+    pub(super) fn trim_line_comment(self, comment: &str) -> &str {
+        let trimmed = comment.trim_end();
+        let ends_at_trimmed =
+            |text: &str| self.line_comment_len(text.as_bytes(), 0) == Some(trimmed.len());
+        if ends_at_trimmed(trimmed) && ends_at_trimmed(&format!("{trimmed}\nx")) {
+            trimmed
+        } else {
+            comment
+        }
+    }
+
     pub(super) fn line_comment_width(self, bytes: &[u8], pos: usize) -> Option<usize> {
         let byte = *bytes.get(pos)?;
         match self.dialect {
