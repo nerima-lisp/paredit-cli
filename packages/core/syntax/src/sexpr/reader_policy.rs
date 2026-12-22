@@ -162,12 +162,24 @@ impl DialectReaderPolicy {
         }
     }
 
+    /// The one byte that starts a line comment wherever it appears, and so
+    /// also ends the token before it.
+    const fn line_comment_delimiter(self) -> u8 {
+        if matches!(self.dialect, Dialect::Janet) {
+            b'#'
+        } else {
+            b';'
+        }
+    }
+
+    /// The width of the line comment opener at `pos`, which must be a position
+    /// where a datum could start. Apart from [`Self::line_comment_delimiter`],
+    /// these openers are ordinary constituents inside a token.
     pub(super) fn line_comment_width(self, bytes: &[u8], pos: usize) -> Option<usize> {
         let byte = *bytes.get(pos)?;
         match self.dialect {
-            Dialect::Janet if byte == b'#' => Some(1),
+            _ if byte == self.line_comment_delimiter() => Some(1),
             Dialect::Janet => None,
-            _ if byte == b';' => Some(1),
             // `#lang racket/base` is a reader *directive*, not a datum: it
             // names the language for the rest of the file and extends to the
             // end of the line. Every real Racket file opens with one, and
@@ -176,12 +188,6 @@ impl DialectReaderPolicy {
             // Consuming it as a line comment keeps it in the trivia, so it
             // survives a format round-trip; `Dialect::detect` reads it
             // separately to decide which language the file is in.
-            //
-            // The `byte == b'#'` guard is not redundant. `is_atom_boundary`
-            // calls this once per byte of every atom in the file, so without
-            // it each of those bytes would pay a bounds check and a five-byte
-            // comparison. `head_index` records what a per-token cost on this
-            // path did to the lint benchmark.
             Dialect::Scheme | Dialect::Racket
                 if byte == b'#' && starts_with_lang_directive(bytes, pos) =>
             {
@@ -356,10 +362,6 @@ impl DialectReaderPolicy {
         self.allows_delimiter(delimiter).then_some(delimiter)
     }
 
-    pub(super) const fn is_raw_delimiter(byte: u8) -> bool {
-        Delimiter::from_open(byte).is_some() || Delimiter::from_close(byte).is_some()
-    }
-
     /// Whether a bracket pair this dialect does not use as a delimiter is an
     /// ordinary symbol constituent rather than a stray-delimiter error.
     ///
@@ -406,8 +408,8 @@ impl DialectReaderPolicy {
 
     /// Whether `byte` ends the token before it because it delimits a list.
     ///
-    /// The dialect-blind [`Self::is_raw_delimiter`] answers for all three
-    /// bracket pairs at once. That is right for the dialects that use all
+    /// A dialect-blind test would answer for all three bracket pairs at once.
+    /// That is right for the dialects that use all
     /// three and wrong for the ones that do not, so the dialects opted into
     /// [`Self::unused_brackets_are_constituents`] narrow it to the pairs
     /// [`Self::allows_delimiter`] actually admits.
@@ -499,7 +501,7 @@ impl DialectReaderPolicy {
                 // away instead of costing a comparison per byte.
                 || (self.has_long_strings() && *byte == b'`')
                 || (self.string_terminates_a_token() && *byte == b'"')
-                || self.line_comment_width(bytes, pos).is_some()
+                || *byte == self.line_comment_delimiter()
         })
     }
 
@@ -2310,28 +2312,8 @@ fn here_string_extent_at(bytes: &[u8], pos: usize) -> HereStringExtent {
 /// `/` the reader takes `#!` to `read-lang`, which reads a language name, so
 /// leaving them to the atom scanner keeps the existing reading rather than
 /// hiding a directive inside trivia.
-///
-/// ### Why the token-start test is load-bearing
-///
-/// `line_comment_width` is called from `is_atom_boundary` for *every byte of
-/// every atom*, not only where a datum may start, and `#` and `!` are ordinary
-/// symbol constituents in Racket. Without this test the symbol
-/// `read-extension-#!` — followed by a space, as it is at every one of its call
-/// sites in Racket's own reader — split at its `#` and turned the rest of the
-/// line into a comment, so `read/main.rkt` and `read/language.rkt` stopped
-/// parsing. The whitespace skipper Racket runs this from only ever sees a
-/// position where a datum may begin, and a token cannot contain whitespace or
-/// a delimiter, so "preceded by whitespace, a delimiter, or nothing" is exactly
-/// that position and admits no token interior.
 fn racket_unix_line_comment_width(bytes: &[u8], pos: usize) -> Option<usize> {
     if bytes.get(pos + 1) != Some(&b'!') || !matches!(bytes.get(pos + 2), Some(b' ' | b'/')) {
-        return None;
-    }
-    let at_token_start = pos == 0
-        || bytes.get(pos - 1).is_some_and(|byte| {
-            byte.is_ascii_whitespace() || DialectReaderPolicy::is_raw_delimiter(*byte)
-        });
-    if !at_token_start {
         return None;
     }
     let mut cursor = pos + 3;

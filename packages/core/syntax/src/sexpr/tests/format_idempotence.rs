@@ -63,3 +63,20 @@ fn trimming_a_line_comment_does_not_continue_it_onto_the_next_line() {
         "d#\u{c}i!#\u{c}\u{11}\u{c}#!/\u{7f}#\u{c}i|\\i|!/{#\u{c}i!#\u{c}\u{11}\u{c}#!/\u{7f}#\u{c}i|\\i|\\",
     );
 }
+#[test]
+fn a_final_newline_does_not_turn_a_token_tail_into_a_comment() {
+    assert_format_stable("\u{1}\0\0\0\0#lang");
+    assert_format_stable("\"a\"#lang x");
+    assert_format_stable("a#lang");
+}
+
+#[test]
+fn a_comment_opener_inside_a_token_is_part_of_the_token() {
+    for dialect in [Dialect::Scheme, Dialect::Racket] {
+        for source in ["a#lang x", "(a#lang x)"] {
+            let tree = SyntaxTree::parse_with_dialect(source, dialect)
+                .unwrap_or_else(|error| panic!("{dialect:?}: {source:?}: {error}"));
+            assert!(tree.comments.is_empty(), "{dialect:?}: {source:?}");
+        }
+    }
+}
