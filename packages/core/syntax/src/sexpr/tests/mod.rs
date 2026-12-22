@@ -2,6 +2,7 @@ use super::*;
 
 mod edit;
 mod error;
+mod format_idempotence;
 mod formatter;
 mod janet_indent;
 mod parser;
