@@ -10,7 +10,7 @@ use paredit_core_syntax::sexpr::{ByteSpan, ExpressionKind, ExpressionView};
 use paredit_core_syntax::view_query::{atom_text, is_paren_list};
 use serde_json::{Value, json};
 
-use paredit_core_cli::report::{Finding, FindingSeverity};
+use paredit_core_syntax::report_types::{Finding, FindingSeverity};
 
 use crate::dsl::{FieldSpec, FieldType, SchemaDef};
 

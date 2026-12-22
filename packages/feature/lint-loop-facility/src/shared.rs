@@ -10,9 +10,7 @@
 //! orders of magnitude more per invocation than the check it guards. A sibling
 //! batch measured exactly that inversion at 450843 ns/call against 28.
 
-use paredit_core_syntax::sexpr::{
-    ByteSpan, Delimiter, ExpressionKind, ExpressionView, ReaderPrefix, SyntaxTree,
-};
+use paredit_core_syntax::sexpr::{ByteSpan, Delimiter, ExpressionKind, ExpressionView, SyntaxTree};
 use paredit_core_syntax::view_query::unqualified;
 
 /// An atom's text, exactly as the source spells it — *including* any reader
@@ -90,48 +88,7 @@ pub fn is_call_to(view: &ExpressionView, name: &str) -> bool {
 /// `defmacro` template is the *expansion's* code, not this macro's, and the
 /// expansion is never seen. Every rule in this crate therefore refuses a
 /// `loop` reached only as data.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct QuoteState {
-    hard: bool,
-    quasi: u32,
-}
-
-impl QuoteState {
-    const EVALUATED: Self = Self {
-        hard: false,
-        quasi: 0,
-    };
-
-    const fn is_data(self) -> bool {
-        self.hard || self.quasi > 0
-    }
-
-    /// The state inside a node, given the state outside it and the node's own
-    /// reader prefixes.
-    ///
-    /// `#`, `#'` and `#.` are deliberately neutral: none of them turns code
-    /// into data. `#.` is read-time *evaluation*, and `#(1 2 3)` is a literal
-    /// vector whose elements are still read — treating either as a quote would
-    /// silence every rule under one.
-    fn after_prefixes(mut self, view: &ExpressionView) -> Self {
-        for prefix in &view.reader_prefixes {
-            match prefix {
-                ReaderPrefix::Quote => self.hard = true,
-                ReaderPrefix::Quasiquote => self.quasi += 1,
-                ReaderPrefix::Unquote | ReaderPrefix::UnquoteSplicing => {
-                    self.quasi = self.quasi.saturating_sub(1);
-                }
-                _ => {}
-            }
-        }
-        self
-    }
-
-    const fn quoted(mut self) -> Self {
-        self.hard = true;
-        self
-    }
-}
+use paredit_core_lint_engine::view_eval::QuoteState;
 
 /// The long-hand `(quote …)`, which the reader also produces for `'…` but which
 /// hand-written code and macro output both spell out.
@@ -171,9 +128,9 @@ pub fn is_unevaluated_at(tree: &SyntaxTree, target: ByteSpan) -> bool {
         else {
             return state.is_data();
         };
-        state = state.after_prefixes(child);
+        state = state.after_prefixes_with_absolute_quote(child);
         if quoting {
-            state = state.quoted();
+            state = state.absolutely_quoted();
         }
         view = child;
         if view.span == target {
@@ -239,9 +196,9 @@ fn symbol_word_ignoring_prefix(view: &ExpressionView) -> Option<String> {
 #[must_use]
 pub fn count_evaluated_reads(view: &ExpressionView, name: &str) -> usize {
     fn walk(view: &ExpressionView, name: &str, outer: QuoteState, quoting: bool) -> usize {
-        let mut state = outer.after_prefixes(view);
+        let mut state = outer.after_prefixes_with_absolute_quote(view);
         if quoting {
-            state = state.quoted();
+            state = state.absolutely_quoted();
         }
         if view.kind == ExpressionKind::Atom {
             let matches = symbol_word_ignoring_prefix(view).is_some_and(|word| word == name);

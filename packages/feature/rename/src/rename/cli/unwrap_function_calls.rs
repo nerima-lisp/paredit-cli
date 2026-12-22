@@ -5,7 +5,7 @@ use super::args::UnwrapFunctionCallsArgs;
 use super::render::unwrap::print_unwrap_function_calls_report;
 use super::shared::evaluate_call_site_policy;
 use super::types::{PendingUnwrapFunctionCallsFile, UnwrapFunctionCallsFileReport};
-use crate::rename::usecase::{self as rename_usecase, UnwrapFunctionCallsScope};
+use crate::rename::domain::{self as rename_usecase, UnwrapFunctionCallsScope};
 use paredit_core_cli::shared::{read_input_and_dialect, write_files_with_rollback};
 
 pub fn unwrap_function_calls(args: UnwrapFunctionCallsArgs) -> CommandResult {

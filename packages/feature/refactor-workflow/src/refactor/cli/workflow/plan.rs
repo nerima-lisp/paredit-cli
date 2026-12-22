@@ -15,7 +15,7 @@ use paredit_core_cli::args::DialectArg;
 use paredit_core_cli::args::OutputFormat;
 use paredit_core_syntax::sexpr::SymbolName;
 use paredit_feature_project_analysis::impact_report::cli as impact_report;
-use paredit_feature_project_analysis::impact_report::usecase::{
+use paredit_feature_project_analysis::impact_report::domain::{
     raw_refactor_risks, summarize_impact_reports,
 };
 use std::path::PathBuf;

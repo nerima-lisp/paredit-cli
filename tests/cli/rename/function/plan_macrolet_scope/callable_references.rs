@@ -1,8 +1,8 @@
 use super::*;
 
 #[test]
-fn cli_plans_package_qualified_function_references_inside_macrolet_body_and_expander() {
-    assert_plan_case(PlanCase {
+fn cli_refuses_package_qualified_function_references_inside_macrolet_body_and_expander() {
+    assert_refused_plan_case(PlanCase {
         fixture_name: "rename-function-plan-qualified-callable-references-macrolet",
         from: "helper",
         to: "renamed",
@@ -40,8 +40,8 @@ fn cli_plans_package_qualified_function_references_inside_macrolet_body_and_expa
 }
 
 #[test]
-fn cli_plans_package_qualified_function_references_inside_compiler_macrolet_body_and_expander() {
-    assert_plan_case(PlanCase {
+fn cli_refuses_package_qualified_function_references_inside_compiler_macrolet_body_and_expander() {
+    assert_refused_plan_case(PlanCase {
         fixture_name: "rename-function-plan-qualified-callable-references-compiler-macrolet",
         from: "helper",
         to: "renamed",

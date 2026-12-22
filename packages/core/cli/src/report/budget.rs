@@ -91,7 +91,11 @@ impl Budget {
     /// papered over: the counts stay, and they are what a caller needs to
     /// decide how to narrow the request.
     pub fn apply(self, report: &mut Json, trimmable: &[&str]) -> Option<Truncation> {
-        if self.unlimited() || approximate_tokens(report) <= self.0 {
+        let rendered_tokens = |value: &Json| {
+            crate::runtime::json_string(value)
+                .map_or(0, |text| (text.len() + 1).div_ceil(BYTES_PER_TOKEN))
+        };
+        if self.unlimited() || rendered_tokens(report) <= self.0 {
             return None;
         }
 
@@ -105,12 +109,40 @@ impl Budget {
             })
             .collect();
 
+        let truncation = |report: &Json| {
+            let trimmed = totals
+                .iter()
+                .filter_map(|(key, total)| {
+                    let kept = report.get(key).and_then(Json::as_array).map_or(0, Vec::len);
+                    (kept < *total).then(|| TrimmedArray {
+                        key: key.clone(),
+                        kept,
+                        total: *total,
+                    })
+                })
+                .collect();
+            let mut result = Truncation {
+                approximate_tokens: 0,
+                budget: self.0,
+                trimmed,
+            };
+            let mut with_metadata = report.clone();
+            for _ in 0..usize::BITS {
+                with_metadata["truncation"] = result.to_json();
+                let size = rendered_tokens(&with_metadata);
+                if size == result.approximate_tokens {
+                    break;
+                }
+                result.approximate_tokens = size;
+            }
+            result
+        };
         for (key, _) in &totals {
             // Halve repeatedly rather than dropping the whole array: a
             // truncated list that still has a prefix is far more useful than
             // an empty one, and this converges in a handful of steps.
             loop {
-                if approximate_tokens(report) <= self.0 {
+                if truncation(report).approximate_tokens <= self.0 {
                     break;
                 }
                 let Some(array) = report.get_mut(key).and_then(Json::as_array_mut) else {
@@ -121,28 +153,12 @@ impl Budget {
                 }
                 array.truncate(array.len() / 2);
             }
-            if approximate_tokens(report) <= self.0 {
+            if truncation(report).approximate_tokens <= self.0 {
                 break;
             }
         }
 
-        let trimmed: Vec<TrimmedArray> = totals
-            .into_iter()
-            .map(|(key, total)| {
-                let kept = report
-                    .get(&key)
-                    .and_then(Json::as_array)
-                    .map_or(0, Vec::len);
-                TrimmedArray { key, kept, total }
-            })
-            .filter(|array| array.kept < array.total)
-            .collect();
-
-        Some(Truncation {
-            approximate_tokens: approximate_tokens(report),
-            budget: self.0,
-            trimmed,
-        })
+        Some(truncation(report))
     }
 }
 
@@ -185,6 +201,10 @@ mod tests {
     #[test]
     fn trimming_keeps_a_prefix_rather_than_emptying_the_array() {
         let mut value = report(200);
+        value["outline"]
+            .as_array_mut()
+            .expect("outline")
+            .truncate(50);
         let truncation = Budget(2_000)
             .apply(&mut value, &["atoms"])
             .expect("does not fit");

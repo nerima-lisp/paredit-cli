@@ -48,9 +48,9 @@
 
 use std::path::Path;
 
-use paredit_core_cli::report::{FileFindings, Finding, FindingSeverity};
 use paredit_core_lint_engine::LintResult;
 use paredit_core_syntax::dialect::Dialect;
+use paredit_core_syntax::report_types::{FileFindings, Finding, FindingSeverity};
 use paredit_core_syntax::sexpr::{ByteSpan, ExpressionView, Path as SexprPath, SyntaxTree};
 use paredit_core_syntax::view_query::{atom_text, for_each_subview, symbol_in};
 use serde_json::{Value, json};

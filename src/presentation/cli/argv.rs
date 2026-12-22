@@ -24,6 +24,12 @@ pub fn resolve_leaf<'a>(
     let mut path = Vec::new();
 
     for token in argv.iter().skip(1) {
+        if matches!(
+            token.as_str(),
+            "--compact-json" | "--changed-only" | "--omit-rewritten"
+        ) {
+            continue;
+        }
         if token == "--" || token.starts_with('-') {
             break;
         }

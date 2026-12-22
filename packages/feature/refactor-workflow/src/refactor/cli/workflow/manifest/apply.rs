@@ -28,7 +28,7 @@ use paredit_core_syntax::dialect::Dialect;
 use paredit_core_syntax::sexpr::SyntaxTree;
 use paredit_feature_change_summary::change_summary::domain::{ChangeSummary, summarise};
 use paredit_feature_change_summary::change_summary::prose;
-use paredit_feature_project_analysis::impact_report::usecase::collect_impact_definitions;
+use paredit_feature_project_analysis::impact_report::domain::collect_impact_definitions;
 use std::time::Duration;
 
 /// The group key for a file with no `in-package` of its own.
@@ -114,6 +114,9 @@ pub fn refactor_apply(args: RefactorApplyArgs) -> CliResult<()> {
 )
 .into());
         }
+        super::super::super::manifest::validation::validate_function_manifest_source(
+            &manifest, file, &input,
+        )?;
         let input_hash = stable_text_hash(&input);
         let edits = file
             .edits
@@ -191,6 +194,73 @@ pub fn refactor_apply(args: RefactorApplyArgs) -> CliResult<()> {
     let mut group_results: Vec<RefactorApplyGroupResult> = Vec::new();
 
     if args.write && can_apply {
+        #[cfg(unix)]
+        let rooted_undo = if let (Some(guard), Some(requested)) =
+            (root_guard.as_ref(), args.undo_out.as_deref())
+        {
+            let (parent_path, parent, name) = match guard.artifact_directory(requested, false) {
+                Ok((path, directory)) => (
+                    path,
+                    directory,
+                    super::undo::journal_file_name("refactor apply").into(),
+                ),
+                Err(_) => {
+                    let name = requested
+                        .file_name()
+                        .ok_or_else(|| {
+                            paredit_core_cli::error::FeatureRefusal::message(
+                                paredit_core_cli::diagnosis::ErrorCode::RefusalWriteTarget,
+                                "undo output has no filename",
+                            )
+                        })?
+                        .to_owned();
+                    let parent = requested
+                        .parent()
+                        .filter(|p| !p.as_os_str().is_empty())
+                        .unwrap_or_else(|| std::path::Path::new("."));
+                    let (path, directory) = guard.artifact_directory(parent, false)?;
+                    (path, directory, name)
+                }
+            };
+            let expected = match paredit_core_safety::authority::strict_open(
+                &parent,
+                std::path::Path::new(&name),
+            ) {
+                Ok(file) => {
+                    let file = file.into_std();
+                    let metadata = file.metadata().map_err(paredit_core_cli::CliError::io(
+                        "failed to inspect undo output",
+                    ))?;
+                    let text = paredit_core_cli::shared::read_text_with_limit(
+                        file,
+                        paredit_core_cli::shared::MAX_SOURCE_INPUT_BYTES,
+                        "undo output",
+                    )?;
+                    Some(
+                        ExpectedWriteTarget::from_metadata_and_content(&metadata, &text).map_err(
+                            paredit_core_cli::CliError::io("failed to identify undo output"),
+                        )?,
+                    )
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) => {
+                    return Err(
+                        paredit_core_cli::CliError::io("failed to open undo output")(error),
+                    );
+                }
+            };
+            Some((parent_path.join(&name), parent, name, expected))
+        } else {
+            None
+        };
+        #[cfg(not(unix))]
+        if root_guard.is_some() && args.undo_out.is_some() {
+            return Err(paredit_core_cli::error::FeatureRefusal::message(
+                paredit_core_cli::diagnosis::ErrorCode::RefusalWriteTarget,
+                "rooted undo output is unavailable on this platform",
+            )
+            .into());
+        }
         let mut written_outputs = Vec::new();
         let mut written_indexes = Vec::new();
         for (index, (resolved_path, rewritten, expected_original, dialect)) in
@@ -302,12 +372,29 @@ pub fn refactor_apply(args: RefactorApplyArgs) -> CliResult<()> {
         // with a tree that needs restoring by hand — and the file describing
         // how is the one thing that must already be on disk by then.
         if let Some(requested) = args.undo_out.as_deref() {
+            let rendered = format!("{}\n", serde_json::to_string_pretty(&journal.to_json())?);
+            #[cfg(unix)]
+            let path = rooted_undo.as_ref().map_or_else(
+                || resolve_journal_path(requested, &journal.operation),
+                |(path, _, _, _)| path.clone(),
+            );
+            #[cfg(not(unix))]
             let path = resolve_journal_path(requested, &journal.operation);
-            write_artifact_with_rollback(
-                path.clone(),
-                format!("{}\n", serde_json::to_string_pretty(&journal.to_json())?),
-            )
-            .map_err(crate::error::RefactorContext::new(format!(
+            #[cfg(unix)]
+            let written = if let Some((_, directory, name, expected)) = rooted_undo {
+                paredit_core_cli::shared::write_artifact_anchored(
+                    path.clone(),
+                    directory,
+                    name,
+                    rendered,
+                    expected,
+                )
+            } else {
+                write_artifact_with_rollback(path.clone(), rendered)
+            };
+            #[cfg(not(unix))]
+            let written = write_artifact_with_rollback(path.clone(), rendered);
+            written.map_err(crate::error::RefactorContext::new(format!(
                 "failed to write undo journal {}",
                 path.display()
             )))?;

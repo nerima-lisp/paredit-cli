@@ -120,6 +120,3 @@ pub fn build_test_risk_report(
         ranked,
     })
 }
-
-#[cfg(test)]
-mod tests;

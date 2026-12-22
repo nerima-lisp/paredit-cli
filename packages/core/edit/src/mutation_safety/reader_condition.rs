@@ -375,8 +375,7 @@ mod tests {
     #[test]
     fn overlap_checks_support_deep_common_lisp_input() {
         const DEPTH: usize = 30_000;
-        let input = format!("{}value{}", "(".repeat(DEPTH), ")".repeat(DEPTH));
-        let tree = SyntaxTree::parse(&input).expect("deep input parses");
+        let tree = paredit_core_syntax::sexpr::test_support::nested(DEPTH, "value");
 
         reject_overlapping_common_lisp_reader_time_forms(
             &tree,

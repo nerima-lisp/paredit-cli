@@ -122,7 +122,7 @@ fn emit_refactor_preview(request: RefactorPreviewEmission<'_>) -> CommandResult 
         output,
         failure_label,
     } = request;
-    let mut preview = build_refactor_preview(BuildRefactorPreviewRequest {
+    let (mut preview, _) = build_refactor_preview(BuildRefactorPreviewRequest {
         paths,
         dialect,
         from,
@@ -132,13 +132,14 @@ fn emit_refactor_preview(request: RefactorPreviewEmission<'_>) -> CommandResult 
         write,
         policy_options,
         workspace,
+        capture_sources: false,
     })?;
     let policy_passed = preview.policy.passed();
     let policy_message = preview.policy.violations().join("; ");
     let write_parse_refused = write && !preview.summary.all_outputs_parse();
 
     if policy_passed && !write_parse_refused {
-        write_refactor_preview(&mut preview)?;
+        write_refactor_preview(&mut preview, None)?;
     }
 
     match manifest_out {
@@ -160,7 +161,7 @@ fn write_manifest_and_print_summary(
 ) -> CommandResult {
     let manifest_text = format!(
         "{}\n",
-        serde_json::to_string_pretty(&refactor_preview_manifest_json(preview))?
+        paredit_core_cli::runtime::json_string(&refactor_preview_manifest_json(preview))?
     );
     let manifest_hash = stable_text_hash(&manifest_text);
     write_artifact_with_rollback(manifest_path.to_path_buf(), manifest_text).map_err(
@@ -183,7 +184,7 @@ fn write_manifest_and_print_summary(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "manifest_path": manifest_path.display().to_string(),
                 "manifest_hash": manifest_hash,

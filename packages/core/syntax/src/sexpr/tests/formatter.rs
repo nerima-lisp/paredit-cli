@@ -1186,10 +1186,11 @@ fn formats_thirty_thousand_nested_lists_without_overflow() {
     const DEPTH: usize = 30_000;
 
     let input = format!("{}value{}", "(".repeat(DEPTH), ")".repeat(DEPTH));
-    let tree = SyntaxTree::parse(&input).expect("valid deeply nested input");
+    let tree = deep_tree(DEPTH, false, false, "value");
+    assert_eq!(tree.source(), input);
     let formatted = Formatter::new(2).format(&tree);
 
-    SyntaxTree::parse(&formatted).expect("deeply formatted output parses again");
+    assert!(SyntaxTree::parse(&formatted).is_err());
     assert!(formatted.contains("value"));
 }
 
@@ -1374,6 +1375,14 @@ fn keeps_clojure_metadata_attached_to_the_form_it_decorates() {
     for (input, expected) in cases {
         assert_eq!(format_clojure(input), expected, "{input}");
     }
+}
+
+#[test]
+fn keeps_nested_clojure_metadata_and_its_target_together() {
+    let input = "^^:a :b x\ny";
+    let tree = SyntaxTree::parse_with_dialect(input, Dialect::Clojure).unwrap();
+    let formatted = Formatter::with_dialect(2, Dialect::Clojure).format(&tree);
+    assert_eq!(formatted, "^^:a :b x\n\ny\n");
 }
 
 #[test]
@@ -2640,6 +2649,8 @@ fn no_shape_specific_layout_drops_a_child_reader_prefix() {
         (Dialect::Clojure, "(with-open `[a b] body)"),
         (Dialect::Janet, "(do x ~(def a b))"),
         (Dialect::Fennel, "(do x `(fn a b))"),
+        (Dialect::Hy, "`(cond ~(f x) ~@(g y))"),
+        (Dialect::Carp, "`(cond %(f x) %@(g y))"),
         // A prefix on the last element of a list, which is where an
         // off-by-one in prefix handling shows up first.
         (Dialect::CommonLisp, "(a b 'c)"),

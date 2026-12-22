@@ -18,10 +18,7 @@
 //!
 //! # Evaluation context
 //!
-//! The quote machinery below ([`QuoteState`], [`is_unevaluated_at`]) is a
-//! deliberate copy of `paredit-feature-lint-build-system`'s `support.rs`, not a
-//! new design and not a cross-package dependency. Two independent counters are
-//! required because `'` and `` ` `` are not the same thing:
+//! The lint engine's shared quote handling distinguishes `'` and `` ` ``:
 //!
 //! - a comma inside `'(…)` is a comma *character* in a literal list, so `hard`
 //!   never clears — a single `i32` depth counter gets `'(a ,X)` wrong;
@@ -57,154 +54,18 @@
 //! `RuleContext::scratch_cache`.
 
 use paredit_core_syntax::definition::DefinitionShape;
-use paredit_core_syntax::sexpr::{
-    ByteSpan, ExpressionKind, ExpressionView, Path, ReaderPrefix, SourceComment, SyntaxTree,
-};
-use paredit_core_syntax::view_query::{atom_text, list_head, symbol_in, symbol_is};
+#[cfg(test)]
+use paredit_core_syntax::sexpr::{ByteSpan, SyntaxTree};
+use paredit_core_syntax::sexpr::{ExpressionKind, ExpressionView, SourceComment};
+#[cfg(test)]
+use paredit_core_syntax::view_query::list_head;
+use paredit_core_syntax::view_query::{atom_text, symbol_in};
 
 // --- evaluation context ---------------------------------------------------
 
-/// How much of the surrounding reader syntax says "this is data".
-///
-/// Two independent counters, because `'` and `` ` `` are not the same thing. A
-/// comma inside `'(…)` is a comma character in a literal list, so `hard` never
-/// clears; a comma inside `` `(…) `` escapes back to code, so `quasi` counts up
-/// and down.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct QuoteState {
-    hard: bool,
-    quasi: u32,
-}
-
-impl QuoteState {
-    const EVALUATED: Self = Self {
-        hard: false,
-        quasi: 0,
-    };
-
-    const fn is_data(self) -> bool {
-        self.hard || self.quasi > 0
-    }
-
-    /// The state inside a node, given the state outside it and the node's own
-    /// reader prefixes.
-    ///
-    /// `#'`, `#.`, `#+`, metadata and the rest are deliberately neutral: none
-    /// of them turns code into data.
-    fn after_prefixes(mut self, view: &ExpressionView) -> Self {
-        for prefix in &view.reader_prefixes {
-            match prefix {
-                ReaderPrefix::Quote => self.hard = true,
-                ReaderPrefix::Quasiquote => self.quasi += 1,
-                ReaderPrefix::Unquote | ReaderPrefix::UnquoteSplicing => {
-                    self.quasi = self.quasi.saturating_sub(1);
-                }
-                _ => {}
-            }
-        }
-        self
-    }
-
-    const fn quoted(mut self) -> Self {
-        self.hard = true;
-        self
-    }
-}
-
-/// The long-hand `(quote …)`, which the reader also produces for `'…` but which
-/// hand-written code and macro output both spell out.
-fn is_quote_form(view: &ExpressionView) -> bool {
-    list_head(view).is_some_and(|head| symbol_is(head, "quote"))
-}
-
-const fn span_contains(outer: ByteSpan, inner: ByteSpan) -> bool {
-    outer.start().get() <= inner.start().get() && inner.end().get() <= outer.end().get()
-}
-
-/// The one child of `view` whose span covers `target`, found without reading
-/// the others.
-///
-/// A node's children are in document order and do not overlap, so the only
-/// child that can contain `target` is the last one beginning at or before it —
-/// which a binary search finds in `log₂ k` comparisons instead of `k`.
-fn child_containing(view: &ExpressionView, target: ByteSpan) -> Option<&ExpressionView> {
-    let after = view
-        .children
-        .partition_point(|child| child.span.start().get() <= target.start().get());
-    let child = view.children.get(after.checked_sub(1)?)?;
-    span_contains(child.span, target).then_some(child)
-}
-
-/// The top-level form containing `target`, materialized on its own.
-///
-/// The reason this is not `tree.root_view()` followed by a search: `root_view`
-/// builds an `ExpressionView` — a `Vec` of children and a `Vec` of reader
-/// prefixes — for *every node in the file*, so asking it about one node costs
-/// the whole document.
-fn root_child_containing(tree: &SyntaxTree, target: ByteSpan) -> Option<ExpressionView> {
-    let start_of = |index: usize| {
-        tree.select_path(&Path::root_child(index))
-            .ok()
-            .map(|selection| selection.span().start().get())
-    };
-    // Top-level forms are in document order and do not overlap, so the only
-    // candidate is the last one beginning at or before `target`.
-    let mut low = 0;
-    let mut high = tree.root_children().len();
-    while low < high {
-        let middle = low + (high - low) / 2;
-        if start_of(middle)? <= target.start().get() {
-            low = middle + 1;
-        } else {
-            high = middle;
-        }
-    }
-    let selection = tree
-        .select_path(&Path::root_child(low.checked_sub(1)?))
-        .ok()?;
-    span_contains(selection.span(), target).then(|| selection.view())
-}
-
-/// Whether the node at `target` is unevaluated data rather than code.
-///
-/// Descends to `target` through the one child at each level whose span contains
-/// it, so the cost is the enclosing top-level form's size, and never the
-/// file's.
-///
-/// The verdict is read *at* the target and nowhere shallower. An ancestor being
-/// data does not settle it: `` `(a ,(defun f (x) "doc" x)) `` has a quasiquoted
-/// ancestor and an evaluated target. Being inside a hard `'` does settle it,
-/// and that is already modelled by `hard` never clearing.
-///
-/// A span inside no top-level form at all — one a caller synthesized rather
-/// than took from the tree — is evaluated, because nothing quotes it.
-#[must_use]
-pub fn is_unevaluated_at(tree: &SyntaxTree, target: ByteSpan) -> bool {
-    let Some(top_level) = root_child_containing(tree, target) else {
-        return false;
-    };
-    let mut view: &ExpressionView = &top_level;
-    // The root carries no reader prefix and is not a `(quote …)` form, so the
-    // state entering the top-level form is whatever that form's own prefixes
-    // say.
-    let mut state = QuoteState::EVALUATED.after_prefixes(view);
-
-    while view.span != target {
-        let quoting = is_quote_form(view);
-        // A span that names no node is judged by the innermost node that
-        // contains it, which is the honest answer for a span the caller
-        // synthesized rather than took from the tree.
-        let Some(child) = child_containing(view, target) else {
-            return state.is_data();
-        };
-        state = state.after_prefixes(child);
-        if quoting {
-            state = state.quoted();
-        }
-        view = child;
-    }
-    state.is_data()
-}
+pub use paredit_core_lint_engine::view_eval::is_unevaluated_at;
+#[cfg(test)]
+use paredit_core_lint_engine::view_eval::{child_containing, span_contains};
 
 // --- docstrings -----------------------------------------------------------
 

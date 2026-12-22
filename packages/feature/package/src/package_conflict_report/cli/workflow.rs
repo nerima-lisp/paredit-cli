@@ -2,7 +2,7 @@ use paredit_core_cli::CommandResult;
 
 use crate::package_conflict_report::cli::args::PackageConflictReportArgs;
 use crate::package_conflict_report::cli::render::print_package_conflict_report;
-use crate::package_conflict_report::usecase::{
+use crate::package_conflict_report::domain::{
     PackageConflictPolicyOptions, analyze_package_conflicts, collect_declared_package_identifiers,
     evaluate_package_conflict_policy,
 };

@@ -14,6 +14,45 @@ use std::path::{Path, PathBuf};
 const ORIGINAL: &str = "(defun old-name (x) (* x 2))\n\n(defun caller () (old-name 3))\n";
 const RENAMED: &str = "(defun new-name (x) (* x 2))\n\n(defun caller () (new-name 3))\n";
 
+#[test]
+fn rooted_undo_output_is_confined_before_source_write() {
+    let dir = workspace_with_manifest("undo-root-boundary", ORIGINAL, "old-name", "new-name");
+    let outside = dir.with_extension("outside-journal.json");
+    paredit()
+        .current_dir(&dir)
+        .args([
+            "refactor",
+            "apply",
+            "--manifest",
+            "preview.json",
+            "--write",
+            "--root",
+        ])
+        .arg(&dir)
+        .arg("--undo-out")
+        .arg(&outside)
+        .assert()
+        .failure();
+    assert_eq!(read(&dir.join("core.lisp")), ORIGINAL);
+    assert!(!outside.exists());
+    paredit()
+        .current_dir(&dir)
+        .args([
+            "refactor",
+            "apply",
+            "--manifest",
+            "preview.json",
+            "--write",
+            "--root",
+        ])
+        .arg(&dir)
+        .args(["--undo-out", "undo.json"])
+        .assert()
+        .success();
+    assert_eq!(read(&dir.join("core.lisp")), RENAMED);
+    assert!(dir.join("undo.json").exists());
+}
+
 /// Sets up a directory holding one source file and its rename preview manifest.
 fn workspace_with_manifest(label: &str, source_text: &str, from: &str, to: &str) -> PathBuf {
     let dir = fresh_temp_dir(label);

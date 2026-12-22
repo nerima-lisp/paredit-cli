@@ -164,7 +164,7 @@ fn to_shorthand(
     Ok(replace_span(
         input,
         node.span,
-        &format!("{}{quoted}", operator.prefix.as_source()),
+        &format!("{}{quoted}", operator.prefix.as_source_for_dialect(dialect)),
     ))
 }
 

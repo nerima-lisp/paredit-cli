@@ -2,11 +2,12 @@ use paredit_core_cli::CommandResult;
 
 use crate::leftover_format_debug_marker::cli::args::LeftoverFormatDebugMarkerReportArgs;
 use crate::leftover_format_debug_marker::cli::render::print_leftover_format_debug_marker_report;
-use crate::leftover_format_debug_marker::usecase::{
+use crate::leftover_format_debug_marker::domain::{
     LeftoverFormatDebugMarkerPolicyOptions, collect_leftover_format_debug_marker,
     evaluate_leftover_format_debug_marker_policy, summarize_leftover_format_debug_marker,
 };
-use paredit_core_cli::shared::{expand_input_files, read_input_dialect_and_tree};
+use paredit_core_cli::report::analyze_files_ordered;
+use paredit_core_cli::shared::expand_input_files;
 
 pub fn leftover_format_debug_marker_report(
     args: LeftoverFormatDebugMarkerReportArgs,
@@ -16,10 +17,12 @@ pub fn leftover_format_debug_marker_report(
     let mut scanned_form_count = 0;
     let mut violations = Vec::new();
 
-    for file in &files {
-        let (_, dialect, tree) = read_input_dialect_and_tree(Some(file.clone()), args.dialect)?;
-        let (file_form_count, file_violations) =
-            collect_leftover_format_debug_marker(file, dialect, &tree)?;
+    let results = analyze_files_ordered(&files, args.dialect, |file, dialect, tree, _| {
+        collect_leftover_format_debug_marker(file, dialect, tree)
+            .map_err(paredit_core_cli::CommandFailure::from)
+    });
+    for result in results {
+        let (file_form_count, file_violations) = result?;
         scanned_form_count += file_form_count;
         violations.extend(file_violations);
     }

@@ -26,7 +26,7 @@ use paredit_core_syntax::sexpr::{ByteSpan, ExpressionKind, ExpressionView, Synta
 use paredit_core_syntax::view_query::list_head;
 use serde_json::{Value, json};
 
-use paredit_core_cli::report::{FileFindings, Finding};
+use paredit_core_syntax::report_types::{FileFindings, Finding};
 
 /// One class, with its place in the hierarchy and where its slots come from.
 #[derive(Debug, Clone, PartialEq, Eq)]

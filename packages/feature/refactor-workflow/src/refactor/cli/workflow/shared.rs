@@ -3,8 +3,8 @@ use paredit_core_syntax::common_lisp::{
     common_lisp_symbol_reference_eq, normalize_common_lisp_operator_head,
 };
 use paredit_core_syntax::definition::DefinitionCategory;
-use paredit_feature_project_analysis::impact_report::usecase::ImpactDefinitionItem;
-use paredit_feature_project_analysis::impact_report::usecase::ImpactReportFile;
+use paredit_feature_project_analysis::impact_report::domain::ImpactDefinitionItem;
+use paredit_feature_project_analysis::impact_report::domain::ImpactReportFile;
 
 struct TargetKindRule {
     target_kind: RefactorPlanTargetKind,

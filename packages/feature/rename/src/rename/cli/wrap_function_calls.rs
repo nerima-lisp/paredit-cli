@@ -5,7 +5,7 @@ use super::args::WrapFunctionCallsArgs;
 use super::render::wrap::print_wrap_function_calls_report;
 use super::shared::evaluate_call_site_policy;
 use super::types::{PendingWrapFunctionCallsFile, WrapFunctionCallsFileReport};
-use crate::rename::usecase::{self as rename_usecase, WrapFunctionCallsScope};
+use crate::rename::domain::{self as rename_usecase, WrapFunctionCallsScope};
 use paredit_core_cli::shared::{read_input_and_dialect, write_files_with_rollback};
 
 pub fn wrap_function_calls(args: WrapFunctionCallsArgs) -> CommandResult {

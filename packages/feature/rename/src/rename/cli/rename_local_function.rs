@@ -2,7 +2,7 @@ use paredit_core_cli::CommandResult;
 
 use super::args::RenameLocalFunctionArgs;
 use super::shared::{CallableRenameCommand, CallableRenamePlanData, run_callable_rename};
-use crate::rename::usecase as rename_usecase;
+use crate::rename::domain as rename_usecase;
 
 pub fn rename_local_function(args: RenameLocalFunctionArgs) -> CommandResult {
     run_callable_rename(

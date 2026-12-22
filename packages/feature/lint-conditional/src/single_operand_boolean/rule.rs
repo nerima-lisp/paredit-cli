@@ -39,7 +39,6 @@ impl LintRule for Rule {
         view: &ExpressionView,
         sink: &mut RuleSink<'_, '_>,
     ) -> LintResult<()> {
-        let context_slice = |span| context.slice(span).to_owned();
         let mut boolean_form_count = 0;
         let mut items = Vec::new();
         examine_boolean(view, &mut boolean_form_count, &mut items);
@@ -70,7 +69,12 @@ impl LintRule for Rule {
                 // prefix, which is almost all code, so nothing else moves.
                 RuleFix::single(
                     view.content_span,
-                    context_slice(item.inner_span),
+                    paredit_core_lint_engine::support::unwrap_form_replacement(
+                        context,
+                        view,
+                        Some(item.inner_span),
+                        "",
+                    ),
                     format!("Unwrap the single-operand {}", item.operator),
                 )
             };

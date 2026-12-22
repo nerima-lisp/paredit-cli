@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use super::args::UnusedParameterReportArgs;
 use super::render::print_unused_parameter_report;
-use crate::unused_parameter_report::usecase::{
+use crate::unused_parameter_report::domain::{
     UnusedParameterReportPolicyOptions, build_unused_parameter_report,
     evaluate_unused_parameter_policy,
 };

@@ -111,6 +111,9 @@ pub struct RuntimeSettings {
     pub verbosity: Verbosity,
     /// Approximate token budget for a report. Zero means no budget.
     pub max_tokens: usize,
+    pub compact_json: bool,
+    pub omit_rewritten: bool,
+    pub changed_only: bool,
     pub language: Language,
     /// Whether a text renderer may paint ANSI color.
     pub color: ColorMode,
@@ -181,6 +184,31 @@ pub fn parse_source_encoding(label: &str) -> Result<&'static encoding_rs::Encodi
 
 static RUNTIME: OnceLock<RuntimeSettings> = OnceLock::new();
 
+pub fn check_effect(effect: paredit_core_safety::authority::CommandEffect) -> crate::CliResult<()> {
+    paredit_core_safety::authority::current()
+        .check(effect, None)
+        .map_err(|_| crate::IoRefusal::DryRun.into())
+}
+
+pub fn check_read_path(path: &std::path::Path) -> crate::CliResult<()> {
+    let Some(root) = &paredit_core_safety::authority::current().root_guard else {
+        return Ok(());
+    };
+    root.check(path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::PermissionDenied
+            && error.to_string() == "outside workspace"
+        {
+            crate::error::FeatureRefusal::message(
+                crate::diagnosis::ErrorCode::RefusalWorkspace,
+                format!("refusing input outside workspace: {}", path.display()),
+            )
+            .into()
+        } else {
+            crate::CliError::io(format!("failed to open or inspect {}", path.display()))(error)
+        }
+    })
+}
+
 /// Installs the resolved settings. The first call wins.
 ///
 /// Later calls are ignored rather than rejected: a second install would mean
@@ -195,6 +223,90 @@ pub fn install(settings: RuntimeSettings) {
 #[must_use]
 pub fn current() -> &'static RuntimeSettings {
     RUNTIME.get_or_init(RuntimeSettings::default)
+}
+
+pub fn json_string<T: serde::Serialize + ?Sized>(value: &T) -> serde_json::Result<String> {
+    if current().compact_json {
+        serde_json::to_string(value)
+    } else {
+        serde_json::to_string_pretty(value)
+    }
+}
+
+pub fn report_json<T: serde::Serialize + ?Sized>(value: &T) -> serde_json::Result<String> {
+    let settings = current();
+    if !settings.omit_rewritten && !settings.changed_only {
+        return json_string(value);
+    }
+    let mut value = serde_json::to_value(value)?;
+    filter_report(&mut value, settings.omit_rewritten, settings.changed_only);
+    json_string(&value)
+}
+
+pub fn compact_report_json<T: serde::Serialize + ?Sized>(value: &T) -> serde_json::Result<String> {
+    let settings = current();
+    if !settings.omit_rewritten && !settings.changed_only {
+        return serde_json::to_string(value);
+    }
+    let mut value = serde_json::to_value(value)?;
+    filter_report(&mut value, settings.omit_rewritten, settings.changed_only);
+    serde_json::to_string(&value)
+}
+
+fn filter_report(value: &mut serde_json::Value, omit_rewritten: bool, changed_only: bool) {
+    match value {
+        serde_json::Value::Object(object) => {
+            if omit_rewritten {
+                object.retain(|key, _| key != "rewritten" && !key.ends_with("_rewritten"));
+            }
+            if let Some(files) = object
+                .get_mut("files")
+                .and_then(serde_json::Value::as_array_mut)
+                .filter(|_| changed_only)
+            {
+                files.retain(|file| {
+                    let counts = [
+                        "count",
+                        "definition_count",
+                        "reference_count",
+                        "call_count",
+                        "edge_count",
+                        "inbound_edge_count",
+                        "outbound_edge_count",
+                    ];
+                    let present_counts: Vec<_> = counts
+                        .iter()
+                        .filter_map(|key| file.get(*key).and_then(serde_json::Value::as_u64))
+                        .collect();
+                    let has_result = file
+                        .get("candidate_count")
+                        .and_then(serde_json::Value::as_u64)
+                        .map_or_else(
+                            || {
+                                present_counts.is_empty()
+                                    || present_counts.iter().any(|count| *count > 0)
+                            },
+                            |count| count > 0,
+                        );
+                    (file.get("changed").is_some() || has_result)
+                        && file.get("changed").and_then(serde_json::Value::as_bool) != Some(false)
+                        && !file
+                            .get("findings")
+                            .and_then(serde_json::Value::as_array)
+                            .is_some_and(Vec::is_empty)
+                });
+            }
+            for child in object.values_mut() {
+                filter_report(child, omit_rewritten, changed_only);
+            }
+        }
+        serde_json::Value::Array(values) => {
+            for child in values {
+                filter_report(child, omit_rewritten, changed_only);
+            }
+        }
+        _ => {}
+    }
 }
 
 impl RuntimeSettings {

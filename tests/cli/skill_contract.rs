@@ -1,53 +1,64 @@
 use super::*;
 
-/// Extract runnable examples: `<command>...</command>` tags plus the command
-/// lines of multi-line `<example>` blocks. Prose that merely mentions
-/// `paredit ...` in backticks is deliberately excluded.
-fn skill_command_lines() -> Vec<String> {
-    let skill = fs::read_to_string("skills/paredit-cli/SKILL.md")
-        .expect("read skills/paredit-cli/SKILL.md");
-
+fn skill_command_lines(skill: &str) -> Vec<String> {
     let mut commands = Vec::new();
-    let mut in_example_block = false;
+    let mut in_fence = false;
     for line in skill.lines() {
-        let trimmed = line.trim();
-
-        if trimmed.starts_with("<example") {
-            in_example_block = !trimmed.contains("</example>");
-            continue;
-        }
-        if trimmed.contains("</example>") {
-            in_example_block = false;
-            continue;
-        }
-
-        if let Some(start) = trimmed.find("<command>paredit ") {
-            let rest = &trimmed[start + "<command>".len()..];
-            let end = rest.find("</command>").unwrap_or(rest.len());
-            commands.push(rest[..end].trim().to_owned());
-        } else if in_example_block {
-            if let Some(start) = trimmed.find("paredit ") {
-                commands.push(trimmed[start..].trim().to_owned());
-            }
+        let line = line.trim();
+        if line.starts_with("```") {
+            in_fence = !in_fence;
+        } else if in_fence && line.starts_with("paredit ") {
+            commands.push(line.to_owned());
         }
     }
+    assert!(!in_fence, "unclosed code fence");
     commands
 }
 
 #[test]
 fn skill_examples_reference_real_commands_and_flags() {
-    let capabilities = capability_map();
-    let lines = skill_command_lines();
+    let skill = fs::read_to_string("skills/paredit-cli/SKILL.md").expect("read skill");
+    let lines = skill_command_lines(&skill);
     assert!(
         lines.len() >= 6,
-        "expected the skill to contain its runnable paredit examples, found {}",
+        "expected runnable paredit examples, found {}",
         lines.len()
     );
-
-    let problems = validate_paredit_command_strings(&lines, &capabilities);
+    let problems = validate_paredit_command_strings(&lines, &capability_map());
     assert!(
         problems.is_empty(),
         "SKILL.md drifted from the real CLI:\n{}",
         problems.join("\n")
+    );
+}
+
+#[test]
+fn skill_description_fits_activation_budget() {
+    let skill = fs::read_to_string("skills/paredit-cli/SKILL.md").expect("read skill");
+    let description = skill
+        .lines()
+        .find_map(|line| line.strip_prefix("description: "))
+        .expect("description");
+    assert!(
+        description.len() <= 200,
+        "description is {} bytes",
+        description.len()
+    );
+}
+
+#[test]
+fn skill_command_validation_covers_single_level_and_global_flags() {
+    let capabilities = capability_map();
+    let valid = ["mcp", "serve", "lsp", "tui", "editor"]
+        .map(|name| format!("paredit --compact-json {name} --help"));
+    assert!(validate_paredit_command_strings(&valid, &capabilities).is_empty());
+    let invalid = [
+        "paredit --unknown-global mcp".to_owned(),
+        "paredit serve --unknown-flag".to_owned(),
+        "paredit --color mcp nonexistent".to_owned(),
+    ];
+    assert_eq!(
+        validate_paredit_command_strings(&invalid, &capabilities).len(),
+        3
     );
 }

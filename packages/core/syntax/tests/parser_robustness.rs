@@ -61,7 +61,6 @@ fn prefixes(source: &str, view: &ExpressionView, dialect: Dialect) -> Result<(),
         // Wrapping the original datum keeps prefixes in it intact while ensuring
         // that the chosen chain cannot merge with its first token. The small
         // lexicon deliberately excludes ambiguous prefix pairs (e.g. , and @).
-        // Hy ~(...) and Carp %/%@ are not reader prefixes in the current reader.
         let content = datum.span.slice(source);
         for first in 0..=choices.len() {
             for second in 0..=choices.len() {
@@ -78,9 +77,8 @@ fn prefixes(source: &str, view: &ExpressionView, dialect: Dialect) -> Result<(),
                             (_, "`") => ReaderPrefix::Quasiquote,
                             (_, "#'") => ReaderPrefix::Function,
                             (_, ",@") => ReaderPrefix::UnquoteSplicing,
-                            (Dialect::Clojure, "@") | (Dialect::Fennel, "#") => {
-                                ReaderPrefix::Function
-                            }
+                            (Dialect::Clojure, "@") => ReaderPrefix::Deref,
+                            (Dialect::Fennel, "#") => ReaderPrefix::Function,
                             (Dialect::Carp, "&") => ReaderPrefix::Ref,
                             (Dialect::Janet, ";") => ReaderPrefix::UnquoteSplicing,
                             _ => return Err(format!("unmapped {dialect:?} prefix {prefix:?}")),

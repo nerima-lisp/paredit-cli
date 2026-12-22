@@ -26,7 +26,7 @@ pub fn print_test_risk_report(
     match output {
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "command": "inspect test-risk",
                 "coverage_basis": COVERAGE_BASIS,

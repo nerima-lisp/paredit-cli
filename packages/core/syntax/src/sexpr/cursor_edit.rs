@@ -48,6 +48,7 @@ impl Edit {
             }
             .into());
         }
+
         let start = previous_char_boundary(input, offset)
             .ok_or(StructureError::NothingToDelete { offset })?;
         delete_character_at(input, tree, start)
@@ -64,6 +65,13 @@ impl Edit {
             return Err(StructureError::OffsetOutsideDocument {
                 offset,
                 length: input.len(),
+            }
+            .into());
+        }
+
+        if offset > 0 && input.as_bytes().get(offset - 1..=offset) == Some(b"\r\n") {
+            return Err(StructureError::NewlineInsideOpaqueText {
+                context: "a CRLF newline",
             }
             .into());
         }
@@ -105,9 +113,15 @@ impl Edit {
             ContextKind::Whitespace | ContextKind::Delimiter => {}
         }
 
-        let mut output = String::with_capacity(input.len() + 1);
+        let line_ending = input[offset..]
+            .find('\n')
+            .map(|next| offset + next)
+            .or_else(|| input[..offset].rfind('\n'))
+            .filter(|&newline| newline > 0 && input.as_bytes()[newline - 1] == b'\r')
+            .map_or("\n", |_| "\r\n");
+        let mut output = String::with_capacity(input.len() + line_ending.len());
         output.push_str(&input[..offset]);
-        output.push('\n');
+        output.push_str(line_ending);
         output.push_str(&input[offset..]);
         Ok(output)
     }
@@ -133,7 +147,19 @@ fn delete_character_at(input: &str, tree: &SyntaxTree, start: usize) -> SexprRes
             }
             span(start, end)
         }
-        ContextKind::Code | ContextKind::ReaderPrefix => span(start, end),
+        ContextKind::Code | ContextKind::ReaderPrefix => {
+            if let Some(node_id) = tree.innermost_node_at(start) {
+                let node = tree.node(node_id);
+                let content = content_start(node).get();
+                if start >= content
+                    && (escapes_next_character(input, content, start)
+                        || is_escaped_character(input, content, start))
+                {
+                    return Err(StructureError::DeleteWouldBreakEscape.into());
+                }
+            }
+            span(start, end)
+        }
     };
 
     let mut output = String::with_capacity(input.len());
@@ -177,6 +203,9 @@ fn string_removal(
 ) -> SexprResult<ByteSpan> {
     let literal = string_span_at(tree, start)
         .ok_or(StructureError::NotInsideStringLiteral { offset: start })?;
+    if !literal.slice(input).starts_with('"') {
+        return Err(StructureError::NotAStringLiteral.into());
+    }
     let open = literal.start().get();
     let close = literal.end().get() - 1;
 
@@ -206,6 +235,9 @@ fn comment_removal(tree: &SyntaxTree, offset: usize) -> SexprResult<()> {
         let end = comment.span().end().get();
         if offset < start || offset >= end {
             continue;
+        }
+        if comment.text().starts_with("#;") || comment.text().starts_with("#_") {
+            return Err(StructureError::DeleteWouldUncomment.into());
         }
         let opener = if comment.text().starts_with(';') {
             1
@@ -292,6 +324,30 @@ mod tests {
         assert!(error.to_string().contains("unbalance"), "{error}");
         let error = delete_backward(source, source.len()).unwrap_err();
         assert!(error.to_string().contains("unbalance"), "{error}");
+    }
+
+    #[test]
+    fn newline_preserves_crlf_and_refuses_splitting_it() {
+        let input = "(a b)\r\n(c d)\r\n";
+        let tree = SyntaxTree::parse(input).unwrap();
+        assert_eq!(
+            Edit::insert_newline(input, &tree, 3).unwrap(),
+            "(a \r\nb)\r\n(c d)\r\n"
+        );
+        assert!(Edit::insert_newline(input, &tree, 6).is_err());
+    }
+
+    #[test]
+    fn datum_comment_and_symbol_escape_cannot_be_partially_deleted() {
+        let input = "#;(abc) foo\\ bar";
+        let tree = SyntaxTree::parse_with_dialect(input, crate::dialect::Dialect::Scheme).unwrap();
+        let comment_offset = input.find("abc").unwrap();
+        let escape_offset = input.find('\\').unwrap();
+        for offset in [comment_offset, escape_offset, escape_offset + 1] {
+            assert!(Edit::delete_forward(input, &tree, offset).is_err());
+            assert!(Edit::delete_backward(input, &tree, offset + 1).is_err());
+        }
+        assert!(Edit::delete_forward(input, &tree, input.find("foo").unwrap()).is_ok());
     }
 
     #[test]

@@ -2,7 +2,7 @@ use paredit_core_cli::CommandResult;
 
 use crate::package_cycle_report::cli::args::PackageCycleReportArgs;
 use crate::package_cycle_report::cli::render::print_package_cycle_report;
-use crate::package_cycle_report::usecase::{
+use crate::package_cycle_report::domain::{
     PackageCyclePolicyOptions, analyze_package_cycles, collect_package_dependency_edges,
     evaluate_package_cycle_policy,
 };

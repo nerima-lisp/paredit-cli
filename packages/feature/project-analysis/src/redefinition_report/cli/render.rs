@@ -2,7 +2,7 @@ use paredit_core_cli::CliResult;
 use paredit_core_cli::safe_text;
 use serde_json::json;
 
-use crate::redefinition_report::usecase::{RedefinitionPolicy, RedefinitionSummary};
+use crate::redefinition_report::domain::{RedefinitionPolicy, RedefinitionSummary};
 use paredit_core_cli::args::OutputFormat;
 
 pub fn print_redefinition_report(
@@ -36,7 +36,7 @@ pub fn print_redefinition_report(
         OutputFormat::Json => {
             println!(
                 "{}",
-                serde_json::to_string_pretty(&json!({
+                paredit_core_cli::runtime::report_json(&json!({
                     "schema_version": 1,
                     "declared_count": summary.declared_count,
                     "redefinition_count": summary.redefinitions.len(),

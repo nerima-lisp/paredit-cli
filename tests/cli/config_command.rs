@@ -47,6 +47,59 @@ fn json_of(mut command: Command) -> serde_json::Value {
 }
 
 #[test]
+fn cache_directory_cannot_escape_a_non_git_project() {
+    for git in [false, true] {
+        let root = fresh_temp_dir("cache-project-boundary");
+        let project = root.join("project");
+        fs::create_dir_all(&project).unwrap();
+        if git {
+            fs::create_dir(project.join(".git")).unwrap();
+        }
+        write(
+            &project,
+            "paredit.toml",
+            "[cache]\ndir = \"../ext/cache\"\n",
+        );
+        write(&project, "a.lisp", "(defun a () 1)\n");
+        let workspace = paredit()
+            .current_dir(&project)
+            .args(["inspect", "workspace", "."])
+            .output()
+            .unwrap();
+        assert!(
+            workspace.status.success(),
+            "{}",
+            String::from_utf8_lossy(&workspace.stderr)
+        );
+        assert!(String::from_utf8_lossy(&workspace.stderr).contains("escapes"));
+        assert!(!root.join("ext/cache").exists());
+        let lint = paredit()
+            .current_dir(&project)
+            .args(["inspect", "lint", "a.lisp"])
+            .output()
+            .unwrap();
+        assert!(!lint.status.success());
+        assert!(String::from_utf8_lossy(&lint.stderr).contains("escapes project root"));
+        assert!(!root.join("ext/cache").exists());
+        let escaping = project.join("missing/../../ext/cache");
+        write(
+            &project,
+            "paredit.toml",
+            &format!("[cache]\ndir = {:?}\n", escaping.to_str().unwrap()),
+        );
+        let workspace = paredit()
+            .current_dir(&project)
+            .args(["inspect", "workspace", "."])
+            .output()
+            .unwrap();
+        assert!(workspace.status.success());
+        assert!(String::from_utf8_lossy(&workspace.stderr).contains("escapes"));
+        assert!(!root.join("ext/cache").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
 fn show_reports_the_built_in_defaults_when_nothing_is_configured() {
     let root = repo("config-defaults");
     let report = json_of(config(&root, &["show"]));
@@ -961,30 +1014,30 @@ fn an_explicit_dialect_flag_outranks_a_forced_configuration() {
     assert_eq!(report["dialect"], "racket");
 }
 
-/// A broken file must not become a broken tool. The command still runs; the
-/// warning points at where the problem is diagnosed properly.
 #[test]
-fn a_configuration_with_errors_is_skipped_rather_than_fatal() {
+fn lint_rejects_a_configuration_with_errors() {
     let root = repo("config-broken-skipped");
     write(&root, "a.lisp", "(defun f (x) x)\n");
     write(&root, "paredit.toml", "[lint]\npreset = \"everything\"\n");
 
     in_repo(&root, &["inspect", "lint", "a.lisp"])
         .assert()
-        .success()
-        .stderr(predicate::str::contains("paredit config check"));
+        .failure()
+        .stderr(predicate::str::contains("paredit config check"))
+        .stderr(predicate::str::contains("input.unparsable"));
 }
 
 #[test]
-fn a_configuration_that_cannot_be_parsed_is_skipped_rather_than_fatal() {
+fn lint_rejects_a_configuration_that_cannot_be_parsed() {
     let root = repo("config-unparsable-skipped");
     write(&root, "a.lisp", "(defun f (x) x)\n");
     write(&root, "paredit.toml", "this is not toml\n");
 
     in_repo(&root, &["inspect", "lint", "a.lisp"])
         .assert()
-        .success()
-        .stderr(predicate::str::contains("ignoring the configuration"));
+        .failure()
+        .stderr(predicate::str::contains("ignoring the configuration"))
+        .stderr(predicate::str::contains("input.unparsable"));
 }
 
 /// `inspect lint` defaults to `--output json` with no flag typed, so a
@@ -1000,13 +1053,13 @@ fn a_skipped_configuration_is_a_json_warning_when_the_command_defaults_to_json()
 
     let stderr = in_repo(&root, &["inspect", "lint", "a.lisp"])
         .assert()
-        .success()
+        .failure()
         .get_output()
         .stderr
         .clone();
     let text = String::from_utf8(stderr).expect("UTF-8");
-    let warning: serde_json::Value =
-        serde_json::from_str(&text).unwrap_or_else(|error| panic!("{error}: {text:?}"));
+    let mut values = serde_json::Deserializer::from_str(&text).into_iter::<serde_json::Value>();
+    let warning = values.next().expect("warning").expect("valid warning");
     assert_eq!(warning["status"], "warning");
     assert_eq!(warning["command"], "inspect lint");
     assert!(
@@ -1016,6 +1069,9 @@ fn a_skipped_configuration_is_a_json_warning_when_the_command_defaults_to_json()
             .contains("ignoring the configuration"),
         "{warning}"
     );
+    let failure = values.next().expect("error").expect("valid error");
+    assert_eq!(failure["error"]["code"], "input.unparsable");
+    assert!(values.next().is_none());
 }
 
 #[test]
@@ -1082,12 +1138,6 @@ fn show_without_for_reports_no_injections_at_all() {
 // different flag — a per-file analysis cache — so it is deliberately not used
 // here; see `cache_dir_does_not_reach_lints_unrelated_cache_dir_flag` in
 // `config_bridge.rs` for that boundary.
-//
-// Cache directories are independent `fresh_temp_dir`s rather than paths under
-// `root`: a cache directory created *inside* the scanned root invalidates its
-// own first entry (creating it changes the root's mtime/entry count after the
-// walk recorded them), which would make "was the cache resolved at all" and
-// "did the first lookup already go stale" the same observation.
 
 fn source_cache_outcome(root: &Path, extra: &[&str]) -> Option<String> {
     let mut command = in_repo(root, &["inspect", "sources", "."]);
@@ -1134,9 +1184,8 @@ fn the_environment_variable_activates_the_cache_with_no_flag() {
 fn a_configured_cache_dir_activates_the_cache_with_no_flag_or_variable() {
     let root = repo("cache-dir-config");
     write(&root, "a.lisp", "(defun f (x) (+ x 1))\n");
-    let cache = fresh_temp_dir("cache-dir-config-store");
-    // Absolute, so it resolves the same way regardless of where `paredit.toml`
-    // sits; the relative case is covered separately below through `config show`.
+    let cache = root.join(".cache-dir-config-store");
+    fs::create_dir(&cache).unwrap();
     write(
         &root,
         "paredit.toml",
@@ -1159,7 +1208,8 @@ fn a_configured_cache_dir_activates_the_cache_with_no_flag_or_variable() {
 fn an_explicit_flag_outranks_both_the_variable_and_the_configuration() {
     let root = repo("cache-dir-precedence");
     write(&root, "a.lisp", "(defun f (x) (+ x 1))\n");
-    let from_config = fresh_temp_dir("cache-dir-precedence-config");
+    let from_config = root.join(".cache-dir-precedence-config");
+    fs::create_dir(&from_config).unwrap();
     let from_env = fresh_temp_dir("cache-dir-precedence-env");
     let from_flag = fresh_temp_dir("cache-dir-precedence-flag");
     write(
@@ -1199,7 +1249,8 @@ fn an_explicit_flag_outranks_both_the_variable_and_the_configuration() {
 fn the_environment_variable_outranks_a_configured_cache_dir() {
     let root = repo("cache-dir-env-beats-config");
     write(&root, "a.lisp", "(defun f (x) (+ x 1))\n");
-    let from_config = fresh_temp_dir("cache-dir-env-beats-config-config");
+    let from_config = root.join(".cache-dir-env-beats-config-config");
+    fs::create_dir(&from_config).unwrap();
     let from_env = fresh_temp_dir("cache-dir-env-beats-config-env");
     write(
         &root,

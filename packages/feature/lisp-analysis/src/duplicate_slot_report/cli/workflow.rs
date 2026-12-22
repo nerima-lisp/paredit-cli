@@ -2,7 +2,7 @@ use paredit_core_cli::CommandResult;
 
 use crate::duplicate_slot_report::cli::args::DuplicateSlotReportArgs;
 use crate::duplicate_slot_report::cli::render::print_duplicate_slot_report;
-use crate::duplicate_slot_report::usecase::{
+use crate::duplicate_slot_report::domain::{
     DuplicateSlotPolicyOptions, collect_duplicate_slots, evaluate_duplicate_slot_policy,
     summarize_duplicate_slots,
 };

@@ -63,12 +63,15 @@ pub(super) fn head_has_registered_semantics(dialect: Dialect, head: &str) -> boo
             EmacsLispOperator::from_head(head).is_some()
                 || is_pure_standard_emacs_lisp_function(head)
         }
-        _ => {
+        Dialect::CommonLisp => {
             CommonLispOperator::from_head(head).is_some()
                 || is_pure_standard_function(head)
                 || is_standard_control_form(head)
                 || is_standard_declaration_identifier(head)
         }
+        Dialect::Clojure => matches!(head, "+" | "list"),
+        Dialect::Janet | Dialect::Fennel => head == "+",
+        _ => false,
     }
 }
 

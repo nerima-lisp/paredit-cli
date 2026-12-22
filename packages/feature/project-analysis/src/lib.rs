@@ -6,6 +6,7 @@ pub mod call_report;
 pub mod class_cycle_report;
 pub mod complexity_report;
 pub mod context_report;
+pub mod dependency_report;
 pub mod error;
 pub mod form_report;
 pub mod impact_report;

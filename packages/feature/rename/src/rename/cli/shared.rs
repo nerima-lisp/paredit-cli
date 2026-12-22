@@ -1,7 +1,7 @@
 use crate::error::{RenameError, RenamePlanError};
 use paredit_core_cli::{CliResult, CommandResult};
 
-use crate::rename::usecase::{self as rename_usecase, RenameTarget};
+use crate::rename::domain::{self as rename_usecase, RenameTarget};
 use paredit_core_syntax::dialect::Dialect;
 use paredit_core_syntax::sexpr::{Path, SymbolName, SyntaxTree};
 

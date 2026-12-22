@@ -63,14 +63,32 @@ pub(crate) fn diagnostics(
         }
     };
 
-    let active = resolve_active_rules(&RuleFilter::default(), &[]).unwrap_or_default();
+    let project = match crate::lint::pipeline::project(path) {
+        Ok(project) => project,
+        Err(error) => {
+            return vec![json!({
+                "range": range(document, point_at(0), encoding),
+                "severity": 1,
+                "source": "paredit",
+                "code": "input.unparsable",
+                "message": format!("paredit: lint configuration error: {error}"),
+            })];
+        }
+    };
+    let default_active = resolve_active_rules(&RuleFilter::default(), &[]).unwrap_or_default();
+    let active = project
+        .as_ref()
+        .map_or(default_active.as_slice(), |project| {
+            project.active.as_slice()
+        });
     let Ok(pass) = run_lint_pass(
         path,
         document.dialect,
         &tree,
         &document.text,
         LintPassRequest {
-            active: &active,
+            active,
+            selection: Some(active),
             settings: None,
             measure: false,
         },
@@ -78,13 +96,18 @@ pub(crate) fn diagnostics(
         return Vec::new();
     };
 
-    pass.findings
+    let empty = crate::lint::custom::CustomRules::default();
+    let custom = project.as_ref().map_or(&empty, |project| &project.custom);
+    let findings =
+        crate::lint::pipeline::merge_custom(pass.findings, custom, path, document.dialect, &tree);
+    let findings = crate::lint::pipeline::retain_unsuppressed(findings, &document.text, &tree);
+    findings
         .into_iter()
         .filter(|finding| active.contains(&finding.rule))
         .map(|finding| {
             json!({
                 "range": range(document, finding.span, encoding),
-                "severity": match rule_severity(finding.rule) {
+                "severity": match project.as_ref().map_or_else(|| rule_severity(finding.rule), |project| project.severity(finding.rule)) {
                     Severity::Error => 1,
                     Severity::Warning => 2,
                 },
@@ -97,7 +120,7 @@ pub(crate) fn diagnostics(
                     ),
                 },
                 "message": finding.message,
-                "data": { "category": rule_category(finding.rule) },
+                "data": { "category": project.as_ref().map_or_else(|| rule_category(finding.rule), |project| project.category(finding.rule)) },
             })
         })
         .collect()
@@ -273,14 +296,23 @@ pub(crate) fn code_actions(
     let Ok(tree) = SyntaxTree::parse_with_dialect(&document.text, document.dialect) else {
         return Vec::new();
     };
-    let active = resolve_active_rules(&RuleFilter::default(), &[]).unwrap_or_default();
-    let Ok(pass) = run_lint_pass(
+    let Ok(project) = crate::lint::pipeline::project(path) else {
+        return Vec::new();
+    };
+    let default_active = resolve_active_rules(&RuleFilter::default(), &[]).unwrap_or_default();
+    let active = project
+        .as_ref()
+        .map_or(default_active.as_slice(), |project| {
+            project.active.as_slice()
+        });
+    let Ok(mut pass) = run_lint_pass(
         path,
         document.dialect,
         &tree,
         &document.text,
         LintPassRequest {
-            active: &active,
+            active,
+            selection: Some(active),
             settings: None,
             measure: false,
         },
@@ -288,8 +320,38 @@ pub(crate) fn code_actions(
         return Vec::new();
     };
 
+    if let Some(project) = &project {
+        for (rule, finding) in project.custom.findings(&tree, document.dialect) {
+            if active.contains(&rule) {
+                if let Some(replacement) = finding.fix {
+                    pass.fixes.push((
+                        rule,
+                        finding.span,
+                        crate::lint::model::RuleFix::single(
+                            finding.span,
+                            replacement,
+                            format!("Apply the custom rule {rule}"),
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+    let suppressions = paredit_core_lint_engine::suppression::LintSuppressions::parse_in_tree(
+        &document.text,
+        &tree,
+    );
     pass.fixes
         .into_iter()
+        .filter(|(rule, span, _)| {
+            let offset = span.start().get().min(document.text.len());
+            let line = document.text.as_bytes()[..offset]
+                .iter()
+                .filter(|byte| **byte == b'\n')
+                .count()
+                + 1;
+            !suppressions.is_suppressed(rule, line)
+        })
         .filter(|(_, span, _)| overlaps(*span, selected))
         .map(|(rule, span, fix)| {
             let edits = fix

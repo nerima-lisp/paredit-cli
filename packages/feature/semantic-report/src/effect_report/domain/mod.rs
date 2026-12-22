@@ -36,13 +36,13 @@ mod policy;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use paredit_core_cli::report::line_of;
 use paredit_core_semantics::semantics::NodeKey;
 use paredit_core_semantics::semantics::binding::BindingTable;
 use paredit_core_semantics::semantics::value::service::constant_key;
 use paredit_core_semantics::semantics::value::{LiteralValue, PropagatableValue, ValueTable};
 use paredit_core_syntax::definition::{DefinitionShape, definition_shape};
 use paredit_core_syntax::dialect::Dialect;
+use paredit_core_syntax::report_types::line_of;
 use paredit_core_syntax::sexpr::reader::{atom_symbol_span, atom_symbol_text};
 use paredit_core_syntax::sexpr::{ByteSpan, ExpressionView};
 use paredit_core_syntax::view_query::list_head;

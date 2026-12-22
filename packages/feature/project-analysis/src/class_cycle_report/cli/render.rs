@@ -2,7 +2,7 @@ use paredit_core_cli::CliResult;
 use paredit_core_cli::safe_text;
 use serde_json::json;
 
-use crate::class_cycle_report::usecase::{ClassCyclePolicy, ClassCycleSummary};
+use crate::class_cycle_report::domain::{ClassCyclePolicy, ClassCycleSummary};
 use paredit_core_cli::args::OutputFormat;
 
 pub fn print_class_cycle_report(
@@ -28,7 +28,7 @@ pub fn print_class_cycle_report(
         OutputFormat::Json => {
             println!(
                 "{}",
-                serde_json::to_string_pretty(&json!({
+                paredit_core_cli::runtime::report_json(&json!({
                     "schema_version": 1,
                     "class_count": summary.class_count,
                     "cycle_count": summary.cycles.len(),

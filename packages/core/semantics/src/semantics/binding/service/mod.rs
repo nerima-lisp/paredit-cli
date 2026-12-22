@@ -9,7 +9,7 @@
 //! only the *direction* — a table keyed by position instead of a query keyed
 //! by name.
 //!
-//! Four dialects share the walk. Everything above the binder dispatch — scope
+//! The supported dialects share the walk. Everything above the binder dispatch — scope
 //! stack, reference resolution, opacity, quasiquote depth — is written once;
 //! [`binders`], [`emacs_lisp`] and [`scheme`] differ only in which shape each
 //! head has.
@@ -17,6 +17,7 @@
 mod assignments;
 mod binders;
 mod builder;
+mod clojure;
 mod emacs_lisp;
 mod lambda_lists;
 mod opacity;

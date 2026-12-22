@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use super::args::UnusedLocalCallableReportArgs;
 use super::render::print_unused_local_callable_report;
-use crate::unused_local_callable_report::usecase::{
+use crate::unused_local_callable_report::domain::{
     UnusedLocalCallablePolicyOptions, build_unused_local_callable_report,
     evaluate_unused_local_callable_policy,
 };

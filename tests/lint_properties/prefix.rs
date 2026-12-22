@@ -1452,6 +1452,8 @@ fn single_operand_arithmetic_preserves_moved_reader_prefixes() {
 
 #[test]
 fn prefix_preservation() {
+    check_source(Dialect::CommonLisp, "(,(+ ; note\n a))\n")
+        .expect("commented arithmetic preserves the unquote prefix");
     check_source(Dialect::CommonLisp, "`(a ,(typep x 'string))")
         .expect("typep fix preserves the unquote prefix");
     super::support::run_property_prefix(

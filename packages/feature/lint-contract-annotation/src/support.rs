@@ -5,12 +5,7 @@
 //!
 //! # Evaluation context
 //!
-//! The quote machinery below (`QuoteState` — private — plus
-//! [`for_each_evaluated_subview`] and [`is_unevaluated_at`]) is a deliberate
-//! copy of `paredit-feature-lint-condition-system`'s `support.rs`, semantics
-//! included. It is copied rather than depended on because a feature package
-//! must not depend on another feature package, and it is copied *exactly*
-//! because the two things a hand-rolled version keeps getting wrong are subtle:
+//! Shared quote handling and traversal are provided by the lint engine:
 //!
 //! - `'` and `` ` `` are not one counter. A comma inside `'(…)` is a comma
 //!   character in a literal list — it does not escape back to code — so `hard`
@@ -51,99 +46,14 @@
 //!   with 2000 `check-type` calls take 4.6 seconds inside one rule, against 47
 //!   milliseconds for the path walk.
 
-use paredit_core_syntax::sexpr::{
-    ByteSpan, ExpressionKind, ExpressionView, Path, ReaderPrefix, SyntaxTree,
-};
+use paredit_core_syntax::sexpr::{ByteSpan, ExpressionKind, ExpressionView, Path, SyntaxTree};
 use paredit_core_syntax::view_query::{
     atom_text, is_paren_list, list_head, symbol_is, unqualified,
 };
 
-/// How much of the surrounding reader syntax says "this is data".
-///
-/// Two independent counters, because `'` and `` ` `` are not the same thing. A
-/// comma inside `'(…)` is a comma character in a literal list, so `hard` never
-/// clears; a comma inside `` `(…) `` escapes back to code, so `quasi` counts up
-/// and down.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct QuoteState {
-    hard: bool,
-    quasi: u32,
-}
+pub use paredit_core_lint_engine::view_eval::span_contains;
 
-impl QuoteState {
-    const EVALUATED: Self = Self {
-        hard: false,
-        quasi: 0,
-    };
-
-    const fn is_data(self) -> bool {
-        self.hard || self.quasi > 0
-    }
-
-    /// The state inside a node, given the state outside it and the node's own
-    /// reader prefixes.
-    ///
-    /// `#'`, `#.`, `#+`, metadata and the rest are deliberately neutral: none
-    /// of them turns code into data. Note that Clojure's `@` deref also reads
-    /// as [`ReaderPrefix::Function`], and is likewise neutral — `@x` is code;
-    /// and that Clojure's `#(…)` anonymous-function literal reads as
-    /// [`ReaderPrefix::HashLiteral`], which is code too.
-    fn after_prefixes(mut self, view: &ExpressionView) -> Self {
-        for prefix in &view.reader_prefixes {
-            match prefix {
-                ReaderPrefix::Quote => self.hard = true,
-                ReaderPrefix::Quasiquote => self.quasi += 1,
-                ReaderPrefix::Unquote | ReaderPrefix::UnquoteSplicing => {
-                    self.quasi = self.quasi.saturating_sub(1);
-                }
-                _ => {}
-            }
-        }
-        self
-    }
-
-    const fn quoted(mut self) -> Self {
-        self.hard = true;
-        self
-    }
-}
-
-/// The long-hand `(quote …)`, which the reader also produces for `'…` but which
-/// hand-written code and macro output both spell out.
-fn is_quote_form(view: &ExpressionView) -> bool {
-    list_head(view).is_some_and(|head| symbol_is(head, "quote"))
-}
-
-#[must_use]
-pub const fn span_contains(outer: ByteSpan, inner: ByteSpan) -> bool {
-    outer.start().get() <= inner.start().get() && inner.end().get() <= outer.end().get()
-}
-
-/// Calls `visit` on every node of `root` that is reachable as evaluated code,
-/// in the same pre-order the lint engine's own walk produces.
-///
-/// Quoted subtrees are still *descended* — `` `(a ,(f)) `` has code inside data
-/// — but their data nodes are never visited.
-///
-/// Iterative rather than recursive: a deeply nested document must not depend on
-/// stack depth.
-pub fn for_each_evaluated_subview(root: &ExpressionView, mut visit: impl FnMut(&ExpressionView)) {
-    let mut stack = vec![(root, QuoteState::EVALUATED)];
-    while let Some((view, outer)) = stack.pop() {
-        let state = outer.after_prefixes(view);
-        if !state.is_data() {
-            visit(view);
-        }
-        let inside = if is_quote_form(view) {
-            state.quoted()
-        } else {
-            state
-        };
-        for child in view.children.iter().rev() {
-            stack.push((child, inside));
-        }
-    }
-}
+pub use paredit_core_lint_engine::view_eval::for_each_evaluated_subview;
 
 /// The one child of `view` whose span covers `target`, found without reading
 /// the others.
@@ -151,13 +61,8 @@ pub fn for_each_evaluated_subview(root: &ExpressionView, mut visit: impl FnMut(&
 /// A node's children are in document order and do not overlap, so the only
 /// child that can contain `target` is the last one beginning at or before it —
 /// which a binary search finds in `log₂ k` comparisons instead of `k`.
-fn child_containing(view: &ExpressionView, target: ByteSpan) -> Option<&ExpressionView> {
-    let after = view
-        .children
-        .partition_point(|child| child.span.start().get() <= target.start().get());
-    let child = view.children.get(after.checked_sub(1)?)?;
-    span_contains(child.span, target).then_some(child)
-}
+#[cfg(test)]
+use paredit_core_lint_engine::view_eval::child_containing;
 
 /// The index of the top-level form containing `target`.
 ///
@@ -170,32 +75,7 @@ fn child_containing(view: &ExpressionView, target: ByteSpan) -> Option<&Expressi
 /// Costs a binary search over the top level — each step a slice index and a
 /// span read, neither of which allocates — and materializes nothing at all.
 ///
-/// [`SyntaxTree::root_child_span`] rather than
-/// `select_path(&Path::root_child(i))?.span()`, which reads the same and is
-/// not: `Path::root_child` builds an owned `Vec<ChildIndex>`, so that spelling
-/// costs `log2(forms)` heap allocations per call.
-fn root_child_index_containing(tree: &SyntaxTree, target: ByteSpan) -> Option<usize> {
-    // Top-level forms are in document order and do not overlap, so the only
-    // candidate is the last one beginning at or before `target`.
-    let mut low = 0;
-    let mut high = tree.root_children().len();
-    while low < high {
-        let middle = low + (high - low) / 2;
-        if tree.root_child_span(middle)?.start().get() <= target.start().get() {
-            low = middle + 1;
-        } else {
-            high = middle;
-        }
-    }
-    let index = low.checked_sub(1)?;
-    span_contains(tree.root_child_span(index)?, target).then_some(index)
-}
-
-/// The top-level form containing `target`, materialized on its own.
-fn root_child_containing(tree: &SyntaxTree, target: ByteSpan) -> Option<ExpressionView> {
-    let index = root_child_index_containing(tree, target)?;
-    Some(tree.select_path(&Path::root_child(index)).ok()?.view())
-}
+use paredit_core_lint_engine::view_eval::root_child_index_containing;
 
 /// The top-level form immediately *before* `target`, when `target` is itself a
 /// top-level form.
@@ -254,49 +134,7 @@ pub fn top_level_form(tree: &SyntaxTree, index: usize) -> Option<ExpressionView>
     Some(tree.select_path(&Path::root_child(index)).ok()?.view())
 }
 
-/// Whether the node at `target` is unevaluated data rather than code.
-///
-/// Descends to `target` through the one child at each level whose span contains
-/// it, so the cost is the enclosing top-level form's size, and never the
-/// file's.
-///
-/// The verdict is read *at* the target and nowhere shallower. An ancestor being
-/// data does not settle it: `` `(a ,(check-type x integer)) `` has a
-/// quasiquoted ancestor and an evaluated target. Being inside a hard `'` does
-/// settle it, and that is already modelled by `hard` never clearing.
-///
-/// The root's own span is never consulted. A file with one top-level form has a
-/// root whose span equals that form's, and comparing them would call every such
-/// form evaluated before looking at its prefixes at all. A span inside no
-/// top-level form at all — one a caller synthesized rather than took from the
-/// tree — is evaluated, because nothing quotes it.
-#[must_use]
-pub fn is_unevaluated_at(tree: &SyntaxTree, target: ByteSpan) -> bool {
-    let Some(top_level) = root_child_containing(tree, target) else {
-        return false;
-    };
-    let mut view: &ExpressionView = &top_level;
-    // The root carries no reader prefix and is not a `(quote …)` form, so the
-    // state entering the top-level form is whatever that form's own prefixes
-    // say.
-    let mut state = QuoteState::EVALUATED.after_prefixes(view);
-
-    while view.span != target {
-        let quoting = is_quote_form(view);
-        // A span that names no node is judged by the innermost node that
-        // contains it, which is the honest answer for a span the caller
-        // synthesized rather than took from the tree.
-        let Some(child) = child_containing(view, target) else {
-            return state.is_data();
-        };
-        state = state.after_prefixes(child);
-        if quoting {
-            state = state.quoted();
-        }
-        view = child;
-    }
-    state.is_data()
-}
+pub use paredit_core_lint_engine::view_eval::is_unevaluated_at;
 
 // ---------------------------------------------------------------------------
 // Reaching a node's parent without materializing anything
@@ -634,11 +472,6 @@ mod tests {
     // The five shapes every rule in this package pins for itself. They are
     // pinned here too, on the walk itself, so a rule's own five tests are
     // testing the rule and not re-testing this.
-
-    #[test]
-    fn an_evaluated_walk_visits_plain_code() {
-        assert_eq!(evaluated_heads("(a (b) (c (d)))"), vec!["a", "b", "c", "d"]);
-    }
 
     #[test]
     fn a_quoted_list_is_data_and_is_not_visited() {

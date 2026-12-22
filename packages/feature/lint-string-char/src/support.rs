@@ -34,147 +34,14 @@
 
 use std::borrow::Cow;
 
-use paredit_core_syntax::sexpr::{ByteSpan, ExpressionView, ReaderPrefix, SyntaxTree};
+use paredit_core_syntax::sexpr::{ByteSpan, ExpressionView};
+#[cfg(test)]
+use paredit_core_syntax::sexpr::{ReaderPrefix, SyntaxTree};
 use paredit_core_syntax::view_query::{atom_text, list_head, symbol_is};
 
 // -- evaluation context ------------------------------------------------------
 
-/// How much of the surrounding reader syntax says "this is data".
-///
-/// Two independent counters, because `'` and `` ` `` are not the same thing. A
-/// comma inside `'(…)` is a comma character in a literal list, so `hard` never
-/// clears; a comma inside `` `(…) `` escapes back to code, so `quasi` counts up
-/// and down. A single depth counter reads `'(a ,(format …))` as code, which it
-/// is not.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct QuoteState {
-    hard: bool,
-    quasi: u32,
-}
-
-impl QuoteState {
-    const EVALUATED: Self = Self {
-        hard: false,
-        quasi: 0,
-    };
-
-    const fn is_data(self) -> bool {
-        self.hard || self.quasi > 0
-    }
-
-    /// The state inside a node, given the state outside it and the node's own
-    /// reader prefixes.
-    ///
-    /// `#'`, `#.`, `#+`, metadata and the rest are deliberately neutral: none
-    /// of them turns code into data.
-    fn after_prefixes(mut self, view: &ExpressionView) -> Self {
-        for prefix in &view.reader_prefixes {
-            match prefix {
-                ReaderPrefix::Quote => self.hard = true,
-                ReaderPrefix::Quasiquote => self.quasi += 1,
-                ReaderPrefix::Unquote | ReaderPrefix::UnquoteSplicing => {
-                    self.quasi = self.quasi.saturating_sub(1);
-                }
-                _ => {}
-            }
-        }
-        self
-    }
-
-    const fn quoted(mut self) -> Self {
-        self.hard = true;
-        self
-    }
-}
-
-/// The long-hand `(quote …)`, which the reader also produces for `'…` but which
-/// hand-written code and macro output both spell out.
-fn is_quote_form(view: &ExpressionView) -> bool {
-    list_head(view).is_some_and(|head| symbol_is(head, "quote"))
-}
-
-const fn span_contains(outer: ByteSpan, inner: ByteSpan) -> bool {
-    outer.start().get() <= inner.start().get() && inner.end().get() <= outer.end().get()
-}
-
-/// Calls `visit` on every node of `root` that is reachable as evaluated code,
-/// in the same pre-order the lint engine's own walk produces.
-///
-/// Quoted subtrees are still *descended* — `` `(a ,(format …)) `` has code
-/// inside data — but their data nodes are never visited. Iterative rather than
-/// recursive, so a deeply nested file cannot overflow the stack.
-///
-/// This is the walk the standalone `inspect <rule>` reports use. The registered
-/// rules do not use it: the dispatcher hands them head-matched nodes
-/// *including* the ones inside `'(…)`, and they call [`is_unevaluated_at`]
-/// instead.
-pub fn for_each_evaluated_subview(root: &ExpressionView, mut visit: impl FnMut(&ExpressionView)) {
-    let mut stack = vec![(root, QuoteState::EVALUATED)];
-    while let Some((view, outer)) = stack.pop() {
-        let state = outer.after_prefixes(view);
-        if !state.is_data() {
-            visit(view);
-        }
-        let inside = if is_quote_form(view) {
-            state.quoted()
-        } else {
-            state
-        };
-        for child in view.children.iter().rev() {
-            stack.push((child, inside));
-        }
-    }
-}
-
-/// Whether the node at `target` is unevaluated data rather than code.
-///
-/// Descends from the root through the one child at each level whose span
-/// contains `target`, so the cost is the node's depth, not the file's size.
-///
-/// The verdict is read *at* the target and nowhere shallower. An ancestor being
-/// data does not settle it: `` `(a ,(format t "~Q")) `` has a quasiquoted
-/// ancestor and an evaluated target. Being inside a hard `'` does settle it,
-/// and that is already modelled by `hard` never clearing.
-///
-/// The root's own span is never consulted. A file with one top-level form has a
-/// root whose span equals that form's, and comparing them would call every such
-/// form evaluated before looking at its prefixes at all.
-///
-/// # Cost
-///
-/// `SyntaxTree::root_view` deep-materializes the document and is not cached, so
-/// this is expensive and every caller here calls it *only after* a violation is
-/// confirmed — that is, on a control string that is already known to be
-/// malformed. A file with no findings never reaches it, which is what the
-/// `clean/forms/*` benchmarks measure.
-#[must_use]
-pub fn is_unevaluated_at(tree: &SyntaxTree, target: ByteSpan) -> bool {
-    let root = tree.root_view();
-    let mut view: &ExpressionView = &root;
-    let mut state = QuoteState::EVALUATED;
-
-    loop {
-        let quoting = is_quote_form(view);
-        // A span that names no node is judged by the innermost node that
-        // contains it, which is the honest answer for a span the caller
-        // synthesized rather than took from the tree.
-        let Some(child) = view
-            .children
-            .iter()
-            .find(|child| span_contains(child.span, target))
-        else {
-            return state.is_data();
-        };
-        state = state.after_prefixes(child);
-        if quoting {
-            state = state.quoted();
-        }
-        view = child;
-        if view.span == target {
-            return state.is_data();
-        }
-    }
-}
+pub use paredit_core_lint_engine::view_eval::{for_each_evaluated_subview, is_unevaluated_at};
 
 // -- reaching the control string ---------------------------------------------
 
@@ -627,11 +494,6 @@ mod tests {
             }
         });
         heads
-    }
-
-    #[test]
-    fn an_evaluated_walk_visits_plain_code() {
-        assert_eq!(evaluated_heads("(a (b) (c (d)))"), vec!["a", "b", "c", "d"]);
     }
 
     #[test]

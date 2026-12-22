@@ -64,6 +64,9 @@ pub enum BindingSelectionError {
     #[error("selected form is not a supported binding form")]
     UnsupportedForm,
 
+    #[error("new binding name would capture or conflict with another name")]
+    NameCapture,
+
     #[error("selected let form must contain bindings")]
     LetMissingBindings,
 
@@ -268,6 +271,8 @@ pub enum RenameControlError {
 /// Anything a rename can refuse to do.
 #[derive(Debug, PartialEq, Eq, Error)]
 pub enum RenameError {
+    #[error("rename-function cannot safely rewrite a qualified reference or conflicting binding")]
+    UnsafeFunctionRename,
     /// A refusal this package shares with every other structural edit.
     #[error(transparent)]
     Edit(#[from] EditRefusal),
@@ -347,6 +352,9 @@ pub type RenameResult<T> = std::result::Result<T, RenameError>;
 #[must_use]
 pub const fn code_of(error: &RenameError) -> paredit_core_cli::diagnosis::ErrorCode {
     match error {
+        RenameError::UnsafeFunctionRename => {
+            paredit_core_cli::diagnosis::ErrorCode::RefusalTargetChanged
+        }
         RenameError::Edit(edit) => paredit_core_cli::diagnosis::code_for_edit_refusal(edit),
 
         RenameError::Binding(_)

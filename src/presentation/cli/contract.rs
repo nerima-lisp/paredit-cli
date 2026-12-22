@@ -3,7 +3,7 @@ use serde_json::{Map, Value, json};
 use paredit_core_lint_engine::policy::RuleDialectScope;
 use paredit_core_lint_engine::rule::LintRule;
 use paredit_core_syntax::dialect::{Dialect, SemanticOperation};
-use paredit_feature_emacs_lisp::file_report::usecase::supports_emacs_lisp_file_report_dialect;
+use paredit_feature_emacs_lisp::file_report::domain::supports_emacs_lisp_file_report_dialect;
 use paredit_feature_inline::inline_function::domain::supports_inline_function_dialect;
 use paredit_feature_inline::inline_let::domain::supports_inline_let_dialect;
 use paredit_feature_lint_repl_debug::leftover_print_debug::domain::heads_for as leftover_print_debug_heads_for;
@@ -683,7 +683,7 @@ const STRUCTURAL_COMMANDS: [&str; 33] = [
     "migrate run",
 ];
 
-const SEMANTIC_COMMANDS: [&str; 89] = [
+const SEMANTIC_COMMANDS: [&str; 90] = [
     "refactor step",
     "refactor bulk",
     "refactor unwrap-body",
@@ -703,6 +703,7 @@ const SEMANTIC_COMMANDS: [&str; 89] = [
     "refactor workspace-plan",
     "refactor workspace-preview",
     "refactor workspace-execute",
+    "refactor execute",
     "refactor remove-definition",
     "refactor remove-unused-definitions",
     "refactor add-ignore-declaration",
@@ -858,7 +859,7 @@ const COMMON_LISP_FAMILY_REPORTS: [&str; 1] = ["inspect test-risk"];
 
 /// Structural refactors and workflow plumbing that need no dialect-specific
 /// semantic model. This tier does not promise preservation of program meaning.
-const SYNTAX_TIER_REFACTORS: [&str; 23] = [
+const SYNTAX_TIER_REFACTORS: [&str; 24] = [
     "refactor step",
     "refactor bulk",
     "refactor unwrap-body",
@@ -878,6 +879,7 @@ const SYNTAX_TIER_REFACTORS: [&str; 23] = [
     "refactor workspace-plan",
     "refactor workspace-preview",
     "refactor workspace-execute",
+    "refactor execute",
     "refactor move-form",
     "refactor insert-top-level",
     "refactor replacement-plan",

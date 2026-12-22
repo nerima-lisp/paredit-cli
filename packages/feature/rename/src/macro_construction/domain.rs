@@ -86,13 +86,14 @@ pub fn find_macro_construction_sites(
     symbol: Option<&str>,
 ) -> Vec<MacroConstructionSite> {
     let mut sites = Vec::new();
-    let mut stack = vec![tree.root_view()];
+    let document = tree.root_view();
+    let mut stack = vec![&document];
 
     while let Some(view) = stack.pop() {
-        if let Some(site) = classify_call(&view, source, symbol) {
+        if let Some(site) = classify_call(view, source, symbol) {
             sites.push(site);
         }
-        stack.extend(view.children.iter().cloned());
+        stack.extend(view.children.iter());
     }
 
     // Source order. The walk is a stack, so the natural order is neither

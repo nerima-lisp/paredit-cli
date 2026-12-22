@@ -453,16 +453,7 @@ mod tests {
     #[test]
     fn deeply_nested_definition_scan_has_linear_path_work() {
         const DEPTH: usize = 6_000;
-        let mut input = String::with_capacity(DEPTH * 2 + 1);
-        for _ in 0..DEPTH {
-            input.push('(');
-        }
-        input.push('x');
-        for _ in 0..DEPTH {
-            input.push(')');
-        }
-
-        let tree = SyntaxTree::parse(&input).expect("deep input parses");
+        let tree = paredit_core_syntax::sexpr::test_support::nested(DEPTH, "x");
         let path = Path::root_child(0);
         let view = tree.select_path(&path).expect("root exists").view();
         let mut definitions = Vec::new();

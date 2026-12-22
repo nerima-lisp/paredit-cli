@@ -25,6 +25,7 @@ use crate::checklist::{self, Namespace};
 use crate::fs_util::{insert_sorted_mod_line, write_new_file};
 use crate::repo::Repo;
 
+use paredit_core_syntax::dialect::Dialect;
 use paredit_core_syntax::selector::pattern::{CaptureKind, Pattern, Rest};
 use paredit_core_syntax::sexpr::{Delimiter, ReaderPrefix};
 use paredit_feature_lint_custom::ruleset::{self, CustomRule, RuleTest};
@@ -111,18 +112,7 @@ impl CustomRuleSeed {
 /// what the seed pattern looked like — not a re-parsed value — so an
 /// approximate but recognizable rendering is enough.
 fn render_reader_prefix(prefix: ReaderPrefix) -> &'static str {
-    match prefix {
-        ReaderPrefix::Quote => "'",
-        ReaderPrefix::Quasiquote => "`",
-        ReaderPrefix::Unquote => ",",
-        ReaderPrefix::UnquoteSplicing => ",@",
-        ReaderPrefix::Function => "#'",
-        ReaderPrefix::ReadEval => "#.",
-        ReaderPrefix::HashLiteral => "#",
-        ReaderPrefix::Metadata => "^",
-        ReaderPrefix::ReaderConditional => "#?",
-        ReaderPrefix::ReaderConditionalSplicing => "#?@",
-    }
+    prefix.as_source_for_dialect(Dialect::CommonLisp)
 }
 
 fn render_reader_prefixes(prefixes: &[ReaderPrefix]) -> String {
@@ -618,14 +608,17 @@ pub fn run(repo: &Repo, options: &NewLintRuleOptions) -> Result<()> {
              use crate::{snake}::usecase::{{\n\
              \x20   {pascal}PolicyOptions, collect_{snake}, evaluate_{snake}_policy, summarize_{snake},\n\
              }};\n\
-             use paredit_core_cli::shared::{{expand_input_files, read_input_dialect_and_tree}};\n\n\
+             use paredit_core_cli::report::analyze_files_ordered;\n\
+             use paredit_core_cli::shared::expand_input_files;\n\n\
              pub fn {snake}_report(args: {pascal}ReportArgs) -> CommandResult {{\n\
              \x20   let files = expand_input_files(&args.files, args.dialect)?;\n\n\
              \x20   let mut scanned_form_count = 0;\n\
              \x20   let mut violations = Vec::new();\n\n\
-             \x20   for file in &files {{\n\
-             \x20       let (_, dialect, tree) = read_input_dialect_and_tree(Some(file.clone()), args.dialect)?;\n\
-             \x20       let (file_form_count, file_violations) = collect_{snake}(file, dialect, &tree)?;\n\
+             \x20   let results = analyze_files_ordered(&files, args.dialect, |file, dialect, tree, _| {{\n\
+             \x20       collect_{snake}(file, dialect, tree).map_err(paredit_core_cli::CommandFailure::from)\n\
+             \x20   }});\n\
+             \x20   for result in results {{\n\
+             \x20       let (file_form_count, file_violations) = result?;\n\
              \x20       scanned_form_count += file_form_count;\n\
              \x20       violations.extend(file_violations);\n\
              \x20   }}\n\n\

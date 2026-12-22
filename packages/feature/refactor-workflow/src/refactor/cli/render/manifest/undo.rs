@@ -49,7 +49,7 @@ pub fn print_refactor_undo_result(
         OutputFormat::Json => {
             println!(
                 "{}",
-                serde_json::to_string_pretty(&json!({
+                paredit_core_cli::runtime::report_json(&json!({
                     "schema_version": 1,
                     "journal_path": result.journal_path.display().to_string(),
                     "operation": result.operation,

@@ -260,11 +260,16 @@ mod tests {
     #[test]
     fn reports_statistics_for_deeply_nested_forms_without_recursion() {
         const DEPTH: usize = 30_000;
-        let mut input = "(".repeat(DEPTH);
-        input.push('x');
-        input.push_str(&")".repeat(DEPTH));
-
-        let result = report(&input, Path::root_child(0), false);
+        let tree = paredit_core_syntax::sexpr::test_support::nested(DEPTH, "x");
+        let path = Path::root_child(0);
+        let target = tree.select_path(&path).expect("select target").view();
+        let result = build_form_report(FormReportRequest {
+            input: tree.source(),
+            dialect: Dialect::CommonLisp,
+            path: Some(path),
+            target,
+            include_source: false,
+        });
 
         assert_eq!(result.atom_count, 1);
         assert_eq!(result.list_count, DEPTH);

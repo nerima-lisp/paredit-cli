@@ -152,7 +152,7 @@ fn print_let_report(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "dialect": dialect.label(),
                 "let_form_count": reports.len(),
@@ -186,7 +186,7 @@ fn print_multi_file_let_report(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "file_count": per_file.len(),
                 "summary": policy_summary_json(policy),

@@ -64,7 +64,7 @@ pub fn print_refactor_verification(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "operation": verification.operation.label(),
                 "phase": verification.phase.label(),

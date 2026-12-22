@@ -5,7 +5,7 @@ use super::args::ReplaceFunctionCallsArgs;
 use super::render::replace_call::print_replace_function_calls_report;
 use super::shared::evaluate_call_site_policy;
 use super::types::{PendingReplaceFunctionCallsFile, ReplaceFunctionCallsFileReport};
-use crate::rename::usecase::{self as rename_usecase, ReplaceFunctionCallsScope};
+use crate::rename::domain::{self as rename_usecase, ReplaceFunctionCallsScope};
 use paredit_core_cli::shared::{read_input_and_dialect, write_files_with_rollback};
 
 pub fn replace_function_calls(args: ReplaceFunctionCallsArgs) -> CommandResult {

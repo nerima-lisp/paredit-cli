@@ -1,4 +1,4 @@
-use crate::inline_literal_constant::usecase::{
+use crate::inline_literal_constant::domain::{
     InlineLiteralConstantPlan, InlineLiteralConstantRequest, plan_inline_literal_constant,
 };
 use clap::Args;
@@ -62,7 +62,7 @@ fn print_plan(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "dialect": plan.dialect.label(),
                 "path": plan.path.to_string(),
                 "definition_span": {

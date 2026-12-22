@@ -85,7 +85,7 @@ A single run on one developer machine (Apple M-series, =--profile bench=) — ag
 | =reader-conditional= | 1   | 43 101     | 9.5 MB    | 5.3x          | 101          |
 | =reader-conditional= | 128 | 5 515 803  | 660.0 MB  | 4.9x          | 95           |
 
-The ratio is flat across two orders of magnitude, so the cost is linear in file size, and essentially all of the constant is the node arena rather than the retained source: this fixture produces one node per 5.7 source bytes, so a =Node='s 72 bytes is most of the 15x. Reader conditionals fold, so they cost ~5x on the same bytes; per /node/ the two shapes agree, which confirms node count is the whole story.
+The ratio is flat across two orders of magnitude, so the cost is linear in file size, and most of the constant is the node arena rather than the retained source: this fixture produces one node per 5.7 source bytes, so a =Node='s 72 bytes is most of the 15x. Reader conditionals fold, so they cost ~5x on the same bytes; per /node/ the two shapes agree, which confirms node count is the whole story.
 
 =Node= was 152 bytes and the ratio 30x until the layout was tightened — =ByteOffset= and =NodeId= narrowed to =u32=, and the two reader-prefix vectors moved behind one =Option<Box<_>>=. A =const= assertion beside the struct now holds it at 72. Nothing about a node's meaning changed: the same document produces bit-identical node counts before and after.
 

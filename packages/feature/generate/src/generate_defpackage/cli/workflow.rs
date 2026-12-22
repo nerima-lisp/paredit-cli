@@ -11,7 +11,7 @@ use paredit_core_syntax::sexpr::{ByteOffset, ByteSpan, SyntaxTree};
 
 use crate::generate_defpackage::cli::args::GenerateDefpackageArgs;
 use crate::generate_defpackage::cli::render::print_defpackage_plan;
-use crate::generate_defpackage::usecase::plan_defpackage;
+use crate::generate_defpackage::domain::plan_defpackage;
 
 pub fn generate_defpackage(args: GenerateDefpackageArgs) -> CliResult<()> {
     let (input, dialect, tree) = read_input_dialect_and_tree(args.file.clone(), args.dialect)?;

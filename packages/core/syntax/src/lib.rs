@@ -9,6 +9,7 @@ pub mod expression_equality;
 pub mod form_shape;
 pub mod graph;
 pub mod leading_trivia;
+pub mod report_types;
 pub mod scheme;
 pub mod selector;
 pub mod sexpr;

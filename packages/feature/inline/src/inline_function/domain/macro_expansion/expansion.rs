@@ -11,12 +11,13 @@ use super::substitute_inline_function_body;
 
 pub fn expand_unquote_expression(
     dialect: Dialect,
+    input: &str,
     view: &ExpressionView,
     body_bindings: &[(String, String)],
     argument_bindings: &[(String, String)],
     reference_counts: &mut BTreeMap<String, usize>,
 ) -> InlineResult<String> {
-    let literal_source = render_unquoted_source(view)?;
+    let literal_source = render_unquoted_source(view, input)?;
     let literal_tree =
         paredit_core_syntax::sexpr::SyntaxTree::parse_with_dialect(&literal_source, dialect)
             .map_err(|_| InlineInternalError::InvalidUnquote)?;
@@ -93,6 +94,7 @@ pub fn parse_single_expression_tree(
 
 pub fn expand_unquote_splicing(
     dialect: Dialect,
+    input: &str,
     view: &ExpressionView,
     body_bindings: &[(String, String)],
     argument_bindings: &[(String, String)],
@@ -100,6 +102,7 @@ pub fn expand_unquote_splicing(
 ) -> InlineResult<Vec<String>> {
     let expanded = expand_unquote_expression(
         dialect,
+        input,
         view,
         body_bindings,
         argument_bindings,
@@ -117,6 +120,6 @@ pub fn expand_unquote_splicing(
     Ok(expression
         .children
         .iter()
-        .map(render_literal_expression)
+        .map(|child| render_literal_expression(child, &expanded))
         .collect())
 }

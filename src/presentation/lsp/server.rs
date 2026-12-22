@@ -137,6 +137,9 @@ impl Server {
         let (Some(uri), Some(text)) = (document["uri"].as_str(), document["text"].as_str()) else {
             return Outcome::Silent;
         };
+        if !self.documents.accepts(uri, text) {
+            return Outcome::Silent;
+        }
         self.documents.open(
             uri.to_owned(),
             text.to_owned(),
@@ -157,6 +160,9 @@ impl Server {
         else {
             return Outcome::Silent;
         };
+        if !self.documents.accepts(uri, text) {
+            return Outcome::Silent;
+        }
         self.documents.change(
             uri,
             text.to_owned(),
@@ -232,6 +238,9 @@ impl Server {
         let Some(positions) = params["positions"].as_array() else {
             return Outcome::Fail(ResponseError::invalid_params("positions must be an array"));
         };
+        if positions.len() > 1024 {
+            return Outcome::Fail(ResponseError::invalid_params("too many positions"));
+        }
         let mut ranges = Vec::with_capacity(positions.len());
         for position in positions {
             let offset = match self.offset(document, position) {
@@ -358,8 +367,8 @@ impl Server {
             )));
         };
 
-        let plan = paredit_feature_rename::rename::usecase::plan_rename_at(
-            paredit_feature_rename::rename::usecase::RenameAtRequest {
+        let plan = paredit_feature_rename::rename::domain::plan_rename_at(
+            paredit_feature_rename::rename::domain::RenameAtRequest {
                 input: &document.text,
                 dialect: document.dialect,
                 at: ByteOffset::new(offset),

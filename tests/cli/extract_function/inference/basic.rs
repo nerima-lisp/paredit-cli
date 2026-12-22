@@ -45,6 +45,72 @@ fn cli_infers_extract_function_params_without_call_heads_or_literals() {
 }
 
 #[test]
+fn cli_excludes_quoted_literals_from_inferred_parameters() {
+    assert_extract_function_inference(
+        &[
+            "--dialect",
+            "common-lisp",
+            "--path",
+            "0",
+            "--name",
+            "helper",
+            "--infer-params",
+            "--output",
+            "json",
+        ],
+        "(+ x 42 'foo \"text\")",
+        &["x"],
+        &["x"],
+        "(helper x)",
+        Some("(defun helper (x) (+ x 42 'foo \\\"text\\\"))"),
+    );
+}
+
+#[test]
+fn cli_allows_quoted_assignment_as_data() {
+    assert_extract_function_inference(
+        &[
+            "--dialect",
+            "common-lisp",
+            "--path",
+            "0",
+            "--name",
+            "helper",
+            "--infer-params",
+            "--output",
+            "json",
+        ],
+        "(list x '(setf x 3))",
+        &["x"],
+        &["x"],
+        "(helper x)",
+        Some("(defun helper (x) (list x '(setf x 3)))"),
+    );
+}
+
+#[test]
+fn cli_infers_a_scheme_function_parameter() {
+    assert_extract_function_inference(
+        &[
+            "--dialect",
+            "scheme",
+            "--path",
+            "0",
+            "--name",
+            "helper",
+            "--infer-params",
+            "--output",
+            "json",
+        ],
+        "(f x 42)",
+        &["f", "x"],
+        &["f", "x"],
+        "(helper f x)",
+        Some("(define (helper f x) (f x 42))"),
+    );
+}
+
+#[test]
 fn cli_does_not_infer_common_lisp_function_literals() {
     assert_extract_function_inference(
         &[

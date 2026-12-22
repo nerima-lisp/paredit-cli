@@ -28,13 +28,7 @@
 //!
 //! # Quote semantics
 //!
-//! [`QuoteState`] and the descent in [`context_at`] are copied from
-//! `paredit-feature-lint-testing`'s `support.rs`, which copied them from
-//! `paredit-feature-lint-condition-system`'s, deliberately as a copy rather
-//! than as a dependency: a lint feature package depending on another lint
-//! feature package would be a new feature→feature edge (and a
-//! `tests/cli/feature_dependency_contract.rs` entry) for a hundred lines of
-//! traversal.
+//! [`QuoteState`] and span descent use the shared lint engine.
 //!
 //! The two counters are not one depth number. A comma inside `'(…)` is a comma
 //! character in a literal list, so `hard` never clears; a comma inside `` `(…) ``
@@ -58,65 +52,17 @@
 //! [`RuleContext`]: paredit_core_lint_engine::engine::RuleContext
 //! [`HeadFilter::Heads`]: paredit_core_lint_engine::model::HeadFilter::Heads
 
-use paredit_core_syntax::sexpr::{ByteSpan, ExpressionView, Path, ReaderPrefix, SyntaxTree};
+#[cfg(test)]
+use paredit_core_syntax::sexpr::Path;
+use paredit_core_syntax::sexpr::{ByteSpan, ExpressionView, ReaderPrefix, SyntaxTree};
 use paredit_core_syntax::view_query::{atom_text, list_head, symbol_in, symbol_is};
 
 // ---------------------------------------------------------------------------
 // Evaluation context
 // ---------------------------------------------------------------------------
+use paredit_core_lint_engine::view_eval::QuoteState;
 
-/// How much of the surrounding reader syntax says "this is data".
-///
-/// Two independent counters, because `'` and `` ` `` are not the same thing. A
-/// comma inside `'(…)` is a comma character in a literal list, so `hard` never
-/// clears; a comma inside `` `(…) `` escapes back to code, so `quasi` counts up
-/// and down.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct QuoteState {
-    hard: bool,
-    quasi: u32,
-}
-
-impl QuoteState {
-    const EVALUATED: Self = Self {
-        hard: false,
-        quasi: 0,
-    };
-
-    const fn is_data(self) -> bool {
-        self.hard || self.quasi > 0
-    }
-
-    /// The state inside a node, given the state outside it and the node's own
-    /// reader prefixes.
-    ///
-    /// `#'`, `#.`, `#+`, metadata and the rest are deliberately neutral: none
-    /// of them turns code into data.
-    fn after_prefixes(mut self, view: &ExpressionView) -> Self {
-        for prefix in &view.reader_prefixes {
-            match prefix {
-                ReaderPrefix::Quote => self.hard = true,
-                ReaderPrefix::Quasiquote => self.quasi += 1,
-                ReaderPrefix::Unquote | ReaderPrefix::UnquoteSplicing => {
-                    self.quasi = self.quasi.saturating_sub(1);
-                }
-                _ => {}
-            }
-        }
-        self
-    }
-
-    const fn quoted(mut self) -> Self {
-        self.hard = true;
-        self
-    }
-}
-
-/// The long-hand `(quote …)`, which the reader also produces for `'…` but which
-/// hand-written code and macro output both spell out.
-fn is_quote_form(view: &ExpressionView) -> bool {
-    list_head(view).is_some_and(|head| symbol_is(head, "quote"))
-}
+use paredit_core_lint_engine::view_eval::is_quote_form;
 
 /// The definition forms `read-without-read-eval-guard` anchors on, and
 /// therefore the exact set `read-eval-star-rebound-to-t` must defer inside.
@@ -128,59 +74,9 @@ fn is_definition_form(view: &ExpressionView) -> bool {
 
 /// Whether `outer` covers every byte of `inner`. Equal spans contain each
 /// other, so a caller that means "strictly inside" compares the spans too.
-#[must_use]
-pub const fn span_contains(outer: ByteSpan, inner: ByteSpan) -> bool {
-    outer.start().get() <= inner.start().get() && inner.end().get() <= outer.end().get()
-}
+pub use paredit_core_lint_engine::view_eval::span_contains;
 
-/// The one child of `view` whose span covers `target`, found without reading
-/// the others.
-///
-/// A node's children are in document order and do not overlap, so the only
-/// child that can contain `target` is the last one beginning at or before it —
-/// which a binary search finds in `log₂ k` comparisons instead of `k`.
-fn child_containing(view: &ExpressionView, target: ByteSpan) -> Option<&ExpressionView> {
-    let after = view
-        .children
-        .partition_point(|child| child.span.start().get() <= target.start().get());
-    let child = view.children.get(after.checked_sub(1)?)?;
-    span_contains(child.span, target).then_some(child)
-}
-
-/// The top-level form containing `target`, materialized on its own.
-///
-/// The reason this is not `tree.root_view()` followed by a search: `root_view`
-/// builds an `ExpressionView` — a `Vec` of children and a `Vec` of reader
-/// prefixes, plus a `String` per atom — for *every node in the file*, so asking
-/// it about one node costs the whole document. This is called once per
-/// candidate finding, so `root_view` would make a file of F findings cost F×N.
-///
-/// Selecting the one root child instead costs a binary search over the top
-/// level — each step a node-id lookup and a span read, neither of which
-/// allocates — plus that one form's own subtree.
-fn root_child_containing(tree: &SyntaxTree, target: ByteSpan) -> Option<ExpressionView> {
-    let start_of = |index: usize| {
-        tree.select_path(&Path::root_child(index))
-            .ok()
-            .map(|selection| selection.span().start().get())
-    };
-    // Top-level forms are in document order and do not overlap, so the only
-    // candidate is the last one beginning at or before `target`.
-    let mut low = 0;
-    let mut high = tree.root_children().len();
-    while low < high {
-        let middle = low + (high - low) / 2;
-        if start_of(middle)? <= target.start().get() {
-            low = middle + 1;
-        } else {
-            high = middle;
-        }
-    }
-    let selection = tree
-        .select_path(&Path::root_child(low.checked_sub(1)?))
-        .ok()?;
-    span_contains(selection.span(), target).then(|| selection.view())
-}
+use paredit_core_lint_engine::view_eval::{child_containing, root_child_containing};
 
 /// What the descent from the top level to a node found out about its
 /// surroundings.
@@ -234,7 +130,6 @@ pub fn context_at(tree: &SyntaxTree, target: ByteSpan) -> SourceContext {
         if is_definition_form(view) {
             inside_definition = true;
         }
-        let quoting = is_quote_form(view);
         // A span that names no node is judged by the innermost node that
         // contains it, which is the honest answer for a span the caller
         // synthesized rather than took from the tree.
@@ -244,10 +139,7 @@ pub fn context_at(tree: &SyntaxTree, target: ByteSpan) -> SourceContext {
                 inside_definition,
             };
         };
-        state = state.after_prefixes(child);
-        if quoting {
-            state = state.quoted();
-        }
+        state = state.for_child(view, child).after_prefixes(child);
         view = child;
     }
 

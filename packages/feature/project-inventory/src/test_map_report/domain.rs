@@ -15,11 +15,11 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use paredit_core_cli::report::{FileFindings, Finding};
 use paredit_core_semantics::semantics::project::service::{resolve_file_packages, resolve_symbol};
 use paredit_core_syntax::common_lisp::common_lisp_symbol_reference_needle;
 use paredit_core_syntax::definition::{DefinitionCategory, definition_shape};
 use paredit_core_syntax::dialect::Dialect;
+use paredit_core_syntax::report_types::{FileFindings, Finding};
 use paredit_core_syntax::sexpr::{ByteSpan, SyntaxTree};
 use paredit_core_syntax::view_query::list_head;
 use serde_json::{Value, json};

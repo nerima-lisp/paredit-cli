@@ -740,6 +740,9 @@ pub const fn code_for_cli_error(error: &CliError) -> ErrorCode {
         CliError::Journal(_) => ErrorCode::EnvironmentRollbackFailed,
         // The verification command named on the command line is not runnable
         // here — nothing about the source is at fault.
+        CliError::External(paredit_core_safety::external::ExternalError::Refused) => {
+            ErrorCode::RefusalDryRun
+        }
         CliError::External(_) => ErrorCode::EnvironmentUnavailable,
         CliError::TimedOut(_) => ErrorCode::EnvironmentTimeout,
     }

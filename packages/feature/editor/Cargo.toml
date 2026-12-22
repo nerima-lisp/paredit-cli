@@ -9,6 +9,13 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[dependencies]
+paredit-core-syntax = { path = "../../core/syntax" }
+clap.workspace = true
+serde_json.workspace = true
+paredit-core-cli = { path = "../../core/cli" }
+paredit-core-safety = { path = "../../core/safety" }
+
 [dev-dependencies]
 paredit-dev-test-support = { path = "../../dev/test-support" }
 proptest.workspace = true

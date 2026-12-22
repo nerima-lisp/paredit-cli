@@ -8,7 +8,7 @@ use paredit_core_syntax::sexpr::SyntaxTree;
 
 use crate::generate_defsystem::cli::args::GenerateDefsystemArgs;
 use crate::generate_defsystem::cli::render::print_defsystem_plan;
-use crate::generate_defsystem::usecase::plan_defsystem;
+use crate::generate_defsystem::domain::plan_defsystem;
 
 pub fn generate_defsystem(args: GenerateDefsystemArgs) -> CliResult<()> {
     let system_name = args

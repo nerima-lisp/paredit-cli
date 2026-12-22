@@ -14,7 +14,7 @@ pub fn print_report(report: &Report, output: OutputFormat) -> CliResult<()> {
 fn render(report: &Report, output: OutputFormat, writer: &mut impl Write) -> CliResult<()> {
     let result = match output {
         OutputFormat::Json => {
-            let json = serde_json::to_string_pretty(&report.to_json())?;
+            let json = paredit_core_cli::runtime::report_json(&report.to_json())?;
             writeln!(writer, "{json}")
         }
         OutputFormat::Text => render_text(report, writer),

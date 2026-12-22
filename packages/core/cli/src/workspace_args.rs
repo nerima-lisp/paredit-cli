@@ -30,8 +30,8 @@ use paredit_core_workspace::workspace::{
     PathListSeparator, SinceOptions, SymlinkPolicy, WorkspaceDiscovery, WorkspaceDiscoveryOptions,
     changed_paths_since, discover_workspace_files, discover_workspace_files_from_list,
     elisp_package_manifests_in_directory, extract_tar_path, find_repository_root,
-    manifests_in_directory, parse_manifest, parse_manifest_as, read_path_list,
-    read_path_list_from_stdin, rehydrate_cached_discovery, tracked_paths,
+    manifests_in_directory, parse_manifest, parse_manifest_as, parse_tar, read_path_list,
+    read_path_list_from_stdin, rehydrate_cached_discovery, tracked_paths, write_archive_plan,
 };
 
 use crate::error::{ArgumentError, CliError, CliResult};
@@ -142,6 +142,14 @@ pub fn scan_workspace(
     from_list: bool,
     cache: Option<&DiscoveryCache>,
 ) -> CliResult<(WorkspaceDiscovery, Option<CacheOutcome>)> {
+    if paredit_core_safety::authority::current()
+        .root_guard
+        .is_some()
+    {
+        for root in &options.roots {
+            crate::runtime::check_read_path(root)?;
+        }
+    }
     let walk = || -> CliResult<WorkspaceDiscovery> {
         Ok(if from_list {
             discover_workspace_files_from_list(options)?
@@ -269,7 +277,30 @@ impl WorkspaceInputArgs {
         let Some(directory) = self.cache_dir.clone() else {
             return Ok(None);
         };
-        let cache = DiscoveryCache::new(directory);
+        if self.clear_cache {
+            crate::runtime::check_effect(
+                paredit_core_safety::authority::CommandEffect::CacheMutate,
+            )?;
+        } else if paredit_core_safety::authority::current()
+            .check(
+                paredit_core_safety::authority::CommandEffect::CacheMutate,
+                None,
+            )
+            .is_err()
+        {
+            return Ok(None);
+        }
+        let cache = if let Some(guard) = &paredit_core_safety::authority::current().root_guard {
+            let capability = guard.cache_directory(&directory, true).map_err(|error| {
+                crate::error::FeatureRefusal::message(
+                    crate::diagnosis::ErrorCode::RefusalWriteTarget,
+                    format!("refusing cache directory {}: {error}", directory.display()),
+                )
+            })?;
+            DiscoveryCache::rooted(directory, capability)
+        } else {
+            DiscoveryCache::new(directory)
+        };
         if self.clear_cache {
             cache.clear()?;
         }
@@ -305,6 +336,30 @@ impl WorkspaceInputArgs {
     /// `--paths-from` has no defensible meaning — one of the two lists would
     /// silently win — so it is rejected rather than resolved by precedence.
     pub fn resolve(&self, roots: &[PathBuf]) -> CliResult<ResolvedWorkspaceInput> {
+        if paredit_core_safety::authority::current()
+            .root_guard
+            .is_some()
+        {
+            for root in roots {
+                if self.from_archive.is_none() || root.exists() {
+                    crate::runtime::check_read_path(root)?;
+                }
+            }
+            if let Some(path) = self
+                .paths_from
+                .as_deref()
+                .filter(|path| *path != Path::new("-"))
+            {
+                crate::runtime::check_read_path(path)?;
+            }
+            if self.follow_symlinks {
+                return Err(crate::error::FeatureRefusal::message(
+                    crate::diagnosis::ErrorCode::RefusalWorkspace,
+                    "following symlinks is unavailable under a workspace root",
+                )
+                .into());
+            }
+        }
         let selectors = usize::from(self.since.is_some())
             + usize::from(self.from_git)
             + usize::from(self.from_manifest)
@@ -338,11 +393,46 @@ impl WorkspaceInputArgs {
         };
 
         if let Some(archive) = self.from_archive.as_deref() {
+            crate::runtime::check_effect(
+                paredit_core_safety::authority::CommandEffect::ArchiveExtract,
+            )?;
             let destination = self
                 .extract_to
                 .as_deref()
                 .ok_or(ArgumentError::ArchiveRequiresDestination)?;
-            let extracted = extract_tar_path(archive, destination)?;
+            let extracted =
+                if let Some(root) = &paredit_core_safety::authority::current().root_guard {
+                    let file = if archive == Path::new("-") {
+                        None
+                    } else {
+                        crate::runtime::check_read_path(archive)?;
+                        Some(
+                            root.open(archive)
+                                .map_err(CliError::io("cannot open archive"))?,
+                        )
+                    };
+                    let target_error = |error: std::io::Error| {
+                        crate::error::FeatureRefusal::message(
+                            crate::diagnosis::ErrorCode::RefusalWriteTarget,
+                            error.to_string(),
+                        )
+                    };
+                    let plan = if let Some(file) = file {
+                        parse_tar(file)?
+                    } else {
+                        parse_tar(std::io::stdin().lock())?
+                    };
+                    if !plan.has_files() {
+                        return Err(ArgumentError::EmptyArchive.into());
+                    }
+                    root.create_directory_all(destination)
+                        .map_err(target_error)?;
+                    let directory = root.open_directory(destination).map_err(target_error)?;
+                    let display = std::fs::canonicalize(destination).map_err(target_error)?;
+                    write_archive_plan(plan, &directory, &display)?
+                } else {
+                    extract_tar_path(archive, destination)?
+                };
             // The archive's own files are the input set, not whatever else the
             // destination happens to hold. Narrowing to the roots on top of
             // that lets `--extract-to /tmp/p /tmp/p/src` mean what it looks
@@ -382,6 +472,14 @@ impl WorkspaceInputArgs {
 
         if self.from_manifest {
             let (manifests, paths) = manifest_roots(roots)?;
+            if paredit_core_safety::authority::current()
+                .root_guard
+                .is_some()
+            {
+                for path in &paths {
+                    crate::runtime::check_read_path(path)?;
+                }
+            }
             if paths.is_empty() {
                 return Err(ArgumentError::NoManifestFound.into());
             }

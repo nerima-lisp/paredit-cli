@@ -52,6 +52,9 @@ pub enum ConfigError {
     #[error("configuration extends more than {limit} files deep")]
     ExtendsTooDeep { limit: usize },
 
+    #[error("configuration path {path} escapes repository {root}")]
+    OutsideRepository { path: PathBuf, root: PathBuf },
+
     #[error("--config {path} does not exist")]
     ExplicitMissing { path: PathBuf },
 }

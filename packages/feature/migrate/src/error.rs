@@ -42,6 +42,9 @@ pub enum MigrateError {
         source: RecipeError,
     },
 
+    #[error("project migration {name:?} collides with a built-in recipe")]
+    BuiltInCollision { name: String },
+
     /// A step rewrote a file into something that no longer parses.
     #[error("migration {migration} step {index} left {path} unparseable")]
     StepLeftFileUnparseable {
@@ -95,6 +98,7 @@ paredit_core_cli::impl_classified_refusal!(MigrateError, |error| match error {
         paredit_core_cli::diagnosis::code_for_cli_error(source),
     // The file was read; it is not a recipe.
     MigrateError::RecipeMalformed { .. } => ErrorCode::InputUnparsable,
+    MigrateError::BuiltInCollision { .. } => ErrorCode::InputUnparsable,
     // A `:query` or `:rewrite` the pattern language rejects — a recipe the
     // caller can edit, not a defect.
     MigrateError::Step { .. } => ErrorCode::SelectionPatternInvalid,

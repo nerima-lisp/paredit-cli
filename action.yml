@@ -47,6 +47,24 @@ runs:
       run: |
         set -euo pipefail
         ref="${PAREDIT_REF:-main}"
+        if [[ ! "$ref" =~ ^[A-Za-z0-9._/-]+$ || "$ref" == -* ]]; then
+          echo "::error::invalid version ref"
+          exit 1
+        fi
+        if [[ "$PAREDIT_PATHS" == *$'\n'* || "$PAREDIT_PATHS" == *$'\r'* ]]; then
+          echo "::error::paths must be on one line"
+          exit 1
+        fi
+        read -r -a paths <<< "$PAREDIT_PATHS"
+        if (( ${#paths[@]} == 0 )); then
+          echo "::error::at least one path is required"
+          exit 1
+        fi
+        for i in "${!paths[@]}"; do
+          if [[ "${paths[i]}" == -* ]]; then
+            paths[i]="./${paths[i]}"
+          fi
+        done
         case "$PAREDIT_MODE" in
           lint)
             app="lint"
@@ -65,5 +83,4 @@ runs:
             exit 1
             ;;
         esac
-        # shellcheck disable=SC2086
-        nix run "github:nerima-lisp/paredit-cli/$ref#$app" -- ${extra[@]+"${extra[@]}"} $PAREDIT_PATHS
+        nix run "github:nerima-lisp/paredit-cli/$ref#$app" -- "${extra[@]}" "${paths[@]}"

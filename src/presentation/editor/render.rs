@@ -18,14 +18,17 @@ pub(super) fn frame(session: &EditorSession, width: usize, height: usize) -> Str
         let line_index = first_line + row;
         let line = session.buffer().line(line_index).unwrap_or("");
         let source_budget = width.saturating_sub(GUTTER_WIDTH);
-        let source = clip(line, source_budget);
+        let source = clip(
+            &paredit_core_cli::shared::terminal_safe(line).to_string(),
+            source_budget,
+        );
         writeln!(output, "{:>4} │ {source}", line_index + 1).expect("String writes cannot fail");
     }
 
     let modified = if session.is_dirty() { " [+]" } else { "" };
     let status = format!(
         " {}{} | line {}, col {} | C-s save  C-z undo  C-y redo  C-q quit",
-        session.path().display(),
+        paredit_core_cli::shared::terminal_safe(session.path().display()),
         modified,
         cursor.line() + 1,
         cursor.column() + 1,
@@ -78,5 +81,13 @@ mod tests {
         let source_line = rendered.lines().next().expect("source line exists");
 
         assert!(source_line.chars().count() <= 10);
+    }
+
+    #[test]
+    fn frame_escapes_source_and_path_controls() {
+        let session = EditorSession::new(PathBuf::from("bad\x1b[31m"), "(x\x1b[31m)".to_owned());
+        let rendered = frame(&session, 120, 4);
+        assert_eq!(rendered.matches('\x1b').count(), 1);
+        assert_eq!(rendered.matches("\\u{1b}").count(), 2);
     }
 }

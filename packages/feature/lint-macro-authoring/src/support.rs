@@ -25,142 +25,18 @@
 //! ordering. `crate::cost_tests` is where that claim is checked rather than
 //! asserted.
 
+use paredit_core_lint_engine::view_eval::QuoteState;
 use paredit_core_syntax::sexpr::reader::atom_symbol_text;
 use paredit_core_syntax::sexpr::{
-    ByteSpan, ExpressionView, Path as SexprPath, ReaderPrefix, Selection, SyntaxTree,
+    ByteSpan, ExpressionView, Path as SexprPath, Selection, SyntaxTree,
 };
 use paredit_core_syntax::view_query::{
-    atom_text, is_paren_list, list_head, symbol_in, symbol_is, unqualified,
+    atom_text, is_paren_list, list_head, symbol_in, unqualified,
 };
 
-/// How much of the surrounding reader syntax says "this is data".
-///
-/// Two independent counters, because `'` and `` ` `` are **not** the same thing
-/// and a single `i32` depth counter cannot tell them apart. A comma is an
-/// escape back to code only when a backquote opened one: inside `` `(a ,x) ``
-/// the `,x` is evaluated, but inside `'(a ,x)` there is no backquote for the
-/// comma to escape and what it reads as is either literal list structure or a
-/// reader error ("comma not inside a backquote"). In neither case is it code,
-/// so `hard` never clears and only `quasi` counts down.
-///
-/// The same model — deliberately, down to the field names — as
-/// `paredit-feature-lint-condition-system`'s, `-lint-object-system`'s and
-/// `-lint-data-structure`'s. This package needs it more than any of them: a
-/// macro body is mostly template, so a rule that gets this wrong does not
-/// misfire occasionally, it misfires on every macro in the file. A single
-/// depth counter cannot represent both states; treating every reader prefix as
-/// unevaluated also misses `,@` escapes inside templates.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct QuoteState {
-    hard: bool,
-    quasi: u32,
-}
-
-impl QuoteState {
-    const EVALUATED: Self = Self {
-        hard: false,
-        quasi: 0,
-    };
-
-    const fn is_data(self) -> bool {
-        self.hard || self.quasi > 0
-    }
-
-    /// The state inside a node, given the state outside it and the node's own
-    /// reader prefixes.
-    ///
-    /// `#'`, `#.`, metadata and the rest are deliberately neutral: none of them
-    /// turns code into data. Common Lisp reader conditionals are not prefixes
-    /// in this tree at all — `#+sbcl (form)` folds into a *single atom* whose
-    /// text includes the `#+sbcl` — so there is nothing here to misread.
-    fn after_prefixes(mut self, prefixes: &[ReaderPrefix]) -> Self {
-        for prefix in prefixes {
-            match prefix {
-                ReaderPrefix::Quote => self.hard = true,
-                ReaderPrefix::Quasiquote => self.quasi += 1,
-                ReaderPrefix::Unquote | ReaderPrefix::UnquoteSplicing => {
-                    self.quasi = self.quasi.saturating_sub(1);
-                }
-                _ => {}
-            }
-        }
-        self
-    }
-
-    const fn quoted(mut self) -> Self {
-        self.hard = true;
-        self
-    }
-}
-
-/// Whether stepping into operand `index` of the form at `path` steps into a
-/// spelled-out `(quote …)`, which is `'…` with letters instead of punctuation.
-fn spelled_quote_step(
-    tree: &SyntaxTree,
-    parent: &SexprPath,
-    index: usize,
-    state: QuoteState,
-) -> QuoteState {
-    if index == 0 {
-        return state;
-    }
-    let head = tree
-        .select_path(parent)
-        .ok()
-        .and_then(Selection::head)
-        .unwrap_or_default();
-    let mut next = state;
-    if symbol_is(head, "quote") {
-        next.hard = true;
-    } else if symbol_is(head, "quasiquote") || symbol_is(head, "backquote") {
-        next.quasi += 1;
-    }
-    next
-}
-
-/// The child of `parent` (or of the virtual root) that contains `span`, with
-/// the path that reaches it.
-///
-/// Siblings are in source order, so a child starting past the target ends the
-/// search: the remaining ones cannot contain it either.
-///
-/// The root case reads [`SyntaxTree::root_child_span`], which is a slice index
-/// and a field read; the `select_path` spelling would allocate an
-/// [`SexprPath`]'s `Vec` per sibling scanned.
-fn child_containing<'tree>(
-    tree: &'tree SyntaxTree,
-    parent: Option<&SexprPath>,
-    span: ByteSpan,
-) -> Option<(usize, SexprPath, ByteSpan, &'tree [ReaderPrefix])> {
-    let mut index = 0usize;
-    loop {
-        let (child_span, prefixes) = match parent {
-            None => (
-                tree.root_child_span(index)?,
-                tree.root_child_reader_prefixes(index)?,
-            ),
-            Some(path) => {
-                let selection = tree.select_path(&path.child(index)).ok()?;
-                (selection.span(), selection.reader_prefixes())
-            }
-        };
-        if child_span.start().get() > span.start().get() {
-            return None;
-        }
-        if span.end().get() <= child_span.end().get() {
-            let child =
-                parent.map_or_else(|| SexprPath::root_child(index), |path| path.child(index));
-            return Some((index, child, child_span, prefixes));
-        }
-        index += 1;
-    }
-}
-
-/// The long-hand `(quote …)`, which the reader also produces for `'…` but which
-/// hand-written code and macro output both spell out.
-fn is_quote_form(view: &ExpressionView) -> bool {
-    list_head(view).is_some_and(|head| symbol_is(head, "quote"))
-}
+use paredit_core_lint_engine::view_eval::{
+    path_child_containing as child_containing, spelled_quote_step,
+};
 
 /// Whether the node at `target` is unevaluated data rather than code.
 ///
@@ -216,7 +92,7 @@ fn descend_to(
             state = spelled_quote_step(tree, parent_path, index, state);
             visit(parent_path, index, child_span);
         }
-        state = state.after_prefixes(prefixes);
+        state = state.after_reader_prefixes(prefixes);
         if child_span == target {
             return Some(state);
         }
@@ -240,21 +116,17 @@ pub fn for_each_evaluated_subview(root: &ExpressionView, mut visit: impl FnMut(&
     // key list or a type specifier, and so is data".
     let mut stack = vec![(root, QuoteState::EVALUATED, false)];
     while let Some((view, outer, clause)) = stack.pop() {
-        let state = outer.after_prefixes(&view.reader_prefixes);
+        let state = outer.after_reader_prefixes(&view.reader_prefixes);
         if !state.is_data() {
             visit(view);
         }
-        let inside = if is_quote_form(view) {
-            state.quoted()
-        } else {
-            state
-        };
         let clauses_from = selector_form_clauses_from(view);
         for (index, child) in view.children.iter().enumerate().rev() {
             // A `(case x ((index start) 'start))` key list is unevaluated, and
             // nothing marks it as such: there is no quote character anywhere.
             // Reading `start` there as a variable reference is what produced
             // two of the four findings in this package's SBCL audit.
+            let inside = state.for_child(view, child);
             let child_state = if clause && index == 0 {
                 inside.quoted()
             } else {

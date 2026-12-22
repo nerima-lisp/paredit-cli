@@ -1,6 +1,6 @@
 use paredit_core_cli::CliResult;
 
-use paredit_feature_form_transform::sort_definitions::usecase::{
+use paredit_feature_form_transform::sort_definitions::domain::{
     SortDefinitionsRequest, plan_sort_definitions,
 };
 

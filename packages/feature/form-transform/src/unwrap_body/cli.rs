@@ -1,4 +1,6 @@
-use super::usecase::{UnwrapBodyPlan, UnwrapBodyRequest, plan_unwrap_body};
+use super::domain::{
+    Plan as UnwrapBodyPlan, Request as UnwrapBodyRequest, plan as plan_unwrap_body,
+};
 use clap::Args;
 use paredit_core_cli::CliResult;
 use paredit_core_cli::args::{CompactSelectorArgs, DialectArg, OutputFormat};
@@ -102,7 +104,7 @@ pub fn unwrap_body(args: UnwrapBodyArgs) -> CliResult<()> {
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1, "dialect": plan.dialect.label(), "path": plan.path.to_string(),
                 "function": plan.function.as_str(), "semantics": "structural-only",
                 "span": { "start": plan.span.start().get(), "end": plan.span.end().get() },

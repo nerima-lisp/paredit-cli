@@ -200,6 +200,9 @@ fn report_at(jobs: &str, command: &[&str], inputs: &[PathBuf]) -> String {
 #[test]
 fn every_self_scheduled_command_is_byte_identical_at_every_worker_count() {
     for (label, command, whole_directory) in [
+        ("parallel-cohesion", ["inspect", "cohesion"], false),
+        ("parallel-loop", ["inspect", "loop"], false),
+        ("parallel-api-surface", ["inspect", "api-surface"], false),
         ("parallel-lets", ["inspect", "lets"], false),
         (
             "parallel-unused-definitions",
@@ -229,6 +232,83 @@ fn every_self_scheduled_command_is_byte_identical_at_every_worker_count() {
                 command.join(" ")
             );
         }
+    }
+}
+
+#[test]
+fn bounded_report_commands_match_serial_output() {
+    let dir = heavy_first_workspace("bounded-reports", 11, 30);
+    let inputs = sources_in_order(&dir);
+    for name in [
+        "definitions",
+        "unused-definitions",
+        "cohesion",
+        "debt-score",
+        "docstrings",
+        "duplication-ratio",
+        "indentation",
+        "todo",
+        "loop",
+        "circular-literals",
+        "class-hierarchy",
+        "format-directives",
+        "generic-dispatch",
+        "macro-expansion",
+        "macro-hygiene",
+        "method-combination",
+        "package-locks",
+        "read-conditionals",
+        "read-time-eval",
+        "readtable-case",
+        "restarts",
+        "api-surface",
+        "external-systems",
+        "keyword-arity",
+        "license-headers",
+        "licenses",
+        "serial-consistency",
+        "symbol-index",
+        "unreachable-expressions",
+    ] {
+        let command = ["inspect", name];
+        assert_eq!(
+            report_at("1", &command, &inputs),
+            report_at("8", &command, &inputs),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn bounded_refactor_preview_matches_serial_output() {
+    let dir = heavy_first_workspace("bounded-preview", 11, 30);
+    let inputs = sources_in_order(&dir);
+    let command = [
+        "refactor", "preview", "--from", "heavy-0", "--to", "renamed", "--mode", "function",
+    ];
+    assert_eq!(
+        report_at("1", &command, &inputs),
+        report_at("8", &command, &inputs)
+    );
+}
+
+#[test]
+fn bounded_remaining_reports_match_serial_output() {
+    let dir = heavy_first_workspace("bounded-remaining", 11, 30);
+    let inputs = sources_in_order(&dir);
+    for command in [
+        &["inspect", "call-graph"][..],
+        &["inspect", "calls"][..],
+        &["inspect", "complexity"][..],
+        &["inspect", "impact", "--symbol", "heavy-0"][..],
+        &["inspect", "shadowed-bindings"][..],
+    ] {
+        let serial = report_at("1", command, &inputs);
+        let parallel = report_at("8", command, &inputs);
+        let matches_serial = |output: &str| output == serial;
+        assert!(matches_serial(&parallel), "{}", command.join(" "));
+        let broken = format!("{parallel}corrupted");
+        assert!(!matches_serial(&broken), "{}", command.join(" "));
     }
 }
 

@@ -13,6 +13,11 @@ use std::path::PathBuf;
 
 use paredit_core_syntax::dialect::Dialect;
 
+const MAX_DOCUMENTS: usize = 128;
+const MAX_DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
+const MAX_TOTAL_BYTES: usize = 64 * 1024 * 1024;
+const MAX_URI_BYTES: usize = 8 * 1024;
+
 /// How a client counts the `character` field of a position.
 ///
 /// The default is UTF-16 because the protocol's is: a client that says nothing
@@ -169,12 +174,30 @@ pub(crate) struct Documents {
 }
 
 impl Documents {
+    pub(crate) fn accepts(&self, uri: &str, text: &str) -> bool {
+        if uri.len() > MAX_URI_BYTES || text.len() > MAX_DOCUMENT_BYTES {
+            return false;
+        }
+        if !self.open.contains_key(uri) && self.open.len() >= MAX_DOCUMENTS {
+            return false;
+        }
+        let existing = self.open.get(uri).map_or(0, |document| document.text.len());
+        let total: usize = self.open.values().map(|document| document.text.len()).sum();
+        total.saturating_sub(existing).saturating_add(text.len()) <= MAX_TOTAL_BYTES
+    }
+
     pub(crate) fn open(&mut self, uri: String, text: String, version: i64) {
+        if !self.accepts(&uri, &text) {
+            return;
+        }
         let dialect = dialect_for(&uri, &text);
         self.open.insert(uri, Document::new(text, dialect, version));
     }
 
     pub(crate) fn change(&mut self, uri: &str, text: String, version: i64) {
+        if !self.accepts(uri, &text) {
+            return;
+        }
         if let Some(document) = self.open.get_mut(uri) {
             if version > document.version {
                 document.replace(text, version);
@@ -253,6 +276,17 @@ mod tests {
 
     fn document(text: &str) -> Document {
         Document::new(text.to_owned(), Dialect::CommonLisp, 1)
+    }
+
+    #[test]
+    fn document_limits_preserve_existing_content() {
+        let mut documents = Documents::default();
+        for index in 0..129 {
+            documents.open(format!("file:///doc-{index}.lisp"), "(x)".to_owned(), 1);
+        }
+        assert_eq!(documents.uris().len(), 128);
+        documents.change("file:///doc-0.lisp", "x".repeat(16 * 1024 * 1024 + 1), 2);
+        assert_eq!(documents.get("file:///doc-0.lisp").unwrap().text, "(x)");
     }
 
     #[test]

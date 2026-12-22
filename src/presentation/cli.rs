@@ -4,24 +4,22 @@ macro_rules! safe_text {
     };
 }
 
-mod add_ignore_declaration;
+use paredit_feature_function_parameter::add_ignore_declaration::cli as add_ignore_declaration;
 mod analysis_report;
 mod argv;
-mod basic_edit;
+use paredit_feature_editor::basic_edit;
 mod capabilities;
 mod command;
 mod config;
 mod config_bridge;
 mod contract;
-mod dependency_report;
-mod kill_ring_report;
+use paredit_feature_editor::kill_ring_report::cli as kill_ring_report;
+use paredit_feature_project_analysis::dependency_report::cli as dependency_report;
 
 // `args`, `shared`, and `gate` live in `paredit-core-cli`. `contract` stays here:
 // it enumerates three features' capabilities, which makes it composition root
 // data.
-use paredit_core_cli::{
-    CliResult, CommandFailure, CommandResult, args, diagnosis, gate, messages, shared,
-};
+use paredit_core_cli::{CommandFailure, CommandResult, args, diagnosis, gate, messages, shared};
 // The composition root imports each feature's CLI slice.
 use paredit_feature_change_summary::change_summary::cli as change_summary;
 use paredit_feature_code_metrics::cohesion_report::cli as cohesion_report;
@@ -96,11 +94,11 @@ use paredit_feature_similarity::similarity_report::cli as similarity_report;
 use paredit_feature_structural_diff::structural_diff::cli as structural_diff;
 use paredit_feature_structural_diff::structural_patch::cli as structural_patch;
 mod dispatch;
-mod emacs_lisp_file_report;
+use paredit_feature_emacs_lisp::file_report::cli as emacs_lisp_file_report;
 mod fix;
 mod lint_report;
 mod semantic_coverage_report;
-mod writability_report;
+use paredit_feature_editor::writability_report::cli as writability_report;
 
 use std::process::ExitCode;
 
@@ -109,7 +107,7 @@ use serde_json::json;
 
 use args::*;
 use command::Command;
-pub(crate) use shared::{read_input_dialect_and_tree, terminal_safe, terminal_safe_error_chain};
+pub(crate) use shared::{terminal_safe, terminal_safe_error_chain};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -117,9 +115,12 @@ pub(crate) use shared::{read_input_dialect_and_tree, terminal_safe, terminal_saf
     version,
     about,
     long_about = None,
-    after_help = "Canonical namespaces, by what a change costs to undo:\n  `paredit inspect ...` reads and reports without writing.\n  `paredit edit ...` transforms one selected form; stdout by default, --write to update the file.\n  `paredit refactor ...` plans, previews, verifies, and applies semantic changes.\n\nAnd by what you are trying to do, over a file set rather than one form:\n  `paredit query ...` searches, counts, and rewrites by S-expression pattern.\n  `paredit fix ...` applies the lint auto-fixes (the write side of `inspect lint`).\n  `paredit migrate ...` runs a named, dialect-scoped codemod recipe.\n\nAll source-facing commands live in these six namespaces.\n`paredit completions <shell>` prints a shell completion script.\nRun `paredit inspect capabilities --output json` for a machine-readable catalog of every command and flag."
+    after_help = "Canonical namespaces, by what a change costs to undo:\n  `paredit inspect ...` reads and reports without writing.\n  `paredit edit ...` transforms one selected form; stdout by default, --write to update the file.\n  `paredit refactor ...` plans, previews, verifies, and applies semantic changes.\n\nAnd by what you are trying to do, over a file set rather than one form:\n  `paredit query ...` searches, counts, and rewrites by S-expression pattern.\n  `paredit fix ...` applies the lint auto-fixes (the write side of `inspect lint`).\n  `paredit migrate ...` runs a named, dialect-scoped codemod recipe.\n\n`paredit generate ...` creates source and `paredit schema ...` validates data.\n`paredit completions <shell>` prints a shell completion script.\nRun `paredit inspect capabilities --output json` for a machine-readable catalog of every command and flag."
 )]
 struct Cli {
+    /// Emit JSON on one line.
+    #[arg(long, global = true)]
+    compact_json: bool,
     /// Write nothing to disk. Suppresses --write on every command, whatever
     /// else the command line says, so a wrapper can append it unconditionally.
     #[arg(long, global = true)]
@@ -207,10 +208,165 @@ const DRY_RUN_VAR: &str = "PAREDIT_DRY_RUN";
 
 #[must_use]
 pub fn run() -> ExitCode {
+    use clap::CommandFactory;
+
     let invocation: Vec<String> = std::env::args().collect();
-    // `bootstrap` first, so a protocol server honours the repository's
-    // `paredit.toml` exactly as a one-shot command does.
-    let cli = bootstrap();
+    let preliminary = Cli::command()
+        .ignore_errors(true)
+        .try_get_matches_from(&invocation)
+        .unwrap_or_else(|error| error.exit());
+    let read_only = std::env::var("PAREDIT_READ_ONLY").is_ok_and(|value| {
+        matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        )
+    }) || argv::long_flags_present(&invocation)
+        .iter()
+        .any(|flag| flag == "read-only");
+    let surface = match preliminary.subcommand_name() {
+        Some("mcp") => paredit_core_safety::authority::ExecutionSurface::McpRun,
+        Some("serve") => paredit_core_safety::authority::ExecutionSurface::HttpServe,
+        Some("lsp") => paredit_core_safety::authority::ExecutionSurface::Lsp,
+        _ => paredit_core_safety::authority::ExecutionSurface::CliDirect,
+    };
+    let root = matches!(
+        surface,
+        paredit_core_safety::authority::ExecutionSurface::McpRun
+            | paredit_core_safety::authority::ExecutionSurface::HttpServe
+    )
+    .then(|| argv::long_flag_value(&invocation, "root").map(std::path::PathBuf::from))
+    .flatten()
+    .or_else(|| std::env::var_os("PAREDIT_ROOT").map(std::path::PathBuf::from));
+    let root_guard = match root
+        .as_deref()
+        .map(paredit_core_safety::authority::RootGuard::new)
+        .transpose()
+    {
+        Ok(guard) => guard,
+        Err(error) => {
+            eprintln!("refusal.workspace: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if paredit_core_safety::authority::install(paredit_core_safety::authority::Authority {
+        surface,
+        read_only,
+        dry_run: is_dry_run(&invocation),
+        root_guard,
+    })
+    .is_err()
+    {
+        eprintln!("Error: authority was already initialized");
+        return ExitCode::FAILURE;
+    }
+    let (cli, effective_invocation) = bootstrap();
+    if let Command::Inspect {
+        changed_only: true,
+        command,
+    } = &cli.command
+    {
+        let output = match command {
+            command::InspectCommand::Impact(args) => Some(args.output),
+            command::InspectCommand::Calls(args) => Some(args.output),
+            command::InspectCommand::Symbols(args) => Some(args.output),
+            command::InspectCommand::CallGraph(args) => Some(args.output),
+            command::InspectCommand::UnusedDefinitions(args) => Some(args.output),
+            _ => None,
+        };
+        if !matches!(output, Some(OutputFormat::Json)) {
+            eprintln!("Error: --changed-only requires a supported multi-file JSON report");
+            return ExitCode::from(2);
+        }
+    }
+    if let Command::Refactor {
+        changed_only: true,
+        command,
+        ..
+    } = &cli.command
+    {
+        let name = preliminary
+            .subcommand_matches("refactor")
+            .and_then(clap::ArgMatches::subcommand_name);
+        let tree = Cli::command();
+        let leaf = name.and_then(|name| tree.find_subcommand("refactor")?.find_subcommand(name));
+        let single_file = leaf.is_some_and(|leaf| {
+            let mut ids = leaf.get_arguments().map(|arg| arg.get_id().as_str());
+            ids.any(|id| id == "file")
+                && !leaf
+                    .get_arguments()
+                    .any(|arg| matches!(arg.get_id().as_str(), "files" | "roots"))
+        });
+        let unsupported = matches!(
+            command,
+            command::RefactorCommand::Patch(_)
+                | command::RefactorCommand::CreateCheckpoint(_)
+                | command::RefactorCommand::ListCheckpoints(_)
+                | command::RefactorCommand::RestoreCheckpoint(_)
+                | command::RefactorCommand::DeleteCheckpoint(_)
+        );
+        if single_file
+            || unsupported
+            || argv::effective_output_format(&effective_invocation, &tree).as_deref()
+                == Some("text")
+            || argv::long_flags_present(&invocation)
+                .iter()
+                .any(|flag| flag == "diff")
+        {
+            eprintln!("Error: --changed-only requires a multi-file JSON report");
+            return ExitCode::from(2);
+        }
+    }
+    let final_surface = match &cli.command {
+        Command::Mcp(_) => paredit_core_safety::authority::ExecutionSurface::McpRun,
+        Command::Serve(_) => paredit_core_safety::authority::ExecutionSurface::HttpServe,
+        Command::Lsp(_) => paredit_core_safety::authority::ExecutionSurface::Lsp,
+        _ => paredit_core_safety::authority::ExecutionSurface::CliDirect,
+    };
+    let final_root = match &cli.command {
+        Command::Mcp(args) => args.root.clone(),
+        Command::Serve(args) => args.root.clone(),
+        _ => None,
+    }
+    .or_else(|| std::env::var_os("PAREDIT_ROOT").map(std::path::PathBuf::from));
+    if final_surface != surface
+        || final_root != root
+        || matches!(&cli.command, Command::Mcp(args) if args.read_only && !read_only)
+    {
+        eprintln!("Error: command authority changed during bootstrap");
+        return ExitCode::FAILURE;
+    }
+    if (read_only || is_dry_run(&invocation)) && !matches!(&cli.command, Command::Mcp(_)) {
+        let lint_fix_preview = !read_only
+            && is_dry_run(&invocation)
+            && matches!(
+                &cli.command,
+                Command::Inspect {
+                    command: command::InspectCommand::Lint(_),
+                    ..
+                }
+            );
+        let mut arguments = invocation
+            .iter()
+            .skip(1)
+            .filter(|arg| !(is_dry_run(&invocation) && !read_only && arg.as_str() == "--write"))
+            .filter(|arg| !(lint_fix_preview && arg.as_str() == "--fix"))
+            .cloned()
+            .collect::<Vec<_>>();
+        if is_dry_run(&invocation) && !arguments.iter().any(|arg| arg == "--dry-run") {
+            arguments.push("--dry-run".to_owned());
+        }
+        if paredit_core_safety::authority::classify_arguments(&arguments)
+            .into_iter()
+            .any(|effect| {
+                paredit_core_safety::authority::current()
+                    .check(effect, None)
+                    .is_err()
+            })
+        {
+            let failure = paredit_core_cli::IoRefusal::DryRun.into();
+            return report_failure(&failure, &invocation, cli.plain_language, cli.explain_error);
+        }
+    }
     if let Err(error) = install_budget(&cli.budget) {
         eprintln!("Error: {}", terminal_safe_error_chain(&error));
         // A rejected limit is a usage error: the command line, not the source,
@@ -311,6 +467,47 @@ fn suppress_writes_when_dry(argv: Vec<String>) -> Vec<String> {
     kept
 }
 
+fn parse_validated(argv: &[String]) -> Result<Cli, clap::Error> {
+    use clap::CommandFactory;
+    parse_validated_command(argv, Cli::command())
+}
+
+fn parse_validated_command(argv: &[String], command: clap::Command) -> Result<Cli, clap::Error> {
+    use clap::FromArgMatches;
+
+    let needs_suppression = is_dry_run(argv)
+        && argv
+            .iter()
+            .take_while(|arg| arg.as_str() != "--")
+            .any(|arg| arg == "--write");
+    if !needs_suppression {
+        let mut matches = command.try_get_matches_from(argv)?;
+        return Cli::from_arg_matches_mut(&mut matches);
+    }
+    let mut matches = command.clone().try_get_matches_from(argv)?;
+    let _parsed = Cli::from_arg_matches_mut(&mut matches)?;
+    fn relax_validated_requirements(command: clap::Command) -> clap::Command {
+        command
+            .mut_args(|arg| {
+                if ["into", "undo_out", "verify_command", "group_by_impact_area"]
+                    .contains(&arg.get_id().as_str())
+                {
+                    arg.requires(clap::builder::Resettable::Reset)
+                } else {
+                    arg
+                }
+            })
+            .mut_subcommands(relax_validated_requirements)
+    }
+    let suppressed = suppress_writes_when_dry(argv.to_vec());
+    let mut matches = relax_validated_requirements(command).try_get_matches_from(suppressed)?;
+    Cli::from_arg_matches_mut(&mut matches)
+}
+
+pub(crate) fn valid_invocation(argv: &[String]) -> bool {
+    Cli::try_parse_from(std::iter::once("paredit").chain(argv.iter().map(String::as_str))).is_ok()
+}
+
 /// Prints a failure with its stable code and whatever would get past it, in
 /// the format this invocation was already going to be read in.
 fn report_failure(
@@ -354,7 +551,8 @@ fn report_failure(
         // turn its own newlines into `\u{a}` and stop it being JSON.
         eprintln!(
             "{}",
-            serde_json::to_string_pretty(&envelope).unwrap_or_else(|_| envelope.to_string())
+            paredit_core_cli::runtime::json_string(&envelope)
+                .unwrap_or_else(|_| envelope.to_string())
         );
     } else {
         let painter = paredit_core_cli::color::Painter::stderr();
@@ -465,7 +663,8 @@ fn report_warning(message: &str, argv: &[String]) {
         });
         eprintln!(
             "{}",
-            serde_json::to_string_pretty(&envelope).unwrap_or_else(|_| envelope.to_string())
+            paredit_core_cli::runtime::json_string(&envelope)
+                .unwrap_or_else(|_| envelope.to_string())
         );
     } else {
         eprintln!("Warning: {}", terminal_safe(message));
@@ -480,13 +679,55 @@ fn report_warning(message: &str, argv: &[String]) {
 /// refusing to run at all: `paredit config check` is where a broken file
 /// should be diagnosed, and a tool that will not start is a bad place to learn
 /// that a file two directories up has a typo.
-fn bootstrap() -> Cli {
+fn compact_json_requested(argv: &[String]) -> bool {
+    argv::long_flags_present(argv)
+        .iter()
+        .any(|flag| flag == "compact-json")
+        || std::env::var("PAREDIT_COMPACT_JSON")
+            .is_ok_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true"))
+}
+
+fn bootstrap() -> (Cli, Vec<String>) {
     use clap::CommandFactory;
 
-    let argv = suppress_writes_when_dry(std::env::args().collect());
+    let argv: Vec<String> = std::env::args().collect();
+    let server_outside_root = matches!(
+        paredit_core_safety::authority::current().surface,
+        paredit_core_safety::authority::ExecutionSurface::HttpServe
+            | paredit_core_safety::authority::ExecutionSurface::Lsp
+    ) && paredit_core_safety::authority::current()
+        .root_guard
+        .as_ref()
+        .is_some_and(|root| {
+            std::env::current_dir()
+                .and_then(|cwd| root.open_directory(&cwd))
+                .is_err()
+        });
+    if server_outside_root {
+        return (
+            parse_validated(&argv).unwrap_or_else(|error| error.exit()),
+            argv,
+        );
+    }
     let loaded = match config::workflow::load(&config::args::ConfigLocationArgs::default()) {
         Ok(loaded) => loaded,
         Err(error) => {
+            let flags = argv::long_flags_present(&argv);
+            let surface = Cli::command()
+                .ignore_errors(true)
+                .try_get_matches_from(&argv)
+                .ok()
+                .and_then(|matches| matches.subcommand_name().map(str::to_owned));
+            let runtime = paredit_core_cli::runtime::RuntimeSettings {
+                compact_json: compact_json_requested(&argv),
+                omit_rewritten: surface.as_deref() == Some("refactor")
+                    && flags.iter().any(|flag| flag == "omit-rewritten"),
+                changed_only: matches!(surface.as_deref(), Some("refactor" | "inspect"))
+                    && flags.iter().any(|flag| flag == "changed-only"),
+                dry_run: is_dry_run(&argv),
+                ..Default::default()
+            };
+            paredit_core_cli::runtime::install(runtime);
             report_warning(
                 &format!(
                     "{}: {:#}",
@@ -495,12 +736,26 @@ fn bootstrap() -> Cli {
                 ),
                 &argv,
             );
-            return Cli::parse_from(argv);
+            return (
+                parse_validated(&argv).unwrap_or_else(|error| error.exit()),
+                argv,
+            );
         }
     };
 
     let mut runtime = config::runtime::resolve(&loaded.settings);
     let raw: Vec<String> = std::env::args().collect();
+    runtime.compact_json |= compact_json_requested(&raw);
+    let surface = Cli::command()
+        .ignore_errors(true)
+        .try_get_matches_from(&raw)
+        .ok()
+        .and_then(|matches| matches.subcommand_name().map(str::to_owned));
+    let is_refactor = surface.as_deref() == Some("refactor");
+    let flags = argv::long_flags_present(&raw);
+    runtime.omit_rewritten = is_refactor && flags.iter().any(|flag| flag == "omit-rewritten");
+    runtime.changed_only = matches!(surface.as_deref(), Some("refactor" | "inspect"))
+        && flags.iter().any(|flag| flag == "changed-only");
     runtime.dry_run = is_dry_run(&raw);
     runtime.progress = raw.iter().any(|token| token == "--progress");
     runtime.paginate = raw.iter().any(|token| token == "--paginate");
@@ -540,16 +795,23 @@ fn bootstrap() -> Cli {
     // baffling error about flags the caller never typed.
     if loaded.has_errors() {
         report_warning(messages::say(messages::Message::ConfigHasErrors), &argv);
-        return Cli::parse_from(argv);
+        return (
+            parse_validated(&argv).unwrap_or_else(|error| error.exit()),
+            argv,
+        );
     }
 
-    let augmented = config_bridge::augment(&argv, &loaded.settings, &Cli::command());
+    let command = Cli::command();
+    let augmented = config_bridge::augment(&argv, &loaded.settings, &command);
     if augmented.argv == argv {
-        return Cli::parse_from(argv);
+        return (
+            parse_validated_command(&argv, command).unwrap_or_else(|error| error.exit()),
+            argv,
+        );
     }
 
-    match Cli::try_parse_from(&augmented.argv) {
-        Ok(cli) => cli,
+    match parse_validated_command(&augmented.argv, command) {
+        Ok(cli) => (cli, augmented.argv),
         // The rewrite must never be the reason a command fails. Re-parsing the
         // original both drops the injection and reports against what the
         // caller actually typed. Naming the dropped keys matters: the command
@@ -568,7 +830,10 @@ fn bootstrap() -> Cli {
                 ),
                 &argv,
             );
-            Cli::parse_from(argv)
+            (
+                parse_validated(&argv).unwrap_or_else(|error| error.exit()),
+                argv,
+            )
         }
         Err(error) => error.exit(),
     }

@@ -76,7 +76,7 @@ const FIXTURES: &[&str] = &[
 
 fn build(input: &str) -> crate::semantics::binding::model::BindingTable {
     let tree = SyntaxTree::parse_with_dialect(input, Dialect::Scheme).expect("parse");
-    build_binding_table(Dialect::Scheme, &tree, input)
+    build_binding_table(Dialect::Scheme, &tree.root_view(), input)
 }
 
 #[test]

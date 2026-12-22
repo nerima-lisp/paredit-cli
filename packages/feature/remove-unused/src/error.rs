@@ -301,6 +301,9 @@ pub enum RemoveUnusedError {
         source: paredit_core_syntax::sexpr::ParseError,
     },
 
+    #[error("parsed input does not match {path}")]
+    SnapshotMismatch { path: String },
+
     /// The rewrite would leave the file unparseable. `stage` is before or
     /// after the removal, which is the difference between "this file was
     /// already broken" and "this removal broke it".
@@ -378,7 +381,9 @@ pub fn code_of(error: &RemoveUnusedError) -> paredit_core_cli::diagnosis::ErrorC
             paredit_core_cli::diagnosis::ErrorCode::InputShapeRefused
         }
 
-        RemoveUnusedError::Parse(_) | RemoveUnusedError::ParseFailed { .. } => {
+        RemoveUnusedError::Parse(_)
+        | RemoveUnusedError::ParseFailed { .. }
+        | RemoveUnusedError::SnapshotMismatch { .. } => {
             paredit_core_cli::diagnosis::ErrorCode::InputUnparsable
         }
 

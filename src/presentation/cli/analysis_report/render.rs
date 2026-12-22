@@ -17,7 +17,7 @@ pub(super) fn print_dialect(dialect: Dialect, output: OutputFormat) -> CliResult
         OutputFormat::Text => println!("{dialect}"),
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::json_string(&json!({
                 "schema_version": 1,
                 "dialect": dialect.label(),
                 "family": dialect.family(),
@@ -43,7 +43,7 @@ pub(super) fn print_stats(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::json_string(&json!({
                 "schema_version": 1,
                 "dialect": dialect.label(),
                 "topLevelForms": tree.root_children().len(),
@@ -157,6 +157,13 @@ pub(super) fn print_agent_report(
     // Atoms go first: they are the least information-dense thing here, and a
     // caller that needs one can ask `inspect find-symbol` for it directly.
     if let Some(truncation) = options.budget.apply(&mut payload, &["atoms", "outline"]) {
+        if truncation.approximate_tokens > options.budget.0 {
+            return Err(paredit_core_cli::error::FeatureRefusal::message(
+                paredit_core_cli::diagnosis::ErrorCode::ArgumentFlagCombination,
+                "token budget is too small for the report envelope",
+            )
+            .into());
+        }
         payload["truncation"] = truncation.to_json();
     }
 
@@ -168,7 +175,7 @@ pub(super) fn print_agent_report(
             println!("atom_occurrences\t{}", atoms.len());
             println!("use --output json for full outline and atom spans");
         }
-        OutputFormat::Json => println!("{}", serde_json::to_string_pretty(&payload)?),
+        OutputFormat::Json => println!("{}", paredit_core_cli::runtime::json_string(&payload)?),
     }
     Ok(())
 }
@@ -346,7 +353,7 @@ pub(super) fn print_outline(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(
+            paredit_core_cli::runtime::json_string(
                 &entries
                     .into_iter()
                     .map(|entry| {
@@ -357,6 +364,11 @@ pub(super) fn print_outline(
                                 "end": entry.span.end().get(),
                             },
                             "head": entry.head,
+                            "name": if entry.definition_like {
+                                definition_name(tree, &entry.path)
+                            } else {
+                                None
+                            },
                             "definitionLike": entry.definition_like,
                         })
                     })

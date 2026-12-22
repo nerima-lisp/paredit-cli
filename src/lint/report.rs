@@ -140,6 +140,8 @@ pub struct LintPassRequest<'a> {
     /// for every rule, because a report covers the whole suite and filters
     /// afterwards; a fix from an unselected rule must never reach a file.
     pub active: &'a [&'a str],
+    /// Restricts rule execution; `None` runs the full catalogue.
+    pub selection: Option<&'a [&'a str]>,
     /// The caller's `--rule-arg` overrides.
     pub settings: Option<&'a RuleSettings>,
     /// Whether to time each rule (`--timings`).
@@ -174,7 +176,9 @@ pub fn run_lint_pass(
         dialect,
         tree,
         source,
-        RuleSelection::All,
+        request
+            .selection
+            .map_or(RuleSelection::All, RuleSelection::Only),
         PassOptions {
             settings: request.settings,
             measure: request.measure,
@@ -521,6 +525,7 @@ mod tests {
             source,
             LintPassRequest {
                 active: &active,
+                selection: Some(&active),
                 settings: None,
                 measure: true,
             },

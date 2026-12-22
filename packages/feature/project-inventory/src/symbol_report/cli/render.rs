@@ -31,7 +31,7 @@ pub fn print_symbol_occurrences(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "dialect": dialect.label(),
                 "symbol": symbol.as_str(),
@@ -92,7 +92,7 @@ pub fn print_symbol_report(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "symbol": symbol.as_str(),
                 "file_count": reports.len(),

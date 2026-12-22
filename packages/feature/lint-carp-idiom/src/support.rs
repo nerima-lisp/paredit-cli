@@ -45,9 +45,7 @@
 //! template reads as data. That suppresses findings rather than inventing
 //! them, which is the side to be wrong on.
 
-use paredit_core_syntax::sexpr::{
-    ByteSpan, Delimiter, ExpressionKind, ExpressionView, ReaderPrefix, SyntaxTree,
-};
+use paredit_core_syntax::sexpr::{ByteSpan, Delimiter, ExpressionKind, ExpressionView, SyntaxTree};
 
 /// An atom's text, exactly as the source spells it — *including* any reader
 /// prefix the reader did recognize.
@@ -82,72 +80,9 @@ pub(crate) fn head_symbol(view: &ExpressionView) -> Option<&str> {
         .flatten()
         .and_then(atom_text)
 }
+use paredit_core_lint_engine::view_eval::QuoteState;
 
-/// How much of the surrounding reader syntax says "this is data".
-///
-/// Two independent counters, because `'` and `` ` `` are not the same thing. A
-/// `%` inside `'(…)` is a percent character in a literal list, so `hard` never
-/// clears; a `%` inside `` `(…) `` is meant to escape back to code, so `quasi`
-/// would count up and down. A single `i32` depth counter cannot express that
-/// and has shipped elsewhere in this workspace as a false-positive source.
-///
-/// As the module header records, the reader gives Carp no `Unquote` prefix at
-/// all, so in practice `quasi` only ever counts up here. The
-/// [`ReaderPrefix::Unquote`] arm is kept because it is what makes this a
-/// correct quote model rather than one that happens to work on the inputs the
-/// reader can currently produce.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct QuoteState {
-    hard: bool,
-    quasi: u32,
-}
-
-impl QuoteState {
-    const EVALUATED: Self = Self {
-        hard: false,
-        quasi: 0,
-    };
-
-    const fn is_data(self) -> bool {
-        self.hard || self.quasi > 0
-    }
-
-    /// The state inside a node, given the state outside it and the node's own
-    /// reader prefixes.
-    ///
-    /// `#`, `#'` and the rest are deliberately neutral: none of them turns
-    /// code into data.
-    fn after_prefixes(mut self, view: &ExpressionView) -> Self {
-        for prefix in &view.reader_prefixes {
-            match prefix {
-                ReaderPrefix::Quote => self.hard = true,
-                ReaderPrefix::Quasiquote => self.quasi += 1,
-                ReaderPrefix::Unquote | ReaderPrefix::UnquoteSplicing => {
-                    self.quasi = self.quasi.saturating_sub(1);
-                }
-                _ => {}
-            }
-        }
-        self
-    }
-
-    const fn quoted(mut self) -> Self {
-        self.hard = true;
-        self
-    }
-}
-
-/// The long-hand `(quote …)`, which the reader also produces for `'…` but
-/// which hand-written Carp macros spell out — and `(quasiquote …)`, which
-/// `docs/Quasiquotation.md` presents as the primary spelling with `` ` `` as
-/// the literal shorthand.
-fn quoting_head(view: &ExpressionView) -> Option<&str> {
-    head_symbol(view).filter(|head| matches!(*head, "quote" | "quasiquote"))
-}
-
-const fn span_contains(outer: ByteSpan, inner: ByteSpan) -> bool {
-    outer.start().get() <= inner.start().get() && inner.end().get() <= outer.end().get()
-}
+use paredit_core_lint_engine::view_eval::span_contains;
 
 /// The heads that bind a name in Carp.
 ///
@@ -203,7 +138,6 @@ pub(crate) fn node_context(tree: &SyntaxTree, target: ByteSpan, name: &str) -> N
     let mut view: &ExpressionView = &root;
     let mut state = QuoteState::EVALUATED;
     let is_data = loop {
-        let quoting = quoting_head(view).is_some();
         let Some(child) = view
             .children
             .iter()
@@ -211,10 +145,9 @@ pub(crate) fn node_context(tree: &SyntaxTree, target: ByteSpan, name: &str) -> N
         else {
             break state.is_data();
         };
-        state = state.after_prefixes(child);
-        if quoting {
-            state = state.quoted();
-        }
+        state = state
+            .for_exact_child(view, child, head_symbol(view))
+            .after_prefixes(child);
         view = child;
         if view.span == target {
             break state.is_data();

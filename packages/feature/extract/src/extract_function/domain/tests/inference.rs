@@ -13,6 +13,13 @@ fn infers_free_variables_from_selected_expression() {
 }
 
 #[test]
+fn excludes_case_folded_and_qualified_common_lisp_quote() {
+    for input in ["(list x (QUOTE foo))", "(list x (CL:QUOTE foo))"] {
+        assert_eq!(infer_at(input, &[0], &[]), ["x"], "{input}");
+    }
+}
+
+#[test]
 fn excludes_local_let_bindings_from_body() {
     let params = infer_at("(let ((local input)) (+ local outer))", &[0], &[]);
 

@@ -5,13 +5,13 @@ use paredit_core_cli::color::Painter;
 use paredit_core_cli::report::next_command::{self, NextCommand};
 use serde_json::json;
 
+use crate::lint::custom::{CustomRules, RuleMetaResolver};
 use crate::lint::report::{
     CATEGORIES, LintPolicy, LintSummary, RULE_DOCS, RULES, RulePreset, RuleTag, Severity,
     rule_category, rule_description, rule_dialects, rule_explanation, rule_is_fixable,
     rule_settings, rule_severity, rule_tags,
 };
 use crate::presentation::cli::OutputFormat;
-use crate::presentation::cli::lint_report::custom::{CustomRules, RuleMetaResolver};
 use crate::presentation::cli::shared::FileFailure;
 use paredit_feature_lint_custom::CustomRule;
 
@@ -33,6 +33,11 @@ fn paint_severity(painter: Painter, severity: &str) -> String {
     }
 }
 
+pub(super) struct LintDisplay {
+    pub active_rules_only: bool,
+    pub max_findings: Option<usize>,
+}
+
 pub(super) fn print_lint_report(
     summary: &LintSummary,
     policy: &LintPolicy,
@@ -40,19 +45,28 @@ pub(super) fn print_lint_report(
     failures: &[FileFailure],
     meta: &RuleMetaResolver<'_>,
     output: OutputFormat,
+    display: LintDisplay,
 ) -> CliResult<()> {
     let severity_of = |rule: &str| meta.severity(rule).as_str();
+    let shown = display
+        .max_findings
+        .unwrap_or(usize::MAX)
+        .min(summary.findings.len());
+    let omitted = summary.findings.len() - shown;
     match output {
         OutputFormat::Text => {
             println!("finding_count\t{}", summary.finding_count);
             for (rule, count) in &summary.per_rule {
+                if display.active_rules_only && *count == 0 {
+                    continue;
+                }
                 println!("rule\t{rule}\t{count}");
             }
             if policy.fail_on_finding {
                 println!("policy\tfail_on_finding=true\tpassed={}", policy.passed);
             }
             let painter = Painter::stdout();
-            for (index, finding) in summary.findings.iter().enumerate() {
+            for (index, finding) in summary.findings.iter().take(shown).enumerate() {
                 println!(
                     "finding\t{}\t{}\t{}\tfixable={}\t{}\t{}\t{}\t{}",
                     safe_text!(finding.rule),
@@ -65,6 +79,12 @@ pub(super) fn print_lint_report(
                     safe_text!(ids.get(index).map_or("", String::as_str)),
                 );
             }
+            if omitted > 0 {
+                println!(
+                    "truncated\ttotal={}\tomitted={omitted}",
+                    summary.finding_count
+                );
+            }
             for failure in failures {
                 println!(
                     "failed\t{}\t{}",
@@ -74,59 +94,62 @@ pub(super) fn print_lint_report(
             }
         }
         OutputFormat::Json => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&json!({
-                    "schema_version": 1,
-                    "finding_count": summary.finding_count,
-                    "per_rule": summary.per_rule
-                        .iter()
-                        .map(|(rule, count)| json!({
-                            "rule": rule,
-                            "count": count,
-                            "category": meta.category(rule),
-                            "description": rule_description(rule),
-                        }))
-                        .collect::<Vec<_>>(),
-                    "policy": {
-                        "fail_on_finding": policy.fail_on_finding,
-                        "passed": policy.passed,
-                        "violations": &policy.violations,
-                    },
-                    "findings": summary.findings
-                        .iter()
-                        .enumerate()
-                        .map(|(index, finding)| json!({
-                            // A content-derived identity that survives
-                            // reindentation and unrelated edits above it, for
-                            // baselines and suppression tooling.
-                            "id": ids.get(index),
-                            "rule": finding.rule,
-                            "severity": severity_of(finding.rule),
-                            "category": meta.category(finding.rule),
-                            "fixable": meta.is_fixable(finding.rule),
-                            "path": finding.path.display().to_string(),
-                            "span": {
-                                "start": finding.span.start().get(),
-                                "end": finding.span.end().get(),
-                            },
-                            "message": &finding.message,
-                        }))
-                        .collect::<Vec<_>>(),
-                    // Additive: a file this run could not analyze at all — a
-                    // parse failure, an unreadable file — is not a finding,
-                    // but silently dropping it from the report would read as
-                    // "this file is clean" rather than "this file was never
-                    // checked".
-                    "partial_failures": failures
-                        .iter()
-                        .map(|failure| json!({
-                            "file": failure.file.display().to_string(),
-                            "error": &failure.message,
-                        }))
-                        .collect::<Vec<_>>(),
-                }))?
-            );
+            let mut payload = json!({
+                "schema_version": 1,
+                "finding_count": summary.finding_count,
+                "per_rule": summary.per_rule
+                    .iter()
+                    .filter(|(_, count)| !display.active_rules_only || *count > 0)
+                    .map(|(rule, count)| json!({
+                        "rule": rule,
+                        "count": count,
+                        "category": meta.category(rule),
+                        "description": rule_description(rule),
+                    }))
+                    .collect::<Vec<_>>(),
+                "policy": {
+                    "fail_on_finding": policy.fail_on_finding,
+                    "passed": policy.passed,
+                    "violations": &policy.violations,
+                },
+                "findings": summary.findings
+                    .iter()
+                    .take(shown)
+                    .enumerate()
+                    .map(|(index, finding)| json!({
+                        // A content-derived identity that survives
+                        // reindentation and unrelated edits above it, for
+                        // baselines and suppression tooling.
+                        "id": ids.get(index),
+                        "rule": finding.rule,
+                        "severity": severity_of(finding.rule),
+                        "category": meta.category(finding.rule),
+                        "fixable": meta.is_fixable(finding.rule),
+                        "path": finding.path.display().to_string(),
+                        "span": {
+                            "start": finding.span.start().get(),
+                            "end": finding.span.end().get(),
+                        },
+                        "message": &finding.message,
+                    }))
+                    .collect::<Vec<_>>(),
+                // Additive: a file this run could not analyze at all — a
+                // parse failure, an unreadable file — is not a finding,
+                // but silently dropping it from the report would read as
+                // "this file is clean" rather than "this file was never
+                // checked".
+                "partial_failures": failures
+                    .iter()
+                    .map(|failure| json!({
+                        "file": failure.file.display().to_string(),
+                        "error": &failure.message,
+                    }))
+                    .collect::<Vec<_>>(),
+            });
+            if omitted > 0 {
+                payload["truncated"] = json!({"total": summary.finding_count, "omitted": omitted});
+            }
+            println!("{}", paredit_core_cli::runtime::json_string(&payload)?);
         }
     }
 
@@ -178,7 +201,7 @@ pub(super) fn print_lint_explanation(rule: &str, output: OutputFormat) -> CliRes
         OutputFormat::Json => {
             println!(
                 "{}",
-                serde_json::to_string_pretty(&json!({
+                paredit_core_cli::runtime::json_string(&json!({
                     "schema_version": 1,
                     "rule": rule,
                     "category": rule_category(rule),
@@ -229,7 +252,7 @@ pub(super) fn print_lint_presets(
         OutputFormat::Json => {
             println!(
                 "{}",
-                serde_json::to_string_pretty(&json!({
+                paredit_core_cli::runtime::json_string(&json!({
                     "schema_version": 1,
                     "default": RulePreset::default().as_str(),
                     "presets": counts
@@ -276,7 +299,7 @@ pub(super) fn print_lint_tags(output: OutputFormat) -> CliResult<()> {
         OutputFormat::Json => {
             println!(
                 "{}",
-                serde_json::to_string_pretty(&json!({
+                paredit_core_cli::runtime::json_string(&json!({
                     "schema_version": 1,
                     "tags": tagged
                         .iter()
@@ -308,7 +331,23 @@ pub(super) fn print_lint_tags(output: OutputFormat) -> CliResult<()> {
 /// are rendered as worked examples — living documentation sourced from the
 /// same file the rule itself lives in, so it cannot drift from what the rule
 /// actually does the way hand-written prose could.
-pub(super) fn print_lint_docs(active: &[&str], custom: &CustomRules) -> CliResult<()> {
+pub(super) fn print_lint_docs(
+    active: &[&str],
+    custom: &CustomRules,
+    categories: &[String],
+) -> CliResult<()> {
+    let active: Vec<&str> = active
+        .iter()
+        .copied()
+        .filter(|name| {
+            categories.is_empty()
+                || custom.rule(name).is_none_or(|rule| {
+                    categories
+                        .iter()
+                        .any(|category| category == rule.category.as_str())
+                })
+        })
+        .collect();
     println!("# Lint rules");
     println!();
     println!(
@@ -318,7 +357,7 @@ pub(super) fn print_lint_docs(active: &[&str], custom: &CustomRules) -> CliResul
     );
 
     let mut by_category: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for rule in active {
+    for rule in &active {
         by_category
             .entry(rule_category(rule).unwrap_or("uncategorized"))
             .or_default()
@@ -383,7 +422,7 @@ pub(super) fn print_lint_docs(active: &[&str], custom: &CustomRules) -> CliResul
         }
     }
 
-    print_custom_lint_docs(custom);
+    print_custom_lint_docs(custom, &active, categories);
 
     Ok(())
 }
@@ -392,8 +431,21 @@ pub(super) fn print_lint_docs(active: &[&str], custom: &CustomRules) -> CliResul
 /// catalogue. Grouped by category the same way the shipped section is, but
 /// kept under its own heading so a reader can tell a project rule from a
 /// shipped one at a glance.
-fn print_custom_lint_docs(custom: &CustomRules) {
-    if custom.is_empty() {
+fn print_custom_lint_docs(custom: &CustomRules, active: &[&str], categories: &[String]) {
+    let active: std::collections::HashSet<&str> = active.iter().copied().collect();
+    let selected: Vec<_> = custom
+        .ruleset()
+        .rules
+        .iter()
+        .filter(|rule| active.contains(rule.name.as_str()))
+        .filter(|rule| {
+            categories.is_empty()
+                || categories
+                    .iter()
+                    .any(|category| category == rule.category.as_str())
+        })
+        .collect();
+    if selected.is_empty() {
         return;
     }
 
@@ -404,11 +456,11 @@ fn print_custom_lint_docs(custom: &CustomRules) {
         "{} project rule(s), loaded from `.paredit/rules` (or `--custom-rules`). Each \
          rule's worked examples below come from its own `deftest` clauses, not hand-written \
          prose.",
-        custom.ruleset().rules.len()
+        selected.len()
     );
 
     let mut by_category: BTreeMap<&str, Vec<&CustomRule>> = BTreeMap::new();
-    for rule in &custom.ruleset().rules {
+    for rule in selected {
         by_category
             .entry(rule.category.as_str())
             .or_default()
@@ -502,7 +554,7 @@ pub(super) fn print_custom_lint_explanation(
         OutputFormat::Json => {
             println!(
                 "{}",
-                serde_json::to_string_pretty(&json!({
+                paredit_core_cli::runtime::json_string(&json!({
                     "schema_version": 1,
                     "rule": rule.name,
                     "source": "custom",
@@ -585,7 +637,7 @@ pub(super) fn print_lint_timings(
         OutputFormat::Json => {
             println!(
                 "{}",
-                serde_json::to_string_pretty(&json!({
+                paredit_core_cli::runtime::json_string(&json!({
                     "schema_version": 1,
                     "total_micros": total_micros,
                     "files_scanned": files_scanned,
@@ -654,7 +706,7 @@ pub(super) fn print_lint_suppression_removal(
         OutputFormat::Json => {
             println!(
                 "{}",
-                serde_json::to_string_pretty(&json!({
+                paredit_core_cli::runtime::json_string(&json!({
                     "schema_version": 1,
                     "suppressions_removed": removed,
                     "files_changed": files.len(),
@@ -739,7 +791,7 @@ pub(super) fn print_lint_rule_catalog(
         OutputFormat::Json => {
             println!(
                 "{}",
-                serde_json::to_string_pretty(&json!({
+                paredit_core_cli::runtime::json_string(&json!({
                     "schema_version": 1,
                     "rule_count": listed.len(),
                     "custom_rules": project
@@ -806,7 +858,7 @@ pub(super) fn print_lint_stats(stats: &LintStats, output: OutputFormat) -> CliRe
         OutputFormat::Json => {
             println!(
                 "{}",
-                serde_json::to_string_pretty(&json!({
+                paredit_core_cli::runtime::json_string(&json!({
                     "schema_version": 1,
                     "finding_count": stats.finding_count,
                     "files_scanned": stats.files_scanned,
@@ -946,7 +998,7 @@ pub(super) fn print_lint_suggest_severity(
         OutputFormat::Json => {
             println!(
                 "{}",
-                serde_json::to_string_pretty(&json!({
+                paredit_core_cli::runtime::json_string(&json!({
                     "schema_version": 1,
                     "files_scanned": files_scanned,
                     "suggestion_count": suggestions.len(),
@@ -1005,7 +1057,7 @@ pub(super) fn print_lint_unused_suppressions(
         OutputFormat::Json => {
             println!(
                 "{}",
-                serde_json::to_string_pretty(&json!({
+                paredit_core_cli::runtime::json_string(&json!({
                     "schema_version": 1,
                     "unused_suppression_count": entries.len(),
                     "unused_suppressions": entries
@@ -1061,7 +1113,7 @@ pub(super) fn print_lint_expired_suppressions(
         OutputFormat::Json => {
             println!(
                 "{}",
-                serde_json::to_string_pretty(&json!({
+                paredit_core_cli::runtime::json_string(&json!({
                     "schema_version": 1,
                     "expired_suppression_count": entries.len(),
                     "expired_suppressions": entries
@@ -1119,7 +1171,7 @@ pub(super) fn print_lint_suppression_inventory(
         OutputFormat::Json => {
             println!(
                 "{}",
-                serde_json::to_string_pretty(&json!({
+                paredit_core_cli::runtime::json_string(&json!({
                     "schema_version": 1,
                     "suppression_count": entries.len(),
                     "unused_count": unused_count,
@@ -1273,7 +1325,7 @@ pub(super) fn print_lint_fix_report(
             if let Some(commands) = next_command::to_json(next_commands) {
                 payload["next_commands"] = commands;
             }
-            println!("{}", serde_json::to_string_pretty(&payload)?);
+            println!("{}", paredit_core_cli::runtime::json_string(&payload)?);
         }
     }
 
@@ -1386,7 +1438,7 @@ pub(super) fn print_lint_sarif(
 
     println!(
         "{}",
-        serde_json::to_string_pretty(&json!({
+        paredit_core_cli::runtime::json_string(&json!({
             "version": "2.1.0",
             "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json",
             "runs": [{
@@ -1467,7 +1519,7 @@ pub(super) fn print_lint_fix_plan(
             if let Some(commands) = next_command::to_json(next_commands) {
                 payload["next_commands"] = commands;
             }
-            println!("{}", serde_json::to_string_pretty(&payload)?);
+            println!("{}", paredit_core_cli::runtime::json_string(&payload)?);
         }
     }
 

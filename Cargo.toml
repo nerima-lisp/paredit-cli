@@ -61,7 +61,7 @@ lto = "thin"
 codegen-units = 4
 
 # The dev profile is what `clippy --all-targets` and `cargo nextest run` build,
-# in CI and locally. Full DWARF for 25 member crates plus the ~240-module
+# in CI and locally. Full DWARF for workspace members plus the large
 # `tests/cli.rs` integration binary dominates link time and buys nothing that a
 # panic backtrace uses: line tables still resolve every frame to `file:line`,
 # which is the only debug information the test suite ever reports from.
@@ -184,6 +184,9 @@ assert_cmd = "2.2"
 criterion = "0.5.1"
 predicates = "3.1"
 proptest = "1.11"
+proc-macro2 = "1"
+syn = { version = "2", features = ["full", "visit"] }
+tempfile = "3"
 
 [[bench]]
 name = "similarity_report"
@@ -191,6 +194,10 @@ harness = false
 
 [[bench]]
 name = "lint_report"
+harness = false
+
+[[bench]]
+name = "workspace_analysis"
 harness = false
 
 [[bench]]
@@ -250,7 +257,7 @@ rust-version = "1.85"
 license = "MIT"
 repository = "https://github.com/nerima-lisp/paredit-cli"
 
-# Single source of truth for dependency versions, so 26 members cannot drift
+# Single source of truth for dependency versions, so workspace members cannot drift
 # apart. Verify with `cargo tree --duplicates` when adding one.
 [workspace.dependencies]
 blake3 = "1.8"

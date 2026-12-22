@@ -105,6 +105,31 @@ pub fn plan_rename_at(request: RenameAtRequest<'_>) -> RenameResult<RenameAtPlan
         1 => candidates.pop().ok_or(RenameAtError::Unresolved)?,
         _ => return Err(RenameAtError::Ambiguous.into()),
     };
+    if matches!(
+        candidate.namespace,
+        RenameAtNamespace::Function
+            | RenameAtNamespace::LocalFunction
+            | RenameAtNamespace::GlobalMacro
+            | RenameAtNamespace::Macro
+    ) {
+        let macro_occurrences = if matches!(
+            candidate.namespace,
+            RenameAtNamespace::GlobalMacro | RenameAtNamespace::Macro
+        ) {
+            candidate.occurrences.as_slice()
+        } else {
+            &[]
+        };
+        super::plan_resolved_rename_function(
+            super::RenameFunctionRequest {
+                input: request.input,
+                dialect: request.dialect,
+                from: from.clone(),
+                to: request.to.clone(),
+            },
+            macro_occurrences,
+        )?;
+    }
     SyntaxTree::parse_with_dialect(&candidate.rewritten, request.dialect).map_err(|source| {
         DocumentRefusal::OutputNotAnSexprDocument {
             operation: "renamed",

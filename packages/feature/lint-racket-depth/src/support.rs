@@ -63,56 +63,7 @@ pub fn racket_head(view: &ExpressionView) -> Option<&str> {
 pub fn heads_with(view: &ExpressionView, name: &str) -> bool {
     racket_head(view) == Some(name)
 }
-
-/// The reader state at a node: inside a hard quote, or how deep in
-/// quasiquotation.
-///
-/// `hard` never clears, because `'` has no escape. `quasi` is a count so that
-/// `` ``(a ,,(f)) `` reaches code again at the right level rather than at the
-/// first comma.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct QuoteState {
-    hard: bool,
-    quasi: u32,
-}
-
-impl QuoteState {
-    const EVALUATED: Self = Self {
-        hard: false,
-        quasi: 0,
-    };
-
-    const fn is_data(self) -> bool {
-        self.hard || self.quasi > 0
-    }
-
-    /// The state inside a node, given the state outside it and the node's own
-    /// reader prefixes.
-    ///
-    /// `HashLiteral` is data-entering: a `#(...)` vector constant is
-    /// self-evaluating, so its elements are never code. `#'` (syntax) and `#`.`
-    /// stay neutral — a `#'(match …)` is a syntax object whose content is still
-    /// the program text a reader cares about, and neither turns code into data
-    /// in the sense these rules mean.
-    fn after_prefixes(mut self, view: &ExpressionView) -> Self {
-        for prefix in &view.reader_prefixes {
-            match prefix {
-                ReaderPrefix::Quote | ReaderPrefix::HashLiteral => self.hard = true,
-                ReaderPrefix::Quasiquote => self.quasi += 1,
-                ReaderPrefix::Unquote | ReaderPrefix::UnquoteSplicing => {
-                    self.quasi = self.quasi.saturating_sub(1);
-                }
-                _ => {}
-            }
-        }
-        self
-    }
-
-    const fn quoted(mut self) -> Self {
-        self.hard = true;
-        self
-    }
-}
+use paredit_core_lint_engine::view_eval::QuoteState;
 
 /// The long-hand `(quote …)`/`(quasiquote …)`, which macro output spells out.
 fn quoting_form(view: &ExpressionView) -> Option<QuoteKind> {
@@ -131,9 +82,7 @@ enum QuoteKind {
     Unquote,
 }
 
-const fn span_contains(outer: ByteSpan, inner: ByteSpan) -> bool {
-    outer.start().get() <= inner.start().get() && inner.end().get() <= outer.end().get()
-}
+use paredit_core_lint_engine::view_eval::span_contains;
 
 /// The operators whose operands are macro *templates* rather than code.
 ///
@@ -212,24 +161,7 @@ pub fn node_context(tree: &SyntaxTree, target: ByteSpan) -> NodeContext {
 /// The root's children are disjoint and in source order, so the first one whose
 /// span ends after `target` begins is the only candidate. Allocation-free: the
 /// search reads spans only.
-#[must_use]
-pub fn enclosing_top_level_index(tree: &SyntaxTree, target: ByteSpan) -> Option<usize> {
-    let count = tree.root_children().len();
-    let (mut low, mut high) = (0, count);
-    while low < high {
-        let middle = low + (high - low) / 2;
-        let span = tree.root_child_span(middle)?;
-        if span.end().get() <= target.start().get() {
-            low = middle + 1;
-        } else {
-            high = middle;
-        }
-    }
-    if low >= count {
-        return None;
-    }
-    span_contains(tree.root_child_span(low)?, target).then_some(low)
-}
+pub use paredit_core_lint_engine::view_eval::root_child_index_after_start as enclosing_top_level_index;
 
 /// The top-level form whose span contains `target`, materialized.
 fn enclosing_top_level_form(tree: &SyntaxTree, target: ByteSpan) -> Option<ExpressionView> {
@@ -245,7 +177,7 @@ fn enclosing_top_level_form(tree: &SyntaxTree, target: ByteSpan) -> Option<Expre
 fn context_within(form: &ExpressionView, target: ByteSpan) -> NodeContext {
     // The starting form's own prefixes count: `'(a (match x))` is quoted by a
     // prefix on the top-level form itself, which no descent step would see.
-    let mut state = QuoteState::EVALUATED.after_prefixes(form);
+    let mut state = QuoteState::EVALUATED.after_prefixes_with_hash_literal(form);
     let mut parent_head = None;
     let mut in_macro_template = false;
     let mut view = form;
@@ -254,7 +186,7 @@ fn context_within(form: &ExpressionView, target: ByteSpan) -> NodeContext {
         if view.span == target {
             return NodeContext {
                 unevaluated: state.is_data(),
-                quasi_depth: state.quasi,
+                quasi_depth: state.quasi_depth(),
                 parent_head,
                 in_macro_template,
             };
@@ -270,27 +202,21 @@ fn context_within(form: &ExpressionView, target: ByteSpan) -> NodeContext {
         else {
             return NodeContext {
                 unevaluated: state.is_data(),
-                quasi_depth: state.quasi,
+                quasi_depth: state.quasi_depth(),
                 parent_head,
                 in_macro_template,
             };
         };
-        state = state.after_prefixes(child);
         // The head of `(quote x)` is `quote` itself, which is not data; only
         // the operands are.
         let is_operand = position != 0;
         state = match quoting {
             Some(QuoteKind::Hard) if is_operand => state.quoted(),
-            Some(QuoteKind::Quasi) if is_operand => QuoteState {
-                quasi: state.quasi + 1,
-                ..state
-            },
-            Some(QuoteKind::Unquote) if is_operand => QuoteState {
-                quasi: state.quasi.saturating_sub(1),
-                ..state
-            },
+            Some(QuoteKind::Quasi) if is_operand => state.quasiquoted(),
+            Some(QuoteKind::Unquote) if is_operand => state.unquoted(),
             _ => state,
-        };
+        }
+        .after_prefixes_with_hash_literal(child);
         let head = racket_head(view);
         if head.is_some_and(|head| MACRO_DEFINITION_HEADS.contains(&head)) {
             in_macro_template = true;
@@ -378,6 +304,12 @@ mod tests {
     fn a_nested_form_under_a_quote_prefix_is_data() {
         let tree = tree("'(a (match x))");
         assert!(is_inert_at(&tree, first_form(&tree, "match")));
+    }
+
+    #[test]
+    fn unquote_escapes_quote_inside_a_longhand_template() {
+        let tree = tree("(quasiquote (quote (unquote (match x))))");
+        assert!(!is_inert_at(&tree, first_form(&tree, "match")));
     }
 
     #[test]

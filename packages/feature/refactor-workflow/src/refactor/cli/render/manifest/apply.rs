@@ -190,7 +190,7 @@ pub fn print_refactor_apply_result(
             if let Some(commands) = next_commands_json {
                 payload["next_commands"] = commands;
             }
-            println!("{}", serde_json::to_string_pretty(&payload)?);
+            println!("{}", paredit_core_cli::runtime::report_json(&payload)?);
         }
     }
 

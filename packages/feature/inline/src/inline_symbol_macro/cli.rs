@@ -1,4 +1,4 @@
-use crate::inline_symbol_macro::usecase::{
+use crate::inline_symbol_macro::domain::{
     InlineSymbolMacroPlan, InlineSymbolMacroRequest, plan_inline_symbol_macro,
 };
 use clap::Args;
@@ -59,7 +59,7 @@ fn print_plan(plan: &InlineSymbolMacroPlan, written: bool, output: OutputFormat)
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "dialect": plan.dialect.label(),
                 "path": plan.path.to_string(),
                 "form_span": {

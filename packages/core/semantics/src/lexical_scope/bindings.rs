@@ -6,14 +6,14 @@ use paredit_core_syntax::sexpr::{Delimiter, ExpressionKind, ExpressionView, Symb
 use super::patterns::{binding_pattern_names, lambda_list_names};
 
 #[derive(Debug, Clone)]
-pub(super) struct BindingGroup {
+pub(super) struct BindingGroup<'a> {
     names: Vec<String>,
-    pub(super) value: Option<ExpressionView>,
+    pub(super) value: Option<&'a ExpressionView>,
 }
 
 pub(super) fn generic_binding_groups(
     binding_form: &ExpressionView,
-) -> BindingFormResult<Vec<BindingGroup>> {
+) -> BindingFormResult<Vec<BindingGroup<'_>>> {
     match binding_form.delimiter {
         Some(Delimiter::Bracket) => vector_let_binding_groups(binding_form),
         Some(Delimiter::Paren) => list_pair_let_binding_groups(binding_form),
@@ -23,7 +23,7 @@ pub(super) fn generic_binding_groups(
 
 fn vector_let_binding_groups(
     binding_form: &ExpressionView,
-) -> BindingFormResult<Vec<BindingGroup>> {
+) -> BindingFormResult<Vec<BindingGroup<'_>>> {
     if binding_form.kind != ExpressionKind::List
         || binding_form.delimiter != Some(Delimiter::Bracket)
     {
@@ -43,7 +43,7 @@ fn vector_let_binding_groups(
             }
             Ok(BindingGroup {
                 names,
-                value: Some(pair[1].clone()),
+                value: Some(&pair[1]),
             })
         })
         .collect()
@@ -51,7 +51,7 @@ fn vector_let_binding_groups(
 
 fn list_pair_let_binding_groups(
     binding_form: &ExpressionView,
-) -> BindingFormResult<Vec<BindingGroup>> {
+) -> BindingFormResult<Vec<BindingGroup<'_>>> {
     if binding_form.kind != ExpressionKind::List || binding_form.delimiter != Some(Delimiter::Paren)
     {
         return Err(BindingFormError::ExpectedListPairBindings);
@@ -80,7 +80,7 @@ fn list_pair_let_binding_groups(
             }
             Ok(BindingGroup {
                 names,
-                value: pair.children.get(1).cloned(),
+                value: pair.children.get(1),
             })
         })
         .collect()
@@ -93,7 +93,7 @@ pub(super) fn parameter_form_binds(parameter_form: &ExpressionView, symbol: &Sym
             .any(|name| common_lisp_symbol_reference_eq(name, symbol.as_str()))
 }
 
-pub(super) fn binding_binds(binding: &BindingGroup, symbol: &SymbolName) -> bool {
+pub(super) fn binding_binds(binding: &BindingGroup<'_>, symbol: &SymbolName) -> bool {
     binding
         .names
         .iter()

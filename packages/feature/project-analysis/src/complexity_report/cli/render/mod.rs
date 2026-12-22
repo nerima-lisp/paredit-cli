@@ -1,4 +1,4 @@
-use crate::complexity_report::usecase::{ComplexityReportFile, ComplexityReportPolicy};
+use crate::complexity_report::domain::{ComplexityReportFile, ComplexityReportPolicy};
 use paredit_core_cli::CliResult;
 use paredit_core_cli::args::OutputFormat;
 use paredit_core_syntax::dialect::Dialect;
@@ -15,7 +15,7 @@ mod text;
 pub struct RankedComplexityEntry<'a> {
     pub file: &'a std::path::Path,
     pub dialect: Dialect,
-    pub item: &'a crate::complexity_report::usecase::ComplexityReportItem,
+    pub item: &'a crate::complexity_report::domain::ComplexityReportItem,
 }
 
 fn ranked_entries(

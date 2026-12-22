@@ -34,7 +34,7 @@ use serde_json::{Value, json};
 
 mod standard_symbols;
 
-use paredit_core_cli::report::{FileFindings, Finding};
+use paredit_core_syntax::report_types::{FileFindings, Finding};
 pub use standard_symbols::is_standard_symbol;
 
 /// How a name collides with the `COMMON-LISP` package.

@@ -12,7 +12,7 @@ use paredit_core_syntax::sexpr::SyntaxTree;
 
 use crate::generate_accessors::cli::args::GenerateAccessorsArgs;
 use crate::generate_accessors::cli::render::print_accessors_plan;
-use crate::generate_accessors::usecase::{AccessorsOutcome, plan_accessors};
+use crate::generate_accessors::domain::{AccessorsOutcome, plan_accessors};
 
 pub fn generate_accessors(args: GenerateAccessorsArgs) -> CliResult<()> {
     let (input, dialect, tree) = read_input_dialect_and_tree(args.file.clone(), args.dialect)?;

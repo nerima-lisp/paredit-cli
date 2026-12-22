@@ -5,4 +5,3 @@
 //! by another command's workflow.
 
 pub mod domain;
-pub mod usecase;

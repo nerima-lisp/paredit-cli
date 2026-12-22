@@ -75,7 +75,7 @@ pub fn locate(tree: &SyntaxTree, span: ByteSpan) -> Option<FormSite> {
         if let Some(parent_path) = &parent {
             state = spelled_quote_step(tree, parent_path, index, state);
         }
-        state = state.after_prefixes(prefixes);
+        state = state.after_reader_prefixes(prefixes);
 
         if child_span == span {
             return Some(FormSite {
@@ -150,109 +150,8 @@ fn writes_operand(head: &str, index: usize) -> bool {
     false
 }
 
-/// The child of `parent` (or of the virtual root) that contains `span`, with
-/// the path that reaches it.
-///
-/// Siblings are in source order, so a child starting past the target ends the
-/// search: the remaining ones cannot contain it either.
-fn child_containing<'tree>(
-    tree: &'tree SyntaxTree,
-    parent: Option<&SexprPath>,
-    span: ByteSpan,
-) -> Option<(usize, SexprPath, ByteSpan, &'tree [ReaderPrefix])> {
-    let mut index = 0usize;
-    loop {
-        let child = parent.map_or_else(|| SexprPath::root_child(index), |path| path.child(index));
-        let selection = tree.select_path(&child).ok()?;
-        let child_span = selection.span();
-        if child_span.start().get() > span.start().get() {
-            return None;
-        }
-        if child_span.start().get() <= span.start().get()
-            && span.end().get() <= child_span.end().get()
-        {
-            return Some((index, child, child_span, selection.reader_prefixes()));
-        }
-        index += 1;
-    }
-}
-
-/// How much of the surrounding reader syntax says "this is data".
-///
-/// Two independent counters, because `'` and `` ` `` are *not* the same thing
-/// and a single depth cannot tell them apart. A comma is an escape back to code
-/// only when a backquote opened one: inside `` `(a ,x) `` the `,x` is evaluated,
-/// but inside `'(a ,x)` there is no backquote to escape, and what the `,` reads
-/// as is either literal list structure (Emacs Lisp, `(a (\, x))`) or a reader
-/// error (SBCL: "comma not inside a backquote"). In neither case is it code, so
-/// `hard` never clears and only `quasi` counts down.
-///
-/// This is the same model — deliberately, down to the field names — that
-/// `paredit-feature-lint-condition-system`'s `support::QuoteState` uses. The two
-/// packages carry their own copies rather than a dependency between sibling
-/// features; consolidating the several quote walks in the tree is its own
-/// ticket.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct QuoteState {
-    hard: bool,
-    quasi: u32,
-}
-
-impl QuoteState {
-    const EVALUATED: Self = Self {
-        hard: false,
-        quasi: 0,
-    };
-
-    const fn is_data(self) -> bool {
-        self.hard || self.quasi > 0
-    }
-
-    const fn quoted(mut self) -> Self {
-        self.hard = true;
-        self
-    }
-
-    const fn quasiquoted(mut self) -> Self {
-        self.quasi += 1;
-        self
-    }
-
-    const fn unquoted(mut self) -> Self {
-        self.quasi = self.quasi.saturating_sub(1);
-        self
-    }
-
-    /// The state inside a node, given the state outside it and the node's own
-    /// reader prefixes.
-    ///
-    /// `#'` is deliberately neutral: `#'foo` is a function designator, not
-    /// data, and the form under it is still code.
-    ///
-    /// These are the prefixes the dialect's own reader produced, which is why
-    /// this takes them rather than re-lexing the node's source text. Scanning
-    /// the bytes for `'`, `` ` ``, `,` and `,@` describes Common Lisp and Emacs
-    /// Lisp and no other dialect this tool reads: a comma is whitespace in
-    /// Clojure and Carp, an ordinary symbol character in Hy, and the unquote is
-    /// `%` in Carp and `~` in Hy. Every rule in this package is
-    /// [`RuleDialectScope::COMMON_LISP_ONLY`], so the byte scan this replaces
-    /// never produced a wrong finding — but it was correct only by a fact
-    /// declared in another file, and this is correct by construction.
-    ///
-    /// [`RuleDialectScope::COMMON_LISP_ONLY`]:
-    ///     paredit_core_lint_engine::policy::RuleDialectScope::COMMON_LISP_ONLY
-    fn after_prefixes(mut self, prefixes: &[ReaderPrefix]) -> Self {
-        for prefix in prefixes {
-            self = match prefix {
-                ReaderPrefix::Quote => self.quoted(),
-                ReaderPrefix::Quasiquote => self.quasiquoted(),
-                ReaderPrefix::Unquote | ReaderPrefix::UnquoteSplicing => self.unquoted(),
-                _ => self,
-            };
-        }
-        self
-    }
-}
+use paredit_core_lint_engine::view_eval::QuoteState;
+use paredit_core_lint_engine::view_eval::path_child_containing as child_containing;
 
 /// The state inside child `index` of the list at `parent`, which differs from
 /// the state outside it only for the argument of a spelled-out `(quote X)`,
@@ -266,18 +165,7 @@ fn spelled_quote_step(
     if index != 1 {
         return state;
     }
-    let Some(head) = tree.select_path(parent).ok().and_then(Selection::head) else {
-        return state;
-    };
-    if symbol_is(head, "quote") {
-        state.quoted()
-    } else if symbol_in(head, &["quasiquote", "backquote"]) {
-        state.quasiquoted()
-    } else if symbol_in(head, &["unquote", "unquote-splicing"]) {
-        state.unquoted()
-    } else {
-        state
-    }
+    paredit_core_lint_engine::view_eval::spelled_quote_step(tree, parent, index, state)
 }
 
 /// One top-level form the reader evaluates.
@@ -303,7 +191,7 @@ pub fn top_level_forms(tree: &SyntaxTree) -> impl Iterator<Item = TopLevelForm<'
         let selection = tree.select_path(&SexprPath::root_child(index)).ok()?;
         let span = selection.span();
         if QuoteState::EVALUATED
-            .after_prefixes(selection.reader_prefixes())
+            .after_reader_prefixes(selection.reader_prefixes())
             .is_data()
         {
             return None;
@@ -712,6 +600,17 @@ mod tests {
     #[test]
     fn an_unquote_escapes_back_to_code() {
         assert!(!site("`(a ,(defclass point () (x)))", "defclass").quoted);
+    }
+
+    #[test]
+    fn an_unquote_escapes_quote_data_inside_a_template() {
+        assert!(
+            !site(
+                "(quasiquote (quote (unquote (defclass point () (x)))))",
+                "defclass"
+            )
+            .quoted
+        );
     }
 
     #[test]

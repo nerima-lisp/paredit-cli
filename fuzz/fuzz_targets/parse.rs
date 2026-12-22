@@ -40,10 +40,12 @@ fuzz_target!(|data: &[u8]| {
     // Whatever the repair path returns must parse. It claims to append only
     // the closing delimiters an unclosed document needs, and a document it
     // "repaired" into something still unparseable would be a false success.
-    if let Ok(repaired) = SyntaxTree::repair_unclosed_lists(source) {
-        assert!(
-            SyntaxTree::parse(&repaired).is_ok(),
-            "repair produced unparseable output for {source:?}"
-        );
+    for dialect in DIALECTS {
+        if let Ok(repaired) = SyntaxTree::repair_unclosed_lists(source, dialect) {
+            assert!(
+                SyntaxTree::parse_with_dialect(&repaired, dialect).is_ok(),
+                "repair produced unparseable output for {dialect:?}: {source:?}"
+            );
+        }
     }
 });

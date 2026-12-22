@@ -43,7 +43,7 @@ pub fn print_rename_symbol_macro_report(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "from": from.as_str(),
                 "to": to.as_str(),

@@ -3,7 +3,7 @@ use paredit_core_cli::CommandResult;
 use super::args::RenameInFormArgs;
 use super::render::scoped_form::print_rename_in_form_plan;
 use super::shared::{ensure_rename_changed, rename_target};
-use crate::rename::usecase as rename_usecase;
+use crate::rename::domain as rename_usecase;
 use paredit_core_cli::shared::{read_input_and_dialect, write_file_with_rollback};
 
 pub fn rename_in_form(args: RenameInFormArgs) -> CommandResult {

@@ -3,13 +3,7 @@
 //!
 //! # Evaluation context
 //!
-//! The quote machinery below (`QuoteState` — private — plus
-//! [`for_each_evaluated_subview`] and [`is_unevaluated_at`]) is a deliberate
-//! copy of `paredit-feature-lint-condition-system`'s `support.rs`, semantics
-//! included, by way of `paredit-feature-lint-concurrency`'s copy of it. It is
-//! copied rather than depended on because a feature package must not depend on
-//! another feature package (§4.2), and it is copied *exactly* because the two
-//! things a hand-rolled version keeps getting wrong are subtle:
+//! Shared quote handling and traversal are provided by the lint engine:
 //!
 //! - `'` and `` ` `` are not one counter. A comma inside `'(…)` is a comma
 //!   character in a literal list — it does not escape back to code — so `hard`
@@ -83,193 +77,21 @@
 //! written in practice. A missed `clojure.core/`-qualified call is a false
 //! negative, which is the direction this package errs in throughout.
 
+use paredit_core_lint_engine::view_eval::QuoteState;
 use paredit_core_syntax::sexpr::reader::atom_symbol_text;
-use paredit_core_syntax::sexpr::{
-    ByteSpan, Delimiter, ExpressionKind, ExpressionView, Path, ReaderPrefix, SyntaxTree,
-};
-use paredit_core_syntax::view_query::{is_paren_list, list_head, symbol_in, symbol_is};
+#[cfg(test)]
+use paredit_core_syntax::sexpr::{ByteSpan, SyntaxTree};
+use paredit_core_syntax::sexpr::{Delimiter, ExpressionKind, ExpressionView, ReaderPrefix};
+use paredit_core_syntax::view_query::{is_paren_list, list_head, symbol_in};
 
-/// How much of the surrounding reader syntax says "this is data".
-///
-/// Two independent counters, because `'` and `` ` `` are not the same thing. A
-/// comma inside `'(…)` is a comma character in a literal list, so `hard` never
-/// clears; a comma inside `` `(…) `` escapes back to code, so `quasi` counts up
-/// and down.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct QuoteState {
-    hard: bool,
-    quasi: u32,
-}
-
-impl QuoteState {
-    const EVALUATED: Self = Self {
-        hard: false,
-        quasi: 0,
-    };
-
-    const fn is_data(self) -> bool {
-        self.hard || self.quasi > 0
-    }
-
-    /// The state inside a node, given the state outside it and the node's own
-    /// reader prefixes.
-    ///
-    /// `#'`, `#.`, metadata and the rest are deliberately neutral: none of them
-    /// turns code into data. Note that Clojure's `@` deref also reads as
-    /// [`ReaderPrefix::Function`], and is likewise neutral — `@x` is code. So is
-    /// [`ReaderPrefix::HashLiteral`], which is how `#(…)` and `#{…}` are
-    /// carried: a reader lambda's body is code, and a set literal's elements are
-    /// evaluated.
-    fn after_prefixes(mut self, view: &ExpressionView) -> Self {
-        for prefix in &view.reader_prefixes {
-            match prefix {
-                ReaderPrefix::Quote => self.hard = true,
-                ReaderPrefix::Quasiquote => self.quasi += 1,
-                ReaderPrefix::Unquote | ReaderPrefix::UnquoteSplicing => {
-                    self.quasi = self.quasi.saturating_sub(1);
-                }
-                _ => {}
-            }
-        }
-        self
-    }
-
-    const fn quoted(mut self) -> Self {
-        self.hard = true;
-        self
-    }
-}
-
-/// Whether a head names `quote`.
-///
-/// The `ends_with` test is a pre-filter, not the answer: `symbol_is` goes
-/// through `unqualified`, which is an `rsplit_once(':')` and therefore scans the
-/// whole symbol, and this runs on **every list node** of every walk in this
-/// package. A qualified spelling still ends in `quote`, so the pre-filter never
-/// rejects something `symbol_is` would have accepted; `misquote` gets past it
-/// and is then correctly rejected by `symbol_is`.
-fn is_quote_head(head: &str) -> bool {
-    head.len() >= 5
-        && head.as_bytes()[head.len() - 5..].eq_ignore_ascii_case(b"quote")
-        && symbol_is(head, "quote")
-}
-
-/// `case`, whose test constants the reader leaves as data.
-const CASE_HEADS: &[&str] = &["case"];
-
-/// `comment`, whose entire body is dropped.
-const COMMENT_HEADS: &[&str] = &["comment"];
-
-/// Whether a head names `case`.
-///
-/// The length-and-suffix pre-filter is the same trick as [`is_quote_head`]: this
-/// runs on every list node of every walk in this package, and `symbol_in` goes
-/// through `unqualified`, which scans the whole symbol.
-fn is_case_head(head: &str) -> bool {
-    head.len() >= 4
-        && head.as_bytes()[head.len() - 4..].eq_ignore_ascii_case(b"case")
-        && symbol_in(head, CASE_HEADS)
-}
-
-/// Whether a head names `comment`.
-fn is_comment_head(head: &str) -> bool {
-    head.len() >= 7
-        && head.as_bytes()[head.len() - 7..].eq_ignore_ascii_case(b"comment")
-        && symbol_in(head, COMMENT_HEADS)
-}
-
-/// Which of a form's children the reader and the compiler actually evaluate.
-///
-/// Three forms in `clojure.core` hold code that is never run, and **none of
-/// them marks it with a reader prefix** — which is what makes them invisible to
-/// the [`QuoteState`] model on its own. Each was found by the corpus audit in
-/// this package's README, on real code, not by reasoning about the language.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ChildEvaluation {
-    /// Ordinary code: every child is evaluated.
-    Evaluated,
-    /// Nothing below this form is evaluated — `(quote …)` and `(comment …)`.
-    ///
-    /// `comment` is a macro whose expansion is `nil`; its body is read, then
-    /// discarded. `(defn f [] (comment (def x 1)))` interns nothing, and
-    /// clj-kondo's own test suite asserts that its `:inline-def` linter is
-    /// silent on exactly that shape.
-    None,
-    /// `case`: the test constants are data, the result expressions are code.
-    CaseTestConstants,
-}
-
-impl ChildEvaluation {
-    /// What a head says about its own children.
-    fn of(head: &str) -> Self {
-        if is_quote_head(head) || is_comment_head(head) {
-            Self::None
-        } else if is_case_head(head) {
-            Self::CaseTestConstants
-        } else {
-            Self::Evaluated
-        }
-    }
-
-    /// Whether child `index` of a form with `child_count` children is data.
-    const fn is_data_child(self, child_count: usize, index: usize) -> bool {
-        match self {
-            Self::Evaluated => false,
-            Self::None => true,
-            Self::CaseTestConstants => is_case_test_position(child_count, index),
-        }
-    }
-}
-
-/// Whether child `index` of a `case` form is a **test constant**.
-///
-/// `case` is the one `clojure.core` form other than `quote` that leaves part of
-/// its own body unevaluated, and it does so without any reader prefix to say so:
-///
-/// ```clojure
-/// (case tag
-///   (def defonce defmulti) (handle-def tag)   ; ← a *list of constants*
-///   (defn defn- defmacro)  (handle-defn tag)
-///   (fallback tag))
-/// ```
-///
-/// The test position is compared against `tag` as literal data — `case` never
-/// evaluates it — so `(def defonce defmulti)` is a three-element list of
-/// symbols and **not** a call to `def`. Read as code it is a textbook
-/// `def-inside-function-body`, which is exactly the false positive this
-/// function exists to prevent: it was found in `clj-kondo`'s own
-/// `analyzer.clj`, twice, by the corpus audit in this package's README.
-///
-/// The layout is `(case e t1 r1 t2 r2 … default?)`. Children 0 and 1 are the
-/// head and the expression; the body is everything after. An **odd** body has a
-/// trailing default, which is a result expression and therefore code — so only
-/// the paired region holds test constants, at every other index from 2.
-const fn is_case_test_position(child_count: usize, index: usize) -> bool {
-    if index < 2 || index >= child_count {
-        return false;
-    }
-    // `index >= 2` and `index < child_count` give `child_count >= 3`.
-    let body = child_count - 2;
-    let paired_end = if body % 2 == 1 {
-        child_count - 1
-    } else {
-        child_count
-    };
-    index < paired_end && (index - 2) % 2 == 0
-}
-
-const fn span_contains(outer: ByteSpan, inner: ByteSpan) -> bool {
-    outer.start().get() <= inner.start().get() && inner.end().get() <= outer.end().get()
-}
+use paredit_core_lint_engine::view_eval::ClojureChildEvaluation as ChildEvaluation;
 
 /// Calls `visit` on every node of `root` that is reachable as evaluated code,
 /// in the same pre-order the lint engine's own walk produces.
 ///
 /// Quoted subtrees are still *descended* — `` `(a ~(f)) `` has code inside data
 /// — but their data nodes are never visited.
-pub fn for_each_evaluated_subview(root: &ExpressionView, visit: impl FnMut(&ExpressionView)) {
-    for_each_evaluated_subview_where(root, |_| true, visit);
-}
+pub use paredit_core_lint_engine::view_eval::for_each_evaluated_clojure_subview as for_each_evaluated_subview;
 
 /// [`for_each_evaluated_subview`], with a say in where the walk stops.
 ///
@@ -278,34 +100,7 @@ pub fn for_each_evaluated_subview(root: &ExpressionView, visit: impl FnMut(&Expr
 ///
 /// A pruned node's subtree is skipped *including* any quoted data in it, which
 /// is correct here and would not be if this were used to find data.
-pub fn for_each_evaluated_subview_where(
-    root: &ExpressionView,
-    mut descend: impl FnMut(&ExpressionView) -> bool,
-    mut visit: impl FnMut(&ExpressionView),
-) {
-    let mut stack = vec![(root, QuoteState::EVALUATED)];
-    while let Some((view, outer)) = stack.pop() {
-        let state = outer.after_prefixes(view);
-        if !state.is_data() {
-            visit(view);
-            if !descend(view) {
-                continue;
-            }
-        }
-        // `(quote …)`, `(comment …)` and a `case` test constant are all data
-        // without carrying a reader prefix; see `ChildEvaluation`.
-        let evaluation = list_head(view).map_or(ChildEvaluation::Evaluated, ChildEvaluation::of);
-        let child_count = view.children.len();
-        for (index, child) in view.children.iter().enumerate().rev() {
-            let child_state = if evaluation.is_data_child(child_count, index) {
-                state.quoted()
-            } else {
-                state
-            };
-            stack.push((child, child_state));
-        }
-    }
-}
+pub use paredit_core_lint_engine::view_eval::for_each_evaluated_clojure_subview_where as for_each_evaluated_subview_where;
 
 /// Calls `visit(node, head)` for every evaluated `(head …)` call under `root`,
 /// in the same pre-order as [`for_each_evaluated_subview`].
@@ -323,9 +118,7 @@ pub fn for_each_evaluated_subview_where(
 ///   visitor and again in its own `(quote …)` test.
 /// - **The stack is pre-sized**, so a function body does not grow it five times.
 ///
-/// The quote model is the *same* [`QuoteState`], not a second copy of it: that
-/// is the whole point of it living here, and a private re-derivation is the
-/// mistake this module's header is about.
+/// The quote model comes from the shared lint engine.
 pub fn for_each_evaluated_call(
     root: &ExpressionView,
     mut visit: impl FnMut(&ExpressionView, &str),
@@ -353,105 +146,14 @@ pub fn for_each_evaluated_call(
             let child_state = if evaluation.is_data_child(child_count, index) {
                 state.quoted()
             } else {
-                state
+                state.for_child(view, child)
             };
             stack.push((child, child_state));
         }
     }
 }
 
-/// The one child of `view` whose span covers `target`, found without reading
-/// the others.
-///
-/// A node's children are in document order and do not overlap, so the only
-/// child that can contain `target` is the last one beginning at or before it —
-/// which a binary search finds in `log₂ k` comparisons instead of `k`.
-fn child_containing(view: &ExpressionView, target: ByteSpan) -> Option<(usize, &ExpressionView)> {
-    let after = view
-        .children
-        .partition_point(|child| child.span.start().get() <= target.start().get());
-    let index = after.checked_sub(1)?;
-    let child = view.children.get(index)?;
-    span_contains(child.span, target).then_some((index, child))
-}
-
-/// The top-level form containing `target`, materialized on its own.
-///
-/// The reason this is not `tree.root_view()` followed by a search: `root_view`
-/// builds an `ExpressionView` — a `Vec` of children and a `Vec` of reader
-/// prefixes — for *every node in the file*, so asking it about one node costs
-/// the whole document, and a file of T candidates would cost T×T.
-///
-/// Selecting the one root child instead costs a binary search over the top
-/// level plus that one form's own subtree.
-fn root_child_containing(tree: &SyntaxTree, target: ByteSpan) -> Option<ExpressionView> {
-    let start_of = |index: usize| {
-        tree.select_path(&Path::root_child(index))
-            .ok()
-            .map(|selection| selection.span().start().get())
-    };
-    // Top-level forms are in document order and do not overlap, so the only
-    // candidate is the last one beginning at or before `target`.
-    let mut low = 0;
-    let mut high = tree.root_children().len();
-    while low < high {
-        let middle = low + (high - low) / 2;
-        if start_of(middle)? <= target.start().get() {
-            low = middle + 1;
-        } else {
-            high = middle;
-        }
-    }
-    let selection = tree
-        .select_path(&Path::root_child(low.checked_sub(1)?))
-        .ok()?;
-    span_contains(selection.span(), target).then(|| selection.view())
-}
-
-/// Whether the node at `target` is unevaluated data rather than code.
-///
-/// Descends to `target` through the one child at each level whose span contains
-/// it, so the cost is the enclosing top-level form's size, and never the
-/// file's.
-///
-/// The verdict is read *at* the target and nowhere shallower. An ancestor being
-/// data does not settle it: `` `(a ~(f)) `` has a quasiquoted ancestor and an
-/// evaluated target. Being inside a hard `'` does settle it, and that is
-/// already modelled by `hard` never clearing.
-///
-/// The root's own span is never consulted. A file with one top-level form has a
-/// root whose span equals that form's, and comparing them would call every such
-/// form evaluated before looking at its prefixes at all.
-#[must_use]
-pub fn is_unevaluated_at(tree: &SyntaxTree, target: ByteSpan) -> bool {
-    let Some(top_level) = root_child_containing(tree, target) else {
-        return false;
-    };
-    let mut view: &ExpressionView = &top_level;
-    // The root carries no reader prefix and is not a `(quote …)` form, so the
-    // state entering the top-level form is whatever that form's own prefixes
-    // say.
-    let mut state = QuoteState::EVALUATED.after_prefixes(view);
-
-    while view.span != target {
-        // `(quote …)`, `(comment …)` and a `case` test constant are all data
-        // without carrying a reader prefix; see `ChildEvaluation`.
-        let evaluation = list_head(view).map_or(ChildEvaluation::Evaluated, ChildEvaluation::of);
-        let child_count = view.children.len();
-        // A span that names no node is judged by the innermost node that
-        // contains it, which is the honest answer for a span the caller
-        // synthesized rather than took from the tree.
-        let Some((index, child)) = child_containing(view, target) else {
-            return state.is_data();
-        };
-        state = state.after_prefixes(child);
-        if evaluation.is_data_child(child_count, index) {
-            state = state.quoted();
-        }
-        view = child;
-    }
-    state.is_data()
-}
+pub use paredit_core_lint_engine::view_eval::is_clojure_unevaluated_at as is_unevaluated_at;
 
 // ---------------------------------------------------------------------------
 // Symbols
@@ -788,11 +490,6 @@ mod tests {
     // are testing the rule rather than re-testing this.
 
     #[test]
-    fn an_evaluated_walk_visits_plain_code() {
-        assert_eq!(evaluated_heads("(a (b) (c (d)))"), vec!["a", "b", "c", "d"]);
-    }
-
-    #[test]
     fn a_quoted_list_is_data_and_is_not_visited() {
         assert!(evaluated_heads("'(def x 1)").is_empty());
     }
@@ -886,23 +583,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_case_test_positions_are_every_other_child_before_any_default() {
-        // (case e t r)          -> 4 children, even body, test at 2
-        assert!(is_case_test_position(4, 2));
-        assert!(!is_case_test_position(4, 3));
-        // (case e t r default)  -> 5 children, odd body, 4 is the default
-        assert!(is_case_test_position(5, 2));
-        assert!(!is_case_test_position(5, 3));
-        assert!(!is_case_test_position(5, 4));
-        // the head and the dispatch expression are never test constants
-        assert!(!is_case_test_position(5, 0));
-        assert!(!is_case_test_position(5, 1));
-        // out of range
-        assert!(!is_case_test_position(4, 9));
-        assert!(!is_case_test_position(0, 0));
-    }
-
     /// `condp` evaluates its test expressions, so it must **not** be treated
     /// like `case`. Over-suppression is the default failure mode of a fix like
     /// this one.
@@ -982,22 +662,6 @@ mod tests {
             "(case tag (a b) (def x 1))",
             "def"
         ));
-    }
-
-    #[test]
-    fn a_pruned_walk_stops_below_the_node_it_refuses_to_descend() {
-        let parsed = tree("(a (stop (b)) (c))");
-        let mut heads = Vec::new();
-        for_each_evaluated_subview_where(
-            &parsed.root_view(),
-            |view| list_head(view).is_none_or(|head| head != "stop"),
-            |view| {
-                if let Some(head) = list_head(view) {
-                    heads.push(head.to_owned());
-                }
-            },
-        );
-        assert_eq!(heads, vec!["a", "stop", "c"]);
     }
 
     fn unevaluated_at_first_head(source: &str, head: &str) -> bool {

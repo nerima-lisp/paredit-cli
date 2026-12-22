@@ -25,12 +25,12 @@
 
 use std::path::PathBuf;
 
-use paredit_core_cli::report::line_of;
 use paredit_core_semantics::semantics::binding::Binding;
 use paredit_core_semantics::semantics::typing::model::meet;
 use paredit_core_semantics::semantics::typing::{Ty, Type};
 use paredit_core_semantics::semantics::value::PropagatableValue;
 use paredit_core_syntax::dialect::Dialect;
+use paredit_core_syntax::report_types::line_of;
 use paredit_core_syntax::sexpr::ByteSpan;
 
 use crate::shared::{SemanticFile, snippet};

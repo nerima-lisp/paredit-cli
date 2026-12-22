@@ -8,7 +8,7 @@ pub fn print_unused_local_callable_report(
 ) -> CliResult<()> {
     println!(
         "{}",
-        serde_json::to_string_pretty(&json!({
+        paredit_core_cli::runtime::report_json(&json!({
             "schema_version": 1,
             "file_count": reports.len(),
             "checked_binding_count": policy.checked_binding_count,

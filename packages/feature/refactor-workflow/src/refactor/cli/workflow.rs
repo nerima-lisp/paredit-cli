@@ -6,7 +6,7 @@ pub mod shared;
 pub mod verification;
 pub mod workspace;
 
-pub use execute::workspace_refactor_execute;
+pub use execute::{refactor_execute, workspace_refactor_execute};
 pub use manifest::apply::refactor_apply;
 pub use manifest::check::refactor_check;
 pub use manifest::diff::refactor_diff;

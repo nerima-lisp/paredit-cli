@@ -22,6 +22,7 @@
 //! command gains progress without knowing progress exists.
 
 use std::io::IsTerminal;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::json;
@@ -32,6 +33,7 @@ use serde_json::json;
 /// point a file is read, and a percentage computed from a guess is worse than
 /// an honest count.
 static FILES_READ: AtomicUsize = AtomicUsize::new(0);
+static FILE_EVENT_LOCK: Mutex<()> = Mutex::new(());
 
 /// The most recent [`discovered`] count, or 0 when none has run yet (a
 /// command given explicit file arguments never discovers a directory).
@@ -70,6 +72,9 @@ pub fn file_read(path: &std::path::Path) {
     if !enabled() {
         return;
     }
+    let _guard = FILE_EVENT_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     let sequence = FILES_READ.fetch_add(1, Ordering::Relaxed) + 1;
     if human_rendering(std::io::stderr().is_terminal()) {
         let total = LAST_DISCOVERED.load(Ordering::Relaxed);

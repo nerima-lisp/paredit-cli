@@ -1,6 +1,5 @@
 use crate::error::{ArgumentError, CliError, CliResult, IoRefusal};
 use std::collections::BTreeSet;
-use std::fmt::{self, Display, Write};
 use std::num::NonZeroUsize;
 use std::path::{Path as FsPath, PathBuf};
 
@@ -32,94 +31,19 @@ pub use diff::{AggregateDiffStat, DiffStat, diff_stat, unified_diff};
 pub use io::{AnchoredExpectedWrite, write_files_with_rollback_expected_anchored};
 pub use io::{
     ExpectedWriteTarget, MAX_SOURCE_INPUT_BYTES, WritabilityCheck, check_deadline_for_read,
-    check_writable, parse_document, read_file_or_empty, read_input_and_dialect,
-    read_input_dialect_and_tree, read_input_dialect_tree_and_expected_target,
-    read_text_file_with_expected_target, read_text_file_with_limit, read_text_with_limit,
-    write_artifact_with_rollback, write_file_with_rollback, write_files_with_rollback,
-    write_files_with_rollback_expected,
+    check_writable, open_regular_input_file, parse_document, read_file_or_empty,
+    read_input_and_dialect, read_input_dialect_and_tree,
+    read_input_dialect_tree_and_expected_target, read_text_file_with_expected_target,
+    read_text_file_with_limit, read_text_with_limit, write_artifact_with_rollback,
+    write_file_with_rollback, write_files_with_rollback, write_files_with_rollback_expected,
 };
+#[cfg(unix)]
+pub use io::{delete_artifact_anchored, write_artifact_anchored};
 
-pub const fn terminal_safe<T: Display>(value: T) -> TerminalSafe<T> {
-    TerminalSafe(value)
-}
-
-// Public since the extraction: this was crate-internal, a visibility that
-// cannot cross a crate boundary, so the lint applies to it for the first time.
-#[derive(Debug)]
-pub struct TerminalSafe<T>(T);
-
-impl<T: Display> Display for TerminalSafe<T> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(TerminalEscapeWriter(formatter), "{}", self.0)
-    }
-}
-
-/// Renders an error's whole `source()` chain, escaped for a terminal.
-///
-/// Takes `&dyn Error` rather than a concrete type: the boundary renders a
-/// [`crate::CommandFailure`], the budget check renders an
-/// [`crate::ArgumentError`], and a feature is free to render its own. It used
-/// to take `&anyhow::Error`, which meant every caller had to reach `anyhow`
-/// just to print.
-#[must_use]
-pub const fn terminal_safe_error_chain(
-    error: &dyn std::error::Error,
-) -> TerminalSafeErrorChain<'_> {
-    TerminalSafeErrorChain(error)
-}
-
-// Public since the extraction: this was crate-internal, a visibility that
-// cannot cross a crate boundary, so the lint applies to it for the first time.
-pub struct TerminalSafeErrorChain<'a>(&'a dyn std::error::Error);
-
-impl Display for TerminalSafeErrorChain<'_> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // `error_chain` is what `{:#}` was: `thiserror`'s own `Display` stops
-        // at the outermost message.
-        write!(
-            TerminalEscapeWriter(formatter),
-            "{}",
-            crate::error::error_chain(self.0)
-        )
-    }
-}
-
-impl fmt::Debug for TerminalSafeErrorChain<'_> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_tuple("TerminalSafeErrorChain")
-            .field(&self.0)
-            .finish()
-    }
-}
-
-struct TerminalEscapeWriter<'a, 'b>(&'a mut fmt::Formatter<'b>);
-
-impl Write for TerminalEscapeWriter<'_, '_> {
-    fn write_str(&mut self, value: &str) -> fmt::Result {
-        for character in value.chars() {
-            if is_terminal_control(character) {
-                write!(self.0, "\\u{{{:x}}}", u32::from(character))?;
-            } else {
-                self.0.write_char(character)?;
-            }
-        }
-        Ok(())
-    }
-}
-
-const fn is_terminal_control(character: char) -> bool {
-    matches!(
-        character,
-        '\u{0}'..='\u{1f}'
-            | '\u{7f}'..='\u{9f}'
-            | '\u{61c}'
-            | '\u{200e}'
-            | '\u{200f}'
-            | '\u{2028}'..='\u{202e}'
-            | '\u{2066}'..='\u{2069}'
-    )
-}
+mod terminal_escape;
+pub use terminal_escape::{
+    TerminalSafe, TerminalSafeErrorChain, terminal_safe, terminal_safe_error_chain,
+};
 
 pub fn apply_byte_span_edits(input: &str, mut edits: Vec<(ByteSpan, String)>) -> CliResult<String> {
     for (span, _) in &edits {
@@ -129,11 +53,31 @@ pub fn apply_byte_span_edits(input: &str, mut edits: Vec<(ByteSpan, String)>) ->
     edits.sort_by_key(|(span, _)| span.start());
     ensure_non_overlapping_spans(edits.iter().map(|(span, _)| *span))?;
 
-    let mut output = input.to_owned();
-    for (span, replacement) in edits.into_iter().rev() {
-        output.replace_range(span.as_range(), &replacement);
+    let mut output = String::with_capacity(input.len());
+    let mut cursor = 0;
+    for (span, replacement) in edits {
+        output.push_str(&input[cursor..span.start().get()]);
+        output.push_str(&replacement);
+        cursor = span.end().get();
     }
+    output.push_str(&input[cursor..]);
     Ok(output)
+}
+
+/// Applies disjoint edits and returns the number of reparses used for normalization.
+pub fn apply_disjoint_replacements_with_parse_count(
+    input: &str,
+    edits: Vec<(ByteSpan, String)>,
+    dialect: Dialect,
+) -> CliResult<(String, usize)> {
+    let rewritten = apply_byte_span_edits(input, edits)?;
+    if rewritten == input {
+        return Ok((rewritten, 0));
+    }
+    Ok((
+        Edit::normalize_changed_line_trivia(input, rewritten, dialect)?,
+        1,
+    ))
 }
 
 // Re-exported rather than defined here since the undo journal started
@@ -379,6 +323,14 @@ pub fn edit_target_in_dialect(
     edit_target_with(args, f, |_| Ok(()))
 }
 
+/// Applies independent, span-local edits in a batch when the input permits it.
+pub fn edit_target_in_dialect_local(
+    args: EditTargetArgs,
+    f: impl Fn(&str, &SyntaxTree, Selection<'_>, Dialect) -> SexprResult<String>,
+) -> CliResult<()> {
+    edit_target_with_policy(args, f, |_| Ok(()), true)
+}
+
 /// [`edit_target`] with a hook that sees each selection before it is edited.
 ///
 /// It exists for `edit kill --to-ring`: capturing what an edit removes must not
@@ -392,7 +344,16 @@ pub fn edit_target_in_dialect(
 pub fn edit_target_with(
     args: EditTargetArgs,
     f: impl Fn(&str, &SyntaxTree, Selection<'_>, Dialect) -> SexprResult<String>,
+    observe: impl FnMut(Selection<'_>) -> CliResult<()>,
+) -> CliResult<()> {
+    edit_target_with_policy(args, f, observe, false)
+}
+
+fn edit_target_with_policy(
+    args: EditTargetArgs,
+    f: impl Fn(&str, &SyntaxTree, Selection<'_>, Dialect) -> SexprResult<String>,
     mut observe: impl FnMut(Selection<'_>) -> CliResult<()>,
+    local: bool,
 ) -> CliResult<()> {
     let target = args.target;
     let (input, dialect) = read_input_and_dialect(target.file, target.dialect)?;
@@ -407,6 +368,54 @@ pub fn edit_target_with(
         .map(|resolved| resolved.span)
         .collect::<Vec<_>>();
     spans.sort_by_key(ByteSpan::start);
+
+    if local
+        && spans.len() > 1
+        && spans
+            .windows(2)
+            .all(|pair| pair[0].end() <= pair[1].start())
+        && input
+            .text
+            .lines()
+            .all(|line| !line.trim_end_matches('\r').ends_with([' ', '\t']))
+        && spans
+            .iter()
+            .all(|span| !span.slice(&input.text).contains('\n'))
+    {
+        let mut edits = Vec::with_capacity(spans.len());
+        let mut valid = true;
+        for span in spans.iter().rev() {
+            let selection = tree.select_at(span.start().get())?;
+            if selection.span() != *span {
+                valid = false;
+                break;
+            }
+            let Ok(rewritten) = f(&input.text, &tree, selection, dialect) else {
+                valid = false;
+                break;
+            };
+            let prefix = span.start().get();
+            let suffix = &input.text[span.end().get()..];
+            if !rewritten.starts_with(&input.text[..prefix])
+                || !rewritten.ends_with(suffix)
+                || rewritten.len() < prefix + suffix.len()
+            {
+                valid = false;
+                break;
+            }
+            let replacement = &rewritten[prefix..rewritten.len() - suffix.len()];
+            if replacement.contains('\n') {
+                valid = false;
+                break;
+            }
+            edits.push((*span, replacement.to_owned()));
+        }
+        if valid {
+            let (rewritten, _) =
+                apply_disjoint_replacements_with_parse_count(&input.text, edits, dialect)?;
+            return emit_document(&input, dialect, args.write, args.diff, rewritten);
+        }
+    }
 
     let mut current = input.text.clone();
     // The loop needs a tree of `current` on every pass, and used to parse one
@@ -473,18 +482,17 @@ pub fn emit_document(
     let rewritten = restore_line_ending(&input.text, rewritten, dialect);
     if write {
         let path = require_output_file(input.file.as_ref())?.clone();
-        SyntaxTree::parse_with_dialect(&rewritten, dialect)
-            .map_err(|_| IoRefusal::RewriteDoesNotReparse)?;
+        let document = io::ValidatedDocument::new(rewritten, dialect)?;
         if diff {
             print!(
                 "{}",
                 crate::color::colorize_diff(
                     crate::color::Painter::stdout(),
-                    &unified_diff(&path, &input.text, &rewritten)
+                    &unified_diff(&path, &input.text, document.text())
                 )
             );
         }
-        return write_file_with_rollback(path, rewritten, dialect);
+        return io::write_validated_document(path, document);
     }
 
     if diff {
@@ -501,6 +509,27 @@ pub fn emit_document(
 
     print!("{rewritten}");
     Ok(())
+}
+
+pub fn prepare_expected_write(
+    input: &SourceInput,
+    dialect: Dialect,
+    rewritten: String,
+) -> CliResult<(PathBuf, String, ExpectedWriteTarget, Dialect)> {
+    let path = require_output_file(input.file.as_ref())?.clone();
+    let (current, expected) = read_text_file_with_expected_target(&path, MAX_SOURCE_INPUT_BYTES)?;
+    if current != input.text {
+        return Err(IoRefusal::TargetChangedSinceParsing {
+            path: path.display().to_string(),
+        }
+        .into());
+    }
+    Ok((
+        path,
+        restore_line_ending(&input.text, rewritten, dialect),
+        expected,
+        dialect,
+    ))
 }
 
 /// Re-applies `original`'s line ending to `rewritten` when `original` is
@@ -818,15 +847,7 @@ where
     E: std::error::Error + From<CliError> + Send,
     F: Fn(&FsPath, Dialect, &SyntaxTree, &SourceInput) -> Result<T, E> + Sync,
 {
-    let workers = worker_count(files.len());
-    let results: Vec<Result<T, E>> = if workers.get() == 1 {
-        files
-            .iter()
-            .map(|file| analyze_one(file, dialect, &analyze))
-            .collect()
-    } else {
-        analyze_in_parallel(files, dialect, &analyze, workers)
-    };
+    let results = analyze_files_ordered(files, dialect, analyze);
 
     let mut analysis = FileAnalysis {
         succeeded: Vec::with_capacity(results.len()),
@@ -842,6 +863,100 @@ where
         }
     }
     analysis
+}
+
+/// Analyzes files in parallel and preserves each typed result in input order.
+pub fn analyze_files_ordered<T, E, F>(
+    files: &[PathBuf],
+    dialect: Option<DialectArg>,
+    analyze: F,
+) -> Vec<Result<T, E>>
+where
+    T: Send,
+    E: From<CliError> + Send,
+    F: Fn(&FsPath, Dialect, &SyntaxTree, &SourceInput) -> Result<T, E> + Sync,
+{
+    analyze_file_paths_ordered(files, |file| analyze_one(file, dialect, &analyze))
+}
+
+pub fn analyze_files_ordered_bounded<T, E, F>(
+    files: &[PathBuf],
+    dialect: Option<DialectArg>,
+    analyze: F,
+) -> Vec<Result<T, E>>
+where
+    T: Send,
+    E: From<CliError> + Send,
+    F: Fn(&FsPath, Dialect, &SyntaxTree, &SourceInput) -> Result<T, E> + Sync,
+{
+    let workers = bounded_worker_count();
+    analyze_file_paths_with_workers(files, |file| analyze_one(file, dialect, &analyze), workers)
+}
+
+pub fn analyze_files_lazy<T, E, F>(
+    files: &[PathBuf],
+    dialect: Option<DialectArg>,
+    analyze: F,
+) -> FileAnalysis<T>
+where
+    T: Send,
+    E: std::error::Error + From<CliError> + Send,
+    F: Fn(&FsPath, Dialect, &SourceInput) -> Result<T, E> + Sync,
+{
+    let results = analyze_file_paths_with_workers(
+        files,
+        |file| {
+            check_deadline_for_read(Some(file))?;
+            let (input, resolved) = read_input_and_dialect(Some(file.to_path_buf()), dialect)?;
+            analyze(file, resolved, &input)
+        },
+        bounded_worker_count(),
+    );
+    let mut analysis = FileAnalysis {
+        succeeded: Vec::with_capacity(results.len()),
+        failed: Vec::new(),
+    };
+    for (file, result) in files.iter().zip(results) {
+        match result {
+            Ok(value) => analysis.succeeded.push(value),
+            Err(error) => analysis.failed.push(FileFailure {
+                file: file.clone(),
+                message: crate::error::error_chain(&error),
+            }),
+        }
+    }
+    analysis
+}
+
+fn analyze_file_paths_ordered<T, E, F>(files: &[PathBuf], analyze: F) -> Vec<Result<T, E>>
+where
+    T: Send,
+    E: Send,
+    F: Fn(&FsPath) -> Result<T, E> + Sync,
+{
+    analyze_file_paths_with_workers(files, analyze, worker_count(files.len()))
+}
+
+fn analyze_file_paths_with_workers<T, E, F>(
+    files: &[PathBuf],
+    analyze: F,
+    workers: NonZeroUsize,
+) -> Vec<Result<T, E>>
+where
+    T: Send,
+    E: Send,
+    F: Fn(&FsPath) -> Result<T, E> + Sync,
+{
+    if workers.get() == 1 {
+        files.iter().map(|file| analyze(file)).collect()
+    } else {
+        analyze_in_parallel(files, &analyze, workers)
+    }
+}
+
+fn bounded_worker_count() -> NonZeroUsize {
+    paredit_core_safety::limits::effective_jobs_or_available()
+        .min(paredit_core_safety::limits::available_parallelism())
 }
 
 /// Runs `analyze` over every file on `workers` threads, largest file first.
@@ -878,14 +993,13 @@ where
 /// which worker won a race.
 fn analyze_in_parallel<T, E, F>(
     files: &[PathBuf],
-    dialect: Option<DialectArg>,
     analyze: &F,
     workers: NonZeroUsize,
 ) -> Vec<Result<T, E>>
 where
     T: Send,
-    E: From<CliError> + Send,
-    F: Fn(&FsPath, Dialect, &SyntaxTree, &SourceInput) -> Result<T, E> + Sync,
+    E: Send,
+    F: Fn(&FsPath) -> Result<T, E> + Sync,
 {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -909,7 +1023,7 @@ where
                         let Some(&index) = claim_order.get(position) else {
                             break;
                         };
-                        mine.push((index, analyze_one(&files[index], dialect, analyze)));
+                        mine.push((index, analyze(&files[index])));
                     }
                     mine
                 })
@@ -1027,10 +1141,17 @@ mod tests {
     use std::sync::{Condvar, Mutex};
 
     use super::{
-        CliError, CliResult, Dialect, PathBuf, analyze_files, claim_order_by_descending_size,
-        prefers_crlf, require_output_file, restore_line_ending, terminal_safe,
-        terminal_safe_error_chain, worker_count,
+        CliError, CliResult, Dialect, PathBuf, analyze_files, bounded_worker_count,
+        claim_order_by_descending_size, prefers_crlf, require_output_file, restore_line_ending,
+        terminal_safe, terminal_safe_error_chain, worker_count,
     };
+
+    #[test]
+    fn bounded_workers_never_exceed_available_parallelism() {
+        let available = paredit_core_safety::limits::available_parallelism();
+        let configured = paredit_core_safety::limits::effective_jobs_or_available();
+        assert_eq!(bounded_worker_count(), configured.min(available));
+    }
 
     fn restore(original: &str, rewritten: &str) -> String {
         restore_line_ending(original, rewritten.to_owned(), Dialect::CommonLisp)

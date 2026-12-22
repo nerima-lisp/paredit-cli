@@ -10,6 +10,9 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+paredit-core-cli = { path = "../../core/cli" }
+clap.workspace = true
+serde_json.workspace = true
 paredit-core-syntax = { path = "../../core/syntax" }
 paredit-core-lint-engine = { path = "../../core/lint-engine" }
 # For `NodeKey`, which is how `elisp-obsolete-cl-alias` asks the binding table

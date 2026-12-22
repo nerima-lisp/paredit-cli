@@ -13,6 +13,7 @@ repository.workspace = true
 paredit-core-syntax = { path = "../../core/syntax" }
 paredit-core-semantics = { path = "../../core/semantics" }
 paredit-core-cli = { path = "../../core/cli" }
+paredit-core-workspace = { path = "../../core/workspace" }
 paredit-feature-project-analysis = { path = "../project-analysis" }
 clap = { workspace = true }
 cap-std = { workspace = true }

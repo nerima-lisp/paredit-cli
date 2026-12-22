@@ -232,7 +232,7 @@ pub(in crate::presentation::cli) fn check(args: CheckArgs) -> CliResult<()> {
                 "errors": errors_json,
                 "paredit_config": paredit_config_json,
             });
-            println!("{}", serde_json::to_string_pretty(&report)?);
+            println!("{}", paredit_core_cli::runtime::report_json(&report)?);
             if errors.is_empty() {
                 Ok(())
             } else {
@@ -291,10 +291,7 @@ pub(in crate::presentation::cli) fn agent_report(args: AgentReportArgs) -> CliRe
 /// that happens to be JSON but is not this report would produce a delta that
 /// says everything changed, which is indistinguishable from a real answer.
 fn read_previous_report(path: &Path) -> CliResult<serde_json::Value> {
-    let text = std::fs::read_to_string(path).map_err(CliError::io(format!(
-        "failed to read --since {}",
-        path.display()
-    )))?;
+    let text = paredit_core_cli::shared::read_text_file_with_limit(path, u64::MAX - 1)?;
     let report: serde_json::Value =
         serde_json::from_str(&text).map_err(|source| CliError::Json {
             context: format!("--since {} is not JSON", path.display()),

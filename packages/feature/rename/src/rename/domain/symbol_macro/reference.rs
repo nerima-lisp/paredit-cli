@@ -473,7 +473,7 @@ fn collect_symbol_reference_sites(
 #[cfg(test)]
 mod tests {
     use paredit_core_syntax::dialect::Dialect;
-    use paredit_core_syntax::sexpr::{ByteOffset, ByteSpan, Path, SymbolName, SyntaxTree};
+    use paredit_core_syntax::sexpr::{ByteOffset, ByteSpan, Path, SymbolName};
 
     use super::{
         ReferencePath, SymbolReferenceSite, collect_symbol_reference_sites,
@@ -530,8 +530,7 @@ mod tests {
     #[test]
     fn deep_reference_site_walk_allocates_one_path_node_per_edge() {
         let depth = 6_000usize;
-        let input = format!("{}target{}", "(".repeat(depth), ")".repeat(depth));
-        let tree = SyntaxTree::parse(&input).expect("deep input should parse");
+        let tree = paredit_core_syntax::sexpr::test_support::nested(depth, "target");
         let root_path = Path::root_child(0);
         let view = tree.select_path(&root_path).expect("root form").view();
         let from = SymbolName::new("target").expect("symbol");

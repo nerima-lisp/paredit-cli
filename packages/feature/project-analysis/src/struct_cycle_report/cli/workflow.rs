@@ -2,7 +2,7 @@ use paredit_core_cli::CommandResult;
 
 use crate::struct_cycle_report::cli::args::StructCycleReportArgs;
 use crate::struct_cycle_report::cli::render::print_struct_cycle_report;
-use crate::struct_cycle_report::usecase::{
+use crate::struct_cycle_report::domain::{
     StructCyclePolicyOptions, analyze_struct_cycles, collect_struct_inheritance_edges,
     evaluate_struct_cycle_policy,
 };

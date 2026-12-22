@@ -2,19 +2,176 @@ use paredit_core_syntax::dialect::{
     BinderShape, BindingVisibility, BodyShape, DefinitionShape, Dialect, NameListArity,
     ParameterShape, RelativeNodePath, ScopeShape,
 };
-use paredit_core_syntax::sexpr::ExpressionView;
+use paredit_core_syntax::sexpr::{ByteSpan, ExpressionView};
 
 use super::bindings::{ExtractFunctionBindingEntry, extract_function_binding_entries};
 use super::forms::{extend_extract_function_bound_params, push_extract_function_bound_param};
 use super::patterns::{extract_function_pattern_names, parameter_names};
 use super::{ExtractFunctionSemantic, collect_inferred_extract_function_params};
 
+pub(in crate::extract_function::domain) fn enclosing_bindings(
+    semantic: ExtractFunctionSemantic,
+    root: &ExpressionView,
+    selected: ByteSpan,
+) -> std::collections::HashSet<String> {
+    let mut names = std::collections::HashSet::new();
+    let mut current = root;
+    while current.span != selected {
+        let Some((index, child)) = current
+            .children
+            .iter()
+            .enumerate()
+            .find(|(_, child)| child.span.contains_span(selected))
+        else {
+            break;
+        };
+        if let Some(scope) = semantic.scope_shape(current) {
+            let body = match scope.body() {
+                BodyShape::ChildrenFrom(first) => index >= first,
+                BodyShape::ChildrenAfter(path) => index > path.child(),
+                BodyShape::ClauseChildrenFrom {
+                    first_clause_index,
+                    body_child_index,
+                } => {
+                    index >= first_clause_index
+                        && child
+                            .children
+                            .iter()
+                            .skip(body_child_index)
+                            .any(|body| body.span.contains_span(selected))
+                }
+            };
+            match scope.binders() {
+                BinderShape::Parameters(parameters) if body => {
+                    if let Some(found) = parameter_names_at(semantic, current, parameters) {
+                        names.extend(found);
+                    }
+                }
+                BinderShape::NamedParameters { name, parameters } if body => {
+                    if let Some(found) = parameter_names_at(semantic, current, parameters) {
+                        names.extend(found);
+                    }
+                    if let Some(name) = resolve_relative(current, name) {
+                        names.extend(extract_function_pattern_names(semantic, name));
+                    }
+                }
+                BinderShape::ParameterClauses {
+                    name, parameters, ..
+                } if body => {
+                    if let Some(found) = parameter_names_at(semantic, child, parameters) {
+                        names.extend(found);
+                    }
+                    if let Some(name) = name.and_then(|path| resolve_relative(current, path)) {
+                        names.extend(extract_function_pattern_names(semantic, name));
+                    }
+                }
+                BinderShape::FlatPairs {
+                    container,
+                    first_name_index,
+                    stride,
+                    visibility,
+                } => {
+                    if let Some(bindings) = resolve_relative(current, container) {
+                        for pair in bindings
+                            .children
+                            .get(first_name_index..)
+                            .unwrap_or_default()
+                            .chunks(stride)
+                        {
+                            if pair.len() < 2 {
+                                break;
+                            }
+                            let in_bindings = bindings.span.contains_span(selected);
+                            let visible = body
+                                || (in_bindings
+                                    && (visibility == BindingVisibility::Recursive
+                                        || (visibility == BindingVisibility::Sequential
+                                            && pair[1].span.end().get()
+                                                <= selected.start().get())));
+                            if visible {
+                                names.extend(extract_function_pattern_names(semantic, &pair[0]));
+                            }
+                        }
+                    }
+                }
+                BinderShape::BindingList {
+                    container,
+                    name,
+                    initializer,
+                    visibility,
+                } if body || visibility != BindingVisibility::Parallel => {
+                    if let Some(bindings) = resolve_relative(current, container) {
+                        let in_bindings = bindings.span.contains_span(selected);
+                        for entry in &bindings.children {
+                            let visible = body
+                                || (in_bindings
+                                    && (visibility == BindingVisibility::Recursive
+                                        || (visibility == BindingVisibility::Sequential
+                                            && initializer
+                                                .and_then(|path| resolve_relative(entry, path))
+                                                .is_some_and(|value| {
+                                                    value.span.end().get() <= selected.start().get()
+                                                }))));
+                            if visible {
+                                if let Some(pattern) = resolve_relative(entry, name) {
+                                    names.extend(extract_function_pattern_names(semantic, pattern));
+                                }
+                            }
+                        }
+                    }
+                }
+                BinderShape::NameList {
+                    container,
+                    first_name_index,
+                    names: arity,
+                } if body => {
+                    if let Some(container) = resolve_relative(current, container) {
+                        if let Some(count) = container
+                            .children
+                            .len()
+                            .checked_sub(first_name_index)
+                            .and_then(|n| arity.name_count(n))
+                        {
+                            for pattern in
+                                container.children.iter().skip(first_name_index).take(count)
+                            {
+                                names.extend(extract_function_pattern_names(semantic, pattern));
+                            }
+                        }
+                    }
+                }
+                BinderShape::SingleName { name } if body => {
+                    if let Some(pattern) = resolve_relative(current, name) {
+                        names.extend(extract_function_pattern_names(semantic, pattern));
+                    }
+                }
+                _ => {}
+            }
+        } else if let Some(definition) = semantic.definition_shape(current) {
+            let body = match definition.body() {
+                BodyShape::ChildrenFrom(first) => index >= first,
+                BodyShape::ChildrenAfter(path) => index > path.child(),
+                BodyShape::ClauseChildrenFrom { .. } => false,
+            };
+            if body {
+                if let Some(parameters) = definition.parameters() {
+                    if let Some(found) = parameter_names_at(semantic, current, parameters) {
+                        names.extend(found);
+                    }
+                }
+            }
+        }
+        current = child;
+    }
+    names
+}
+
 pub fn collect_inferred_extract_function_semantic_form(
     semantic: ExtractFunctionSemantic,
     view: &ExpressionView,
     explicit_params: &[String],
     bound_params: &[String],
-    params: &mut Vec<String>,
+    params: &mut crate::extract_function::domain::inference::InferenceOutput,
 ) -> bool {
     if semantic.dialect() == Dialect::CommonLisp {
         return false;
@@ -46,7 +203,7 @@ fn collect_scope(
     scope: ScopeShape,
     explicit_params: &[String],
     bound_params: &[String],
-    params: &mut Vec<String>,
+    params: &mut crate::extract_function::domain::inference::InferenceOutput,
 ) {
     match scope.binders() {
         BinderShape::BindingList {
@@ -157,7 +314,7 @@ fn collect_binding_scope(
     body: BodyShape,
     explicit_params: &[String],
     bound_params: &[String],
-    params: &mut Vec<String>,
+    params: &mut crate::extract_function::domain::inference::InferenceOutput,
 ) {
     let Some(container) = resolve_relative(view, container_path) else {
         return;
@@ -225,7 +382,7 @@ fn collect_binding_initializer(
     entry: &ExtractFunctionBindingEntry,
     explicit_params: &[String],
     bound_params: &[String],
-    params: &mut Vec<String>,
+    params: &mut crate::extract_function::domain::inference::InferenceOutput,
 ) {
     if let Some(value) = &entry.value {
         collect_inferred_extract_function_params(
@@ -263,7 +420,7 @@ fn collect_name_list_scope(
     body: BodyShape,
     explicit_params: &[String],
     bound_params: &[String],
-    params: &mut Vec<String>,
+    params: &mut crate::extract_function::domain::inference::InferenceOutput,
 ) {
     let Some(container) = resolve_relative(view, container_path) else {
         return;
@@ -322,7 +479,7 @@ fn collect_single_name_scope(
     body: BodyShape,
     explicit_params: &[String],
     bound_params: &[String],
-    params: &mut Vec<String>,
+    params: &mut crate::extract_function::domain::inference::InferenceOutput,
 ) {
     let Some(name) = resolve_relative(view, name_path) else {
         return;
@@ -368,7 +525,7 @@ fn collect_parameter_scope(
     body: BodyShape,
     explicit_params: &[String],
     bound_params: &[String],
-    params: &mut Vec<String>,
+    params: &mut crate::extract_function::domain::inference::InferenceOutput,
 ) {
     let Some(parameter_names) = parameter_names_at(semantic, view, parameters) else {
         return;
@@ -406,7 +563,7 @@ fn collect_parameter_clauses(
     body: BodyShape,
     explicit_params: &[String],
     bound_params: &[String],
-    params: &mut Vec<String>,
+    params: &mut crate::extract_function::domain::inference::InferenceOutput,
 ) {
     let BodyShape::ClauseChildrenFrom {
         first_clause_index: body_first_clause_index,
@@ -453,7 +610,7 @@ fn collect_definition(
     definition: DefinitionShape,
     explicit_params: &[String],
     bound_params: &[String],
-    params: &mut Vec<String>,
+    params: &mut crate::extract_function::domain::inference::InferenceOutput,
 ) {
     let mut body_bound_params = bound_params.to_vec();
     if let Some(name) = definition.name() {
@@ -485,7 +642,7 @@ fn collect_body(
     body: BodyShape,
     explicit_params: &[String],
     bound_params: &[String],
-    params: &mut Vec<String>,
+    params: &mut crate::extract_function::domain::inference::InferenceOutput,
 ) {
     let first_body_index = match body {
         BodyShape::ChildrenFrom(index) => index,

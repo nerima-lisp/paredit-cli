@@ -52,7 +52,7 @@ pub struct ListCheckpointsArgs {
 
 #[derive(Debug, Args)]
 #[command(
-    after_help = "Examples:\n  paredit refactor restore-checkpoint --name before-rename\n  paredit refactor restore-checkpoint --name before-rename --write\n\nWithout --write this only reports whether every covered file can still be restored.\nRefuses whenever a covered file is not byte-for-byte what the checkpoint recorded, whether the file changed through this tool or by hand."
+    after_help = "Examples:\n  paredit refactor restore-checkpoint --name before-rename\n  paredit refactor restore-checkpoint --name before-rename --force --write\n\nWithout --write this only reports. Without --force, changed files block restoration. Version 1 checkpoints cannot be force-restored."
 )]
 pub struct RestoreCheckpointArgs {
     /// Name of the checkpoint to restore.
@@ -64,6 +64,9 @@ pub struct RestoreCheckpointArgs {
     /// Restore the recorded content. Without it this only reports.
     #[arg(long)]
     pub write: bool,
+    /// Restore a saved snapshot even when the current file has drifted.
+    #[arg(long)]
+    pub force: bool,
     #[command(flatten)]
     pub store: CheckpointStoreArgs,
     /// Output format for agent consumption.

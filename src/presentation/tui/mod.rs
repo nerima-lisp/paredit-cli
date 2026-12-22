@@ -1,14 +1,12 @@
 //! `paredit tui` — an interactive terminal browser for one file's tree.
 //!
 //! Scoped to browsing and selecting, not editing in place: this tool's other
-//! ~130 commands already cover the transform side (`edit`, `refactor`), each
+//! commands already cover the transform side (`edit`, `refactor`), each
 //! with its own safety checks (reparse guards, hash-anchored writes) that a
 //! from-scratch in-loop editor would have to either duplicate or bypass.
 //! What every one of those commands still needs from a person, though, is a
 //! `--path`, and building one by hand means counting parentheses. This
-//! prints the path last selected, to stdout, once the session ends —
-//! `paredit tui --file f.lisp` composes with the rest of the CLI the same
-//! way `git rev-parse` composes with the rest of `git`.
+//! prints the path last selected to stdout once `paredit tui f.lisp` ends.
 //!
 //! Bypasses `dispatch` in `run()`, the same as `lsp`/`mcp`/`serve`: those
 //! are protocol servers with their own exit status, and this is a

@@ -1,5 +1,5 @@
 #+TITLE: paredit-cli
-[[https://github.com/nerima-lisp/paredit-cli/actions/workflows/main.yml][https://github.com/nerima-lisp/paredit-cli/actions/workflows/main.yml/badge.svg]] [[https://github.com/nerima-lisp/paredit-cli/blob/main/LICENSE][https://img.shields.io/badge/License-MIT-blue.svg]] [[https://nerima-lisp.github.io/paredit-cli/][https://img.shields.io/badge/docs-orgsite-3949ab]]
+[[https://github.com/nerima-lisp/paredit-cli/actions/workflows/ci.yml][https://github.com/nerima-lisp/paredit-cli/actions/workflows/ci.yml/badge.svg]] [[https://github.com/nerima-lisp/paredit-cli/blob/main/LICENSE][https://img.shields.io/badge/License-MIT-blue.svg]] [[https://nerima-lisp.github.io/paredit-cli/][https://img.shields.io/badge/docs-orgsite-3949ab]]
 
 =paredit= is a structure-aware CLI for inspecting and safely refactoring Lisp S-expressions, designed for both people and AI coding agents. It supports Common Lisp, Emacs Lisp, LFE, Scheme, Racket, Clojure, Hy, Carp, Janet, and Fennel.
 

@@ -50,8 +50,13 @@ impl LintRule for Rule {
             // The inner form is copied from source rather than re-printed, so
             // its spacing, comments and reader prefixes survive the fix.
             let fix = RuleFix::single(
-                item.span,
-                context.slice(item.inner_span).to_owned(),
+                view.content_span,
+                paredit_core_lint_engine::support::unwrap_form_replacement(
+                    context,
+                    view,
+                    Some(item.inner_span),
+                    "",
+                ),
                 "Unwrap the single-form begin".to_owned(),
             );
             sink.report_fixed(item.span, MESSAGE.to_owned(), fix);

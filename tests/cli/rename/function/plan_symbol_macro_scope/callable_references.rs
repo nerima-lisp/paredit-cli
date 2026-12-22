@@ -43,8 +43,8 @@ fn cli_plans_function_references_inside_reader_quoted_lambda_bodies_only() {
 }
 
 #[test]
-fn cli_plans_package_qualified_function_references_inside_symbol_macrolet_bodies() {
-    assert_plan_case(PlanCase {
+fn cli_refuses_package_qualified_function_references_inside_symbol_macrolet_bodies() {
+    assert_refused_plan_case(PlanCase {
         fixture_name: "rename-function-plan-qualified-callable-references-symbol-macrolet",
         from: "helper",
         to: "renamed",

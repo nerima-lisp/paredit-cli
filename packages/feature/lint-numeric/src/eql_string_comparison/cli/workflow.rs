@@ -5,14 +5,16 @@ use crate::eql_string_comparison::cli::render::print_eql_string_comparison_repor
 use crate::eql_string_comparison::usecase::{
     build_eql_string_comparison_report, evaluate_fail_on_violation_policy,
 };
-use paredit_core_cli::shared::read_input_dialect_and_tree;
+use paredit_core_cli::report::analyze_files_ordered;
 
 pub fn eql_string_comparison_report(args: EqlStringComparisonReportArgs) -> CommandResult {
-    let mut reports = Vec::with_capacity(args.files.len());
-    for file in &args.files {
-        let (_, dialect, tree) = read_input_dialect_and_tree(Some(file.clone()), args.dialect)?;
-        reports.push(build_eql_string_comparison_report(file, dialect, &tree)?);
-    }
+    let reports: Vec<_> =
+        analyze_files_ordered(&args.files, args.dialect, |file, dialect, tree, _| {
+            build_eql_string_comparison_report(file, dialect, tree)
+                .map_err(paredit_core_cli::CommandFailure::from)
+        })
+        .into_iter()
+        .collect::<Result<_, _>>()?;
 
     let policy = evaluate_fail_on_violation_policy(args.fail_on_violation, &reports);
     let passed = policy.passed;

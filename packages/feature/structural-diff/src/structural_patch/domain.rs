@@ -26,7 +26,7 @@ use std::collections::BTreeSet;
 
 use paredit_core_syntax::sexpr::{ByteSpan, ExpressionView};
 
-use crate::structural_diff::usecase::{Change, ChangeKind, index_subtrees, shape_hash};
+use crate::structural_diff::domain::{Change, ChangeKind, index_subtrees, shape_hash};
 
 /// What became of one change when carried to the target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -216,7 +216,7 @@ fn hash_of_source(text: &str) -> Option<[u8; 32]> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::structural_diff::usecase::diff_documents;
+    use crate::structural_diff::domain::diff_documents;
     use paredit_core_syntax::sexpr::SyntaxTree;
 
     fn changes(old: &str, new: &str) -> Vec<Change> {

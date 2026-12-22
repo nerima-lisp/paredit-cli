@@ -14,6 +14,7 @@ use super::edit::Edit;
 use super::error::{SexprResult, StructureError};
 use super::tree::{Node, NodeKind, ReaderPrefix, Selection, SyntaxTree};
 use super::types::{ByteOffset, ByteSpan};
+use crate::dialect::Dialect;
 
 impl Edit {
     /// Prefixes the selected expression with `prefix`, outside any prefix it
@@ -27,12 +28,13 @@ impl Edit {
         tree: &SyntaxTree,
         selection: Selection<'_>,
         prefix: ReaderPrefix,
+        dialect: Dialect,
     ) -> SexprResult<String> {
         super::edit::validate_edit_context(input, tree, selection)?;
         let start = selection.span().start().get();
         let mut output = String::with_capacity(input.len() + 3);
         output.push_str(&input[..start]);
-        output.push_str(prefix.as_source());
+        output.push_str(prefix.as_source_for_dialect(dialect));
         output.push_str(&input[start..]);
         Ok(output)
     }
@@ -107,16 +109,49 @@ mod tests {
     #[test]
     fn wrap_prefix_quotes_an_atom() {
         let output = apply("(list x)", "0.1", |input, tree, selection| {
-            Edit::wrap_prefix(input, tree, selection, ReaderPrefix::Quote)
+            Edit::wrap_prefix(
+                input,
+                tree,
+                selection,
+                ReaderPrefix::Quote,
+                Dialect::Unknown,
+            )
         })
         .unwrap();
         assert_eq!(output, "(list 'x)");
     }
 
     #[test]
+    fn dialect_deref_prefix_round_trips() {
+        for (dialect, expected) in [(Dialect::Clojure, "@x"), (Dialect::Carp, "~x")] {
+            let tree = SyntaxTree::parse_with_dialect("x", dialect).unwrap();
+            let selection = tree
+                .select_path(&"0".parse::<ExpressionPath>().unwrap())
+                .unwrap();
+            let wrapped =
+                Edit::wrap_prefix("x", &tree, selection, ReaderPrefix::Deref, dialect).unwrap();
+            assert_eq!(wrapped, expected);
+            let wrapped_tree = SyntaxTree::parse_with_dialect(&wrapped, dialect).unwrap();
+            let selection = wrapped_tree
+                .select_path(&"0".parse::<ExpressionPath>().unwrap())
+                .unwrap();
+            assert_eq!(
+                Edit::unwrap_prefix(&wrapped, &wrapped_tree, selection, false).unwrap(),
+                "x"
+            );
+        }
+    }
+
+    #[test]
     fn wrap_prefix_nests_outside_an_existing_prefix() {
         let output = apply("(list #'f)", "0.1", |input, tree, selection| {
-            Edit::wrap_prefix(input, tree, selection, ReaderPrefix::Quote)
+            Edit::wrap_prefix(
+                input,
+                tree,
+                selection,
+                ReaderPrefix::Quote,
+                Dialect::Unknown,
+            )
         })
         .unwrap();
         assert_eq!(output, "(list '#'f)");
@@ -125,7 +160,13 @@ mod tests {
     #[test]
     fn wrap_prefix_applies_to_a_list_as_well() {
         let output = apply("(list (a b))", "0.1", |input, tree, selection| {
-            Edit::wrap_prefix(input, tree, selection, ReaderPrefix::Quasiquote)
+            Edit::wrap_prefix(
+                input,
+                tree,
+                selection,
+                ReaderPrefix::Quasiquote,
+                Dialect::Unknown,
+            )
         })
         .unwrap();
         assert_eq!(output, "(list `(a b))");
@@ -171,7 +212,13 @@ mod tests {
     fn wrapping_then_unwrapping_returns_the_original() {
         let source = "(list x)";
         let wrapped = apply(source, "0.1", |input, tree, selection| {
-            Edit::wrap_prefix(input, tree, selection, ReaderPrefix::UnquoteSplicing)
+            Edit::wrap_prefix(
+                input,
+                tree,
+                selection,
+                ReaderPrefix::UnquoteSplicing,
+                Dialect::Unknown,
+            )
         })
         .unwrap();
         assert_eq!(wrapped, "(list ,@x)");

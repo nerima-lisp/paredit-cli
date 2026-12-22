@@ -2,11 +2,15 @@
 
 use paredit_core_edit::DocumentRefusal;
 
-use crate::error::{ExtractionResult, ExtractionTargetError};
+use crate::error::{
+    ExtractionError, ExtractionResult, ExtractionScopeError, ExtractionTargetError,
+};
 
 use paredit_core_edit::extract_shared::{insert_top_level_form, replace_span_checked};
 use paredit_core_edit::mutation_safety::reject_common_lisp_reader_conditionals;
-use paredit_core_syntax::sexpr::{ExpressionView, SyntaxTree};
+use paredit_core_syntax::common_lisp::common_lisp_operator_head_eq;
+use paredit_core_syntax::sexpr::reader::{apply_reader_prefix_context, atom_symbol_text};
+use paredit_core_syntax::sexpr::{ExpressionKind, ExpressionView, SyntaxTree};
 
 mod inference;
 pub mod rewrite;
@@ -36,11 +40,34 @@ pub fn plan_extract_function(
         })?;
     reject_common_lisp_reader_conditionals(&input_tree, request.dialect)?;
 
+    if request.dialect == paredit_core_syntax::dialect::Dialect::CommonLisp {
+        let view = request.selection.view();
+        crate::extract_local_function::domain::reject_non_local_control_transfer(&view)
+            .map_err(function_scope_error)?;
+        crate::extract_local_function::mutation::reject_free_variable_mutation(&view)
+            .map_err(function_scope_error)?;
+        reject_mutating_forms(&view)?;
+    }
+
     let span = request.selection.span();
     let selected = request.selection.text().to_owned();
     let mut params = request.explicit_params;
     let inferred_params = if request.infer_params {
-        inference::infer_extract_function_params(semantic, &request.selection.view(), &params)
+        let external = if matches!(
+            request.dialect,
+            paredit_core_syntax::dialect::Dialect::Clojure
+                | paredit_core_syntax::dialect::Dialect::Hy
+                | paredit_core_syntax::dialect::Dialect::Carp
+                | paredit_core_syntax::dialect::Dialect::Janet
+                | paredit_core_syntax::dialect::Dialect::Fennel
+                | paredit_core_syntax::dialect::Dialect::Scheme
+                | paredit_core_syntax::dialect::Dialect::Racket
+        ) {
+            inference::enclosing_bindings(semantic, &input_tree.root_view(), span)
+        } else {
+            Default::default()
+        };
+        inference::infer_with_context(semantic, &request.selection.view(), &params, external)
     } else {
         Vec::new()
     };
@@ -95,6 +122,54 @@ pub fn plan_extract_function(
         changed: rewritten != request.input,
         rewritten,
     })
+}
+
+fn reject_mutating_forms(root: &ExpressionView) -> ExtractionResult<()> {
+    let mut pending = vec![(root, 0usize)];
+    while let Some((view, depth)) = pending.pop() {
+        let Some(mut depth) = apply_reader_prefix_context(view, depth) else {
+            continue;
+        };
+        if view.kind == ExpressionKind::List {
+            let head = view.children.first().and_then(atom_symbol_text);
+            if let Some(head) = head {
+                if depth == 0 && common_lisp_operator_head_eq(head, "quote") {
+                    continue;
+                }
+                if common_lisp_operator_head_eq(head, "quasiquote") {
+                    depth += 1;
+                } else if depth > 0
+                    && (common_lisp_operator_head_eq(head, "unquote")
+                        || common_lisp_operator_head_eq(head, "unquote-splicing"))
+                {
+                    depth -= 1;
+                } else if depth == 0
+                    && ["setf", "psetf", "remf"]
+                        .iter()
+                        .any(|name| common_lisp_operator_head_eq(head, name))
+                {
+                    return Err(ExtractionScopeError::FunctionMutatingForm {
+                        head: head.to_owned(),
+                    }
+                    .into());
+                }
+            }
+        }
+        pending.extend(view.children.iter().rev().map(|child| (child, depth)));
+    }
+    Ok(())
+}
+
+fn function_scope_error(error: ExtractionError) -> ExtractionError {
+    match error {
+        ExtractionError::Scope(ExtractionScopeError::CrossesFunctionBoundary { head }) => {
+            ExtractionScopeError::FunctionCrossesFunctionBoundary { head }.into()
+        }
+        ExtractionError::Scope(ExtractionScopeError::MutatesFreeVariable { name }) => {
+            ExtractionScopeError::FunctionMutatesFreeVariable { name }.into()
+        }
+        other => other,
+    }
 }
 
 #[must_use]

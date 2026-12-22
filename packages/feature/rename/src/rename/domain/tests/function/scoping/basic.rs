@@ -142,8 +142,18 @@ fn preserves_depth_first_call_order_and_exact_paths() {
 fn traverses_more_than_five_thousand_nested_normal_lists() {
     const DEPTH: usize = 5_100;
 
-    let input = format!("{}(foo){}", "(progn ".repeat(DEPTH), ")".repeat(DEPTH));
-    let tree = SyntaxTree::parse(&input).unwrap();
+    let mut b = paredit_core_syntax::sexpr::test_support::TreeBuilder::new();
+    for _ in 0..DEPTH {
+        b.open();
+        b.atom("progn");
+    }
+    b.open();
+    b.atom("foo");
+    b.close();
+    for _ in 0..DEPTH {
+        b.close();
+    }
+    let tree = b.finish();
     let calls = collect_function_call_head_renames(
         &tree,
         Dialect::CommonLisp,
@@ -161,14 +171,26 @@ fn traverses_more_than_five_thousand_nested_normal_lists() {
 fn traverses_deep_local_callable_nesting_without_accumulating_scope_names() {
     const DEPTH: usize = 5_100;
 
-    let mut input = String::with_capacity(DEPTH * 27);
+    let mut b = paredit_core_syntax::sexpr::test_support::TreeBuilder::new();
     for _ in 0..DEPTH {
-        input.push_str("(flet ((local () nil)) ");
+        b.open();
+        b.atom("flet");
+        b.open();
+        b.open();
+        b.atom("local");
+        b.open();
+        b.close();
+        b.atom("nil");
+        b.close();
+        b.close();
     }
-    input.push_str("(helper)");
-    input.extend(std::iter::repeat_n(')', DEPTH));
-
-    let tree = SyntaxTree::parse(&input).unwrap();
+    b.open();
+    b.atom("helper");
+    b.close();
+    for _ in 0..DEPTH {
+        b.close();
+    }
+    let tree = b.finish();
     let calls = collect_function_call_head_renames(
         &tree,
         Dialect::CommonLisp,

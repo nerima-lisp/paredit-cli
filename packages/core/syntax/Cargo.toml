@@ -9,9 +9,13 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+test-support = []
+
 [dependencies]
 # No anyhow. Section 9.2 finished here: every fallible entry point returns a
 # thiserror enum, so a caller matches on a variant instead of a message.
+serde_json.workspace = true
 thiserror.workspace = true
 # East-Asian-Width–aware display-column counting for the formatter's inline-
 # width budget. `no_std`-compatible and dependency-free itself, unlike anyhow;

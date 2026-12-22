@@ -21,7 +21,7 @@
 //! `inspect indentation` report measures deviation from the same convention
 //! this command produces. Two copies of it would be two conventions.
 
-use super::navigation::ContextKind;
+use super::navigation::is_string_atom;
 use super::tree::{NodeKind, SyntaxTree};
 use super::types::{ByteOffset, ByteSpan, NodeId};
 
@@ -135,13 +135,27 @@ impl SyntaxTree {
     /// change.
     #[must_use]
     pub fn reindent(&self, span: ByteSpan, indent: usize) -> String {
+        self.reindent_impl::<false>(span, indent).0
+    }
+
+    /// Returns the reindented source and the amount of traversal work performed.
+    #[must_use]
+    pub fn reindent_with_steps(&self, span: ByteSpan, indent: usize) -> (String, usize) {
+        self.reindent_impl::<true>(span, indent)
+    }
+
+    fn reindent_impl<const COUNT: bool>(&self, span: ByteSpan, indent: usize) -> (String, usize) {
         let source = self.source();
         let indent = indent.max(1);
         let lines = LineIndex::new(source);
         let mut deltas = vec![0isize; lines.count()];
         let mut edits: Vec<(usize, usize, String)> = Vec::new();
+        let mut locator = LineLocator::<COUNT>::new(self);
 
         for line in 0..lines.count() {
+            if COUNT {
+                locator.steps += 1;
+            }
             let start = lines.start(line);
             let Some(content) = content_offset(source, start) else {
                 continue;
@@ -151,7 +165,9 @@ impl SyntaxTree {
             if content <= span.start().get() || content >= span.end().get() {
                 continue;
             }
-            let Some(column) = self.target_column(content, indent, &lines, &deltas) else {
+            let location = locator.at(content);
+            let Some(column) = self.target_column(content, indent, &lines, &deltas, location)
+            else {
                 continue;
             };
 
@@ -162,11 +178,18 @@ impl SyntaxTree {
             deltas[line] = column as isize - current as isize;
         }
 
-        let mut output = source.to_owned();
-        for (start, end, replacement) in edits.into_iter().rev() {
-            output.replace_range(start..end, &replacement);
+        let mut output = String::with_capacity(source.len());
+        let mut cursor = 0;
+        for (start, end, replacement) in edits {
+            output.push_str(&source[cursor..start]);
+            output.push_str(&replacement);
+            cursor = end;
         }
-        output
+        output.push_str(&source[cursor..]);
+        if COUNT {
+            locator.steps += source.len() + output.len();
+        }
+        (output, locator.steps)
     }
 
     /// Returns the document with the top-level form containing `offset`
@@ -196,31 +219,28 @@ impl SyntaxTree {
         indent: usize,
         lines: &LineIndex,
         deltas: &[isize],
+        location: LineLocation,
     ) -> Option<usize> {
-        match self.context_at(content).ok()?.kind {
-            // A line *continuing* a multi-line string is that string's own
-            // content, and moving it would change the value. A line that opens
-            // one is placed like any other form.
-            ContextKind::String => {
-                let literal = self.innermost_node_at(content)?;
-                if self.node(literal).span.start().get() < content {
-                    return None;
-                }
+        let offset = ByteOffset::new(content);
+        if let Some(comment) = location
+            .comment
+            .and_then(|i| self.comments.get(i))
+            .filter(|comment| comment.span.contains(offset))
+        {
+            if comment.span.start() != offset || comment.text.starts_with(";;;") {
+                return None;
             }
-            ContextKind::Comment => {
-                let comment = self
-                    .comments()
-                    .find(|comment| comment.span().contains(ByteOffset::new(content)))?;
-                // Inside a block comment the text is data; and `;;;` is the
-                // column-zero convention for a section heading.
-                if comment.span().start().get() != content || comment.text().starts_with(";;;") {
-                    return None;
-                }
+        } else if let Some(literal) = location.innermost {
+            let node = self.node(literal);
+            if is_string_atom(node, self)
+                && !location.reader_prefix
+                && node.span.start().get() < content
+            {
+                return None;
             }
-            _ => {}
         }
 
-        let list = self.enclosing_open_list(content)?;
+        let list = location.enclosing?;
         let node = self.node(list);
         let open = node.open?;
         let base = column_at(open.get(), lines, deltas)?;
@@ -238,25 +258,19 @@ impl SyntaxTree {
                 .get(self.node(child).symbol_offset as usize..)
         });
 
-        let position = || {
-            node.children
-                .binary_search_by_key(&content, |child| self.node(*child).span.start().get())
-                .ok()
-        };
-
         if head_text.is_some_and(|head| {
             IF_FORMS
                 .iter()
                 .any(|if_form| if_form.eq_ignore_ascii_case(head))
         }) {
-            return Some(match position() {
+            return Some(match location.child_position {
                 Some(1 | 2) => base + indent * 2,
                 _ => base + indent,
             });
         }
 
         if let Some(distinguished) = head_text.and_then(body_form_distinguished) {
-            return Some(match position() {
+            return Some(match location.child_position {
                 Some(index) if index >= 1 && index <= distinguished => base + indent * 2,
                 _ => base + indent,
             });
@@ -275,16 +289,132 @@ impl SyntaxTree {
         }
         Some(base + 1)
     }
+}
 
-    /// The innermost list whose opening delimiter precedes `offset`.
-    fn enclosing_open_list(&self, offset: usize) -> Option<NodeId> {
-        let mut current = self.innermost_node_at(offset)?;
-        loop {
-            let node = self.node(current);
-            if node.kind == NodeKind::List && node.open.is_some_and(|open| open.get() < offset) {
-                return Some(current);
+struct LineLocator<'a, const COUNT: bool> {
+    tree: &'a SyntaxTree,
+    pending: Vec<NodeId>,
+    active: Vec<NodeId>,
+    lists: Vec<usize>,
+    positions: Vec<usize>,
+    comment_cursor: usize,
+    reader_prefixes: Vec<bool>,
+    steps: usize,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct LineLocation {
+    innermost: Option<NodeId>,
+    enclosing: Option<NodeId>,
+    child_position: Option<usize>,
+    comment: Option<usize>,
+    reader_prefix: bool,
+}
+
+impl<'a, const COUNT: bool> LineLocator<'a, COUNT> {
+    fn new(tree: &'a SyntaxTree) -> Self {
+        let mut positions = vec![0; tree.nodes.len()];
+        let mut reader_prefixes = vec![false; tree.source().len()];
+        for node in &tree.nodes {
+            for (position, child) in node.children.iter().enumerate() {
+                positions[child.get()] = position;
             }
-            current = node.parent?;
+            for span in node.reader_prefix_spans() {
+                reader_prefixes[span.as_range()].fill(true);
+            }
+        }
+        Self {
+            tree,
+            pending: tree.root_children().iter().rev().copied().collect(),
+            active: Vec::new(),
+            lists: Vec::new(),
+            positions,
+            comment_cursor: 0,
+            reader_prefixes,
+            steps: if COUNT { tree.nodes.len() * 2 } else { 0 },
+        }
+    }
+
+    fn pop(&mut self) {
+        if COUNT {
+            self.steps += 1;
+        }
+        if self.active.pop().is_some() && self.lists.last() == Some(&self.active.len()) {
+            self.lists.pop();
+        }
+    }
+
+    fn at(&mut self, offset: usize) -> LineLocation {
+        let offset = ByteOffset::new(offset);
+        while self.comment_cursor < self.tree.comments.len()
+            && self.tree.comments[self.comment_cursor].span.start() <= offset
+        {
+            self.comment_cursor += 1;
+            if COUNT {
+                self.steps += 1;
+            }
+        }
+        while let Some(&id) = self.pending.last() {
+            let node = self.tree.node(id);
+            if node.span.start() > offset {
+                break;
+            }
+            self.pending.pop();
+            if COUNT {
+                self.steps += 1;
+            }
+            if node.parent.is_some_and(|parent| {
+                parent != NodeId::ROOT && !self.tree.node(parent).span.contains(offset)
+            }) {
+                continue;
+            }
+            while self.active.last().copied().unwrap_or(NodeId::ROOT)
+                != node.parent.unwrap_or(NodeId::ROOT)
+            {
+                self.pop();
+            }
+            if !node.span.contains(offset) {
+                continue;
+            }
+            self.active.push(id);
+            if node.kind == NodeKind::List {
+                self.lists.push(self.active.len() - 1);
+            }
+            self.pending.extend(node.children.iter().rev().copied());
+        }
+        while self
+            .active
+            .last()
+            .is_some_and(|id| !self.tree.node(*id).span.contains(offset))
+        {
+            self.pop();
+        }
+        let list_index = self.lists.iter().rev().copied().find(|index| {
+            if COUNT {
+                self.steps += 1;
+            }
+            self.tree
+                .node(self.active[*index])
+                .open
+                .is_some_and(|open| open < offset)
+        });
+        let enclosing = list_index.map(|index| self.active[index]);
+        let child_position = list_index
+            .and_then(|index| self.active.get(index + 1))
+            .and_then(|child| {
+                (self.tree.node(*child).span.start() == offset)
+                    .then_some(self.positions[child.get()])
+            });
+        LineLocation {
+            innermost: self.active.last().copied(),
+            enclosing,
+            child_position,
+            comment: self.comment_cursor.checked_sub(1),
+            reader_prefix: self
+                .reader_prefixes
+                .get(offset.get())
+                .copied()
+                .unwrap_or(false),
         }
     }
 }
@@ -306,13 +436,14 @@ fn column_at(offset: usize, lines: &LineIndex, deltas: &[isize]) -> Option<usize
 }
 
 /// Line starts, so a column can be found without rescanning the document.
-struct LineIndex<'a> {
-    source: &'a str,
+struct LineIndex {
     starts: Vec<usize>,
+    line_at: Vec<usize>,
+    column_at: Vec<usize>,
 }
 
-impl<'a> LineIndex<'a> {
-    fn new(source: &'a str) -> Self {
+impl LineIndex {
+    fn new(source: &str) -> Self {
         let mut starts = vec![0usize];
         starts.extend(
             source
@@ -321,7 +452,29 @@ impl<'a> LineIndex<'a> {
                 .filter(|(_, byte)| *byte == b'\n')
                 .map(|(index, _)| index + 1),
         );
-        Self { source, starts }
+        let mut line_at = vec![0; source.len() + 1];
+        let mut column_at = vec![0; source.len() + 1];
+        let mut line = 0;
+        let mut column = 0;
+        for (offset, ch) in source.char_indices() {
+            for index in offset..offset + ch.len_utf8() {
+                line_at[index] = line;
+                column_at[index] = column;
+            }
+            if ch == '\n' {
+                line += 1;
+                column = 0;
+            } else {
+                column += 1;
+            }
+        }
+        line_at[source.len()] = line;
+        column_at[source.len()] = column;
+        Self {
+            starts,
+            line_at,
+            column_at,
+        }
     }
 
     // Not `const`: `Vec::len` is only const from 1.87 and the MSRV is 1.85.
@@ -334,12 +487,11 @@ impl<'a> LineIndex<'a> {
     }
 
     fn line_of(&self, offset: usize) -> usize {
-        self.starts.partition_point(|start| *start <= offset) - 1
+        self.line_at[offset]
     }
 
     fn column_of(&self, offset: usize) -> usize {
-        let start = self.start(self.line_of(offset));
-        self.source[start..offset].chars().count()
+        self.column_at[offset]
     }
 }
 
@@ -347,6 +499,41 @@ impl<'a> LineIndex<'a> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn line_locator_matches_tree_navigation_at_every_boundary() {
+        for source in [
+            "(a (b c) d)\n(x y)\n",
+            "(a\n #|inside\n  comment|#\n '((b\n c))\n \"long\n string\")",
+            "(x)(y) ; comment\n z",
+            "(λ 日本語\n  (😀\n   x))",
+        ] {
+            let tree = SyntaxTree::parse(source).unwrap();
+            let mut locator = LineLocator::<false>::new(&tree);
+            for offset in 0..=source.len() {
+                if !source.is_char_boundary(offset) {
+                    continue;
+                }
+                let expected = tree.innermost_node_at(offset);
+                let mut current = expected;
+                while let Some(id) = current {
+                    let node = tree.node(id);
+                    if node.kind == NodeKind::List
+                        && node.open.is_some_and(|open| open.get() < offset)
+                    {
+                        break;
+                    }
+                    current = node.parent;
+                }
+                let location = locator.at(offset);
+                assert_eq!(
+                    (location.innermost, location.enclosing),
+                    (expected, current),
+                    "source {source:?}, offset {offset}"
+                );
+            }
+        }
+    }
 
     fn reindent(source: &str) -> String {
         let tree = SyntaxTree::parse(source).unwrap();

@@ -23,11 +23,22 @@ struct Server {
     token: String,
 }
 
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
 impl Server {
     /// Starts a server bound to a free loopback port, reading the address and
     /// token it prints.
     fn start(max_requests: usize) -> Self {
-        let mut process = Process::new(env!("CARGO_BIN_EXE_paredit"))
+        Self::start_with_args(max_requests, &[])
+    }
+
+    fn start_with_args(max_requests: usize, extra: &[&str]) -> Self {
+        let process = Process::new(env!("CARGO_BIN_EXE_paredit"))
             .args([
                 "serve",
                 "--addr",
@@ -35,12 +46,18 @@ impl Server {
                 "--max-requests",
                 &max_requests.to_string(),
             ])
+            .args(extra)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .expect("spawn paredit serve");
 
-        let mut stderr = BufReader::new(process.stderr.take().expect("stderr is piped"));
+        let mut server = Self {
+            process,
+            address: String::new(),
+            token: String::new(),
+        };
+        let mut stderr = BufReader::new(server.process.stderr.take().expect("stderr is piped"));
         let mut banner = String::new();
         stderr.read_line(&mut banner).expect("the address line");
         let address = banner
@@ -58,11 +75,9 @@ impl Server {
             .expect("a token line")
             .to_owned();
 
-        Self {
-            process,
-            address,
-            token,
-        }
+        server.address = address;
+        server.token = token;
+        server
     }
 
     /// POSTs a JSON-RPC body, returning the status code and the response body.
@@ -114,6 +129,36 @@ impl Server {
     fn finish(mut self) {
         let _ = self.process.wait();
     }
+}
+
+#[test]
+fn cli_serve_root_confines_reads() {
+    let directory = fresh_temp_dir("serve-root");
+    let root = directory.join("root");
+    fs::create_dir(&root).expect("root");
+    let inside = root.join("inside.lisp");
+    let outside = directory.join("outside.lisp");
+    fs::write(&inside, "(defun inside () 1)\n").expect("inside");
+    fs::write(&outside, "(defun outside () 2)\n").expect("outside");
+    let root_arg = root.to_string_lossy().into_owned();
+    let server = Server::start_with_args(2, &["--root", &root_arg]);
+    let inside_reply = server.json("paredit/analyze", serde_json::json!({"path": inside}));
+    assert_eq!(inside_reply["result"]["parsed"], true, "{inside_reply}");
+    let outside_reply = server.json("paredit/analyze", serde_json::json!({"path": outside}));
+    assert!(
+        outside_reply.to_string().contains("refusal.workspace"),
+        "{outside_reply}"
+    );
+    server.finish();
+}
+
+#[test]
+fn cli_serve_respects_lowered_source_limit() {
+    let file = fixture("serve-source-limit", "(defun sample () nil)\n");
+    let server = Server::start_with_args(1, &["--max-input-bytes", "4"]);
+    let reply = server.json("paredit/analyze", serde_json::json!({"path": file}));
+    assert!(reply.get("error").is_some(), "{reply}");
+    server.finish();
 }
 
 fn fixture(name: &str, source: &str) -> PathBuf {

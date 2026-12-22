@@ -291,14 +291,27 @@ fn probe_models_dolist_and_dotimes_but_not_loop() {
     );
 }
 
-/// Non-Common-Lisp dialects get an empty table, so every rule here must be
-/// Common Lisp only.
 #[test]
-fn probe_a_non_analysed_dialect_yields_an_empty_table() {
-    let source = "(let [x 1] x)";
+fn probe_clojure_let_records_the_binding_and_deref_reference() {
+    let source = "(let [^String x 1] @x)";
     let tree = SyntaxTree::parse_with_dialect(source, Dialect::Clojure).expect("parse");
     let context = RuleContext::new(Path::new("p.clj"), Dialect::Clojure, &tree, source);
-    assert_eq!(context.binding_table().bindings().len(), 0);
+    let table = context.binding_table();
+    assert_eq!(table.bindings().len(), 1);
+    let (id, binding) = table.bindings().next().expect("Clojure let binding");
+    assert_eq!(binding.name().as_str(), "x");
+    assert_eq!(binding.kind(), BindingKind::Variable);
+    assert_eq!(
+        binding.init_form().map(|span| context.slice(span)),
+        Some("1")
+    );
+    assert_eq!(binding.references().len(), 1);
+    let reference = binding.references()[0];
+    assert_eq!(context.slice(reference), "x");
+    assert_eq!(
+        table.resolve(paredit_core_semantics::semantics::NodeKey::atom(reference)),
+        Some(id)
+    );
 }
 
 /// A special declared *outside* the file is NOT marked: the `specials` scan

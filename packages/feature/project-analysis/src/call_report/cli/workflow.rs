@@ -4,26 +4,26 @@ use crate::call_report::cli::{
     args::CallReportArgs, render::print_call_report, types::CallReportFile,
 };
 use crate::call_report::usecase::build_call_report;
-use paredit_core_cli::shared::read_input_dialect_and_tree;
+use paredit_core_cli::shared::analyze_files_ordered_bounded;
 
 pub fn call_report(args: CallReportArgs) -> CommandResult {
-    let mut reports = Vec::with_capacity(args.files.len());
+    let reports =
+        analyze_files_ordered_bounded(&args.files, args.dialect, |file, dialect, tree, _| {
+            let calls = build_call_report(
+                tree,
+                dialect,
+                args.symbol.as_ref(),
+                args.include_definitions,
+            )?;
 
-    for file in &args.files {
-        let (_, dialect, tree) = read_input_dialect_and_tree(Some(file.clone()), args.dialect)?;
-        let calls = build_call_report(
-            &tree,
-            dialect,
-            args.symbol.as_ref(),
-            args.include_definitions,
-        )?;
-
-        reports.push(CallReportFile {
-            path: file.clone(),
-            dialect,
-            calls,
-        });
-    }
+            Ok::<_, paredit_core_cli::CliError>(CallReportFile {
+                path: file.to_path_buf(),
+                dialect,
+                calls,
+            })
+        })
+        .into_iter()
+        .collect::<paredit_core_cli::CliResult<Vec<_>>>()?;
 
     let call_count = reports
         .iter()

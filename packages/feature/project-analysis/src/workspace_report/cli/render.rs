@@ -62,7 +62,7 @@ fn print_json_workspace_report(plan: &WorkspaceReportPlan) -> CliResult<()> {
     let summary = &plan.summary;
     println!(
         "{}",
-        serde_json::to_string_pretty(&json!({
+        paredit_core_cli::runtime::report_json(&json!({
             "schema_version": 1,
             "roots": plan.roots
                 .iter()

@@ -11,12 +11,12 @@ use crate::refactor::usecase::plan::{
 };
 use paredit_core_cli::CliResult;
 use paredit_core_cli::args::DialectArg;
-use paredit_core_cli::shared::read_input_dialect_and_tree;
+use paredit_core_cli::shared::check_deadline_for_read;
 use paredit_core_edit::refactor_plan::{RefactorRiskLevel, RefactorVerificationCheck};
 use paredit_core_syntax::sexpr::SymbolName;
 use paredit_feature_project_analysis::impact_report::cli as impact_report;
-use paredit_feature_project_analysis::impact_report::usecase::{
-    raw_refactor_risks, summarize_impact_reports,
+use paredit_feature_project_analysis::impact_report::domain::{
+    ImpactReportSource, build_impact_reports, raw_refactor_risks, summarize_impact_reports,
 };
 use paredit_feature_rename::macro_construction::find_macro_construction_sites;
 use std::path::PathBuf;
@@ -44,9 +44,28 @@ pub fn build_refactor_verification(
     phase: VerificationPhase,
     target_kind_hint: Option<RefactorPlanTargetKind>,
 ) -> CliResult<RefactorVerification> {
+    let sources = impact_report::workflow::load_impact_sources(paths, dialect)?;
+    build_refactor_verification_from_sources(
+        &sources,
+        symbol,
+        new_symbol,
+        operation,
+        phase,
+        target_kind_hint,
+    )
+}
+
+pub fn build_refactor_verification_from_sources(
+    sources: &[ImpactReportSource],
+    symbol: &SymbolName,
+    new_symbol: Option<&SymbolName>,
+    operation: RefactorOperation,
+    phase: VerificationPhase,
+    target_kind_hint: Option<RefactorPlanTargetKind>,
+) -> CliResult<RefactorVerification> {
     let application_operation = ApplicationRefactorOperation::from(operation);
     let application_phase = ApplicationVerificationPhase::from(phase);
-    let before_files = impact_report::workflow::collect_impact_reports(paths, dialect, symbol)?;
+    let before_files = build_impact_reports(sources, symbol)?;
     let before_target_kind = resolve_target_kind(
         derive_refactor_target_kind(&before_files, symbol.as_str()),
         target_kind_hint,
@@ -68,8 +87,8 @@ pub fn build_refactor_verification(
 
     let (target_kind, after) = match after_symbol {
         Some(after_symbol) => {
-            let after_files =
-                impact_report::workflow::collect_impact_reports(paths, dialect, after_symbol)?;
+            check_snapshot_deadlines(sources)?;
+            let after_files = build_impact_reports(sources, after_symbol)?;
             let after_target_kind = resolve_target_kind(
                 derive_refactor_target_kind(&after_files, after_symbol.as_str()),
                 target_kind_hint,
@@ -98,7 +117,7 @@ pub fn build_refactor_verification(
         },
         &gates,
     );
-    checks.push(macro_construction_check(paths, dialect, symbol)?);
+    checks.push(macro_construction_check(sources, symbol)?);
     let passed = checks.iter().all(|check| check.passed);
     Ok(RefactorVerification {
         operation: application_operation,
@@ -111,6 +130,13 @@ pub fn build_refactor_verification(
         before,
         after,
     })
+}
+
+fn check_snapshot_deadlines(sources: &[ImpactReportSource]) -> CliResult<()> {
+    for source in sources {
+        check_deadline_for_read(Some(&source.path))?;
+    }
+    Ok(())
 }
 
 /// Reports the names this refactor cannot reach because they do not exist
@@ -127,17 +153,20 @@ pub fn build_refactor_verification(
 /// every rename in a file that calls `intern` once would make the check the
 /// first thing anyone turned off.
 fn macro_construction_check(
-    paths: &[PathBuf],
-    dialect: Option<DialectArg>,
+    sources: &[ImpactReportSource],
     symbol: &SymbolName,
 ) -> CliResult<RefactorVerificationCheck> {
     let mut sites = Vec::new();
-    for path in paths {
-        let (input, _, tree) = read_input_dialect_and_tree(Some(path.clone()), dialect)?;
+    for source in sources {
+        check_deadline_for_read(Some(&source.path))?;
         sites.extend(
-            find_macro_construction_sites(&tree, &input.text, Some(symbol.as_str()))
-                .into_iter()
-                .map(|site| (path.clone(), site)),
+            find_macro_construction_sites(
+                &source.tree,
+                source.tree.source(),
+                Some(symbol.as_str()),
+            )
+            .into_iter()
+            .map(|site| (source.path.clone(), site)),
         );
     }
 

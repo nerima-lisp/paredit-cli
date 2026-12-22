@@ -28,7 +28,8 @@ use paredit_core_cli::{CliResult, CommandResult};
 
 use paredit_core_cli::args::DialectArg;
 use paredit_core_cli::shared::{
-    analyze_files, emit_document, note_partial_file_failures, total_file_failure,
+    analyze_files, emit_document, note_partial_file_failures, prepare_expected_write,
+    total_file_failure, write_files_with_rollback_expected,
 };
 use paredit_core_syntax::dialect::Dialect;
 use paredit_core_syntax::selector::{Pattern, RewriteAllowances, Template};
@@ -73,13 +74,26 @@ pub fn query_replace(args: QueryReplaceArgs) -> CommandResult {
     let totals = RewriteTotals::of(&plans);
 
     if args.write || args.diff {
+        let mut writes = Vec::new();
         for (plan, source) in &rewrites {
             let (Some(rewritten), Some((input, file_dialect))) =
                 (plan.rewritten.clone(), source.as_ref())
             else {
                 continue;
             };
-            emit_document(input, *file_dialect, args.write, args.diff, rewritten)?;
+            if args.write {
+                writes.push(prepare_expected_write(
+                    input,
+                    *file_dialect,
+                    rewritten.clone(),
+                )?);
+            }
+            if args.diff {
+                emit_document(input, *file_dialect, false, true, rewritten)?;
+            }
+        }
+        if !writes.is_empty() {
+            write_files_with_rollback_expected(writes)?;
         }
         // With --diff the diff *is* the report; printing the plan beside it
         // would say the same thing twice in two formats.

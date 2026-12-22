@@ -35,7 +35,7 @@
 //! spelling heap-allocates once per sibling scanned.
 
 use paredit_core_syntax::sexpr::{
-    ByteSpan, ExpressionView, Path as SexprPath, ReaderPrefix, Selection, SyntaxTree,
+    ByteSpan, ExpressionView, Path as SexprPath, Selection, SyntaxTree,
 };
 use paredit_core_syntax::view_query::{
     atom_text, is_paren_list, list_head, symbol_is, unqualified,
@@ -52,136 +52,11 @@ pub struct FormSite {
     /// Whether the match *is* one of the file's top-level forms.
     pub top_level: bool,
 }
+use paredit_core_lint_engine::view_eval::QuoteState;
 
-/// How much of the surrounding reader syntax says "this is data".
-///
-/// Two independent counters, because `'` and `` ` `` are *not* the same thing
-/// and a single depth counter cannot tell them apart. A comma is an escape back
-/// to code only when a backquote opened one: inside `` `(a ,x) `` the `,x` is
-/// evaluated, but inside `'(a ,x)` there is no backquote for the comma to
-/// escape, and what it reads as is either literal list structure (Emacs Lisp)
-/// or a reader error (SBCL: "comma not inside a backquote"). In neither case is
-/// it code, so `hard` never clears and only `quasi` counts down.
-///
-/// The same model — deliberately, down to the field names — as
-/// `paredit-feature-lint-condition-system`'s and
-/// `paredit-feature-lint-object-system`'s. Consolidating the several quote
-/// walks in the tree is its own ticket.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct QuoteState {
-    hard: bool,
-    quasi: u32,
-}
-
-impl QuoteState {
-    const EVALUATED: Self = Self {
-        hard: false,
-        quasi: 0,
-    };
-
-    const fn is_data(self) -> bool {
-        self.hard || self.quasi > 0
-    }
-
-    /// The state inside a node, given the state outside it and the node's own
-    /// reader prefixes.
-    ///
-    /// `#'` is deliberately neutral: `#'foo` is a function designator, not
-    /// data, and the form under it is still code. So are `#+`/`#-`, which in
-    /// this tree are not prefixes at all — a Common Lisp reader conditional
-    /// folds into a *single atom* carrying its own `#+sbcl` text, so there is
-    /// no prefix here to misread.
-    ///
-    /// These are the prefixes the dialect's own reader produced, not a re-lex
-    /// of the source text. An earlier version of this scanned the bytes at the
-    /// node's span for `'`, `` ` ``, `,` and `,@` directly, which is right for
-    /// Common Lisp and Emacs Lisp and wrong everywhere else: a comma is
-    /// whitespace in Clojure and Carp, an ordinary symbol character in Hy, and
-    /// the unquote is spelled `%` in Carp and `~` in Hy. Every rule in this
-    /// package is [`RuleDialectScope::COMMON_LISP_ONLY`], so that never became
-    /// a wrong finding — but it left the correctness of this function resting
-    /// on a fact declared in a different file, which is not a property worth
-    /// keeping.
-    ///
-    /// [`RuleDialectScope::COMMON_LISP_ONLY`]:
-    ///     paredit_core_lint_engine::policy::RuleDialectScope::COMMON_LISP_ONLY
-    fn after_prefixes(mut self, prefixes: &[ReaderPrefix]) -> Self {
-        for prefix in prefixes {
-            match prefix {
-                ReaderPrefix::Quote => self.hard = true,
-                ReaderPrefix::Quasiquote => self.quasi += 1,
-                ReaderPrefix::Unquote | ReaderPrefix::UnquoteSplicing => {
-                    self.quasi = self.quasi.saturating_sub(1);
-                }
-                _ => {}
-            }
-        }
-        self
-    }
-}
-
-/// Whether stepping into operand `index` of the form at `path` steps into a
-/// spelled-out `(quote …)`, which is `'…` with letters instead of punctuation.
-fn spelled_quote_step(
-    tree: &SyntaxTree,
-    parent: &SexprPath,
-    index: usize,
-    state: QuoteState,
-) -> QuoteState {
-    if index == 0 {
-        return state;
-    }
-    let head = tree
-        .select_path(parent)
-        .ok()
-        .and_then(Selection::head)
-        .unwrap_or_default();
-    let mut next = state;
-    if symbol_is(head, "quote") {
-        next.hard = true;
-    } else if symbol_is(head, "quasiquote") || symbol_is(head, "backquote") {
-        next.quasi += 1;
-    }
-    next
-}
-
-/// The child of `parent` (or of the virtual root) that contains `span`, with
-/// the path that reaches it.
-///
-/// Siblings are in source order, so a child starting past the target ends the
-/// search: the remaining ones cannot contain it either.
-///
-/// The root case reads [`SyntaxTree::root_child_span`], which is a slice index
-/// and a field read; the `select_path` spelling would allocate an
-/// [`SexprPath`]'s `Vec` per sibling scanned.
-fn child_containing<'tree>(
-    tree: &'tree SyntaxTree,
-    parent: Option<&SexprPath>,
-    span: ByteSpan,
-) -> Option<(usize, SexprPath, ByteSpan, &'tree [ReaderPrefix])> {
-    let mut index = 0usize;
-    loop {
-        let (child_span, prefixes) = match parent {
-            None => (
-                tree.root_child_span(index)?,
-                tree.root_child_reader_prefixes(index)?,
-            ),
-            Some(path) => {
-                let selection = tree.select_path(&path.child(index)).ok()?;
-                (selection.span(), selection.reader_prefixes())
-            }
-        };
-        if child_span.start().get() > span.start().get() {
-            return None;
-        }
-        if span.end().get() <= child_span.end().get() {
-            let child =
-                parent.map_or_else(|| SexprPath::root_child(index), |path| path.child(index));
-            return Some((index, child, child_span, prefixes));
-        }
-        index += 1;
-    }
-}
+use paredit_core_lint_engine::view_eval::{
+    path_child_containing as child_containing, spelled_quote_step,
+};
 
 /// Locates `span` — a span that came from a matched [`ExpressionView`] — by
 /// descending from the root, accumulating quote state on the way down.
@@ -210,7 +85,7 @@ pub fn locate(tree: &SyntaxTree, span: ByteSpan) -> Option<FormSite> {
         if let Some(parent_path) = &parent {
             state = spelled_quote_step(tree, parent_path, index, state);
         }
-        state = state.after_prefixes(prefixes);
+        state = state.after_reader_prefixes(prefixes);
 
         if child_span == span {
             return Some(FormSite {

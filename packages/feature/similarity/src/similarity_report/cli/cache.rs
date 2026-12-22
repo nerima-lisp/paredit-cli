@@ -112,7 +112,18 @@ impl SimilarityResultCache {
     pub fn open(cache_dir: &Path, clear: bool) -> CliResult<Self> {
         let root = cache_dir.join(SUBDIRECTORY);
         if clear {
-            match std::fs::remove_dir_all(&root) {
+            paredit_core_cli::runtime::check_effect(
+                paredit_core_safety::authority::CommandEffect::CacheMutate,
+            )?;
+            let result = if let Some(guard) = &paredit_core_safety::authority::current().root_guard
+            {
+                guard
+                    .cache_directory(cache_dir, false)
+                    .and_then(|dir| dir.remove_dir_all(SUBDIRECTORY))
+            } else {
+                std::fs::remove_dir_all(&root)
+            };
+            match result {
                 Ok(()) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => {

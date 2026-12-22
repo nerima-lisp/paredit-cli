@@ -1,4 +1,4 @@
-use crate::convert_if_to_when::usecase::plan_convert_if_to_when;
+use crate::conditional_sugar::domain::plan_convert_if_to_when;
 use paredit_core_cli::CliResult;
 pub type ConvertIfToWhenArgs = crate::conditional_conversion::cli::ConditionalConversionArgs;
 pub fn convert_if_to_when(args: ConvertIfToWhenArgs) -> CliResult<()> {

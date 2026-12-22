@@ -12,11 +12,71 @@ const SOURCE: &str = "(defun helper (x) (* x 2))\n\
      \x20 (helper y)\n\
      \x20 (helper (helper y)))\n";
 
+#[test]
+fn cli_step_refuses_unsafe_legacy_function_manifest_without_writing() {
+    let dir = fresh_temp_dir("step-unsafe-function-manifest");
+    let file = dir.join("core.lisp");
+    let manifest = dir.join("manifest.json");
+    let input =
+        "(defun total (x) x)\n(let ((total 0)) (case y ((total 1) (total total))))\n(total 1)\n";
+    fs::write(&file, input).unwrap();
+    paredit()
+        .args([
+            "refactor",
+            "preview",
+            "--from",
+            "total",
+            "--to",
+            "calc-total",
+            "--mode",
+            "symbol",
+            "--manifest-out",
+        ])
+        .arg(&manifest)
+        .arg(&file)
+        .assert()
+        .success();
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    value["mode"] = serde_json::json!("function");
+    fs::write(&manifest, serde_json::to_vec(&value).unwrap()).unwrap();
+    let output = paredit()
+        .args(["refactor", "step", "--manifest"])
+        .arg(&manifest)
+        .args(["--accept", "all", "--write"])
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.status.code(), Some(1), "{text}");
+    assert!(text.contains("refusal.target-changed"), "{text}");
+    assert_eq!(fs::read_to_string(&file).unwrap(), input);
+    fs::remove_dir_all(dir).unwrap();
+}
+
 /// A directory holding a source file and the manifest that renames in it.
 struct Prepared {
     file: PathBuf,
     manifest: PathBuf,
     hash: String,
+}
+
+#[test]
+fn cli_step_root_rejects_source_outside_before_writing() {
+    let prepared = prepare("step-root-outside");
+    let root = prepared.file.parent().expect("parent").join("root");
+    fs::create_dir(&root).expect("root");
+    paredit()
+        .args(["refactor", "step", "--write", "--root"])
+        .arg(&root)
+        .arg("--manifest")
+        .arg(&prepared.manifest)
+        .assert()
+        .failure();
+    assert_eq!(fs::read_to_string(prepared.file).expect("source"), SOURCE);
 }
 
 fn prepare(name: &str) -> Prepared {

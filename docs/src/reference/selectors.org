@@ -9,8 +9,8 @@ Most =paredit edit= and several =paredit refactor= commands operate on one selec
 | =--name parse-header=       | definition name               | yes   | no                   |
 | =--query '(defun ?n ...)'=  | S-expression pattern          | no    | no                   |
 | =--id sel:672ed5e165259604= | stable content id             | yes   | once                 |
-| =--from= / =--to=           | a range of siblings           | yes   | —                    |
-| =--select name:foo=         | any of the above, in one flag | —     | —                    |
+| =--from= / =--to=           | a range of siblings           | yes   | varies               |
+| =--select name:foo=         | any of the above, in one flag | varies | varies               |
 
 Use =paredit inspect resolve= to see what any of them names before acting on it.
 
@@ -53,7 +53,7 @@ Columns count *characters*, not bytes: on a line reading =(λ x)=, =x= is at col
 
 #+begin_src sh
 paredit edit select --file source.lisp --name parse-header
-paredit refactor extract-function --file source.lisp --name parse-header ...
+paredit refactor extract-function --file source.lisp --select name:parse-header --name helper
 #+end_src
 
 In Common Lisp the comparison folds case and package qualifiers, because the reader does: =--name parse-header= finds =PARSE-HEADER= and =demo:parse-header=. Every other dialect is compared exactly, because every other dialect's reader is case-sensitive.
@@ -137,7 +137,7 @@ paredit edit select --file source.lisp \
 Both ends must sit in the same list, and =--from= must not come after =--to=. Commands that act on one form refuse a multi-form range rather than editing its first form.
 
 * One flag for all of it: =--select=
-Every selector-taking command also accepts =--select=, carrying the same compact grammar as =--from= / =--to=:
+Commands that accept =--select= use the same compact grammar as =--from= / =--to=:
 
 #+begin_src sh
 paredit edit wrap --file source.lisp --select 'query:(defun ?n ...)'
@@ -214,7 +214,7 @@ paredit inspect find-symbol --file source.lisp --symbol foo --output json
 paredit inspect agent-report --file source.lisp
 #+end_src
 
-=inspect form= accepts the whole selector surface too, so =inspect form --name parse-header= turns a name into a path in one call — previously that took an =outline= pass first.
+=inspect form= accepts the whole selector surface too, so =inspect form --name parse-header= turns a name into a path in one call.
 
 * Walking from a path you already have
 =edit navigate= answers "which path is one step that way" without another report. In text mode it prints the bare path, so it substitutes directly into the next command:
@@ -231,7 +231,7 @@ paredit edit select --file source.lisp \
 =--direction forward|backward= move between siblings, =up= goes to the enclosing expression, and =down= goes to the first child. Each is exactly one step: at the end of a list, =forward= fails rather than moving out of it, so a composed sequence never silently changes depth. =--output json= reports the span, kind, and head of both ends of the move.
 
 * Browsing interactively: =paredit tui=
-=paredit tui --file source.lisp= opens a full-screen browser of one file's tree, for finding a =--path= by eye instead of chaining =outline= and =navigate= reports by hand. Movement is vi-style, with the arrow keys as an alias:
+=paredit tui source.lisp= opens a full-screen browser of one file's tree, for finding a =--path= by eye instead of chaining =outline= and =navigate= reports by hand. Movement is vi-style, with the arrow keys as an alias:
 
 | Key                 | Moves                |
 |---------------------+----------------------|
@@ -241,12 +241,7 @@ paredit edit select --file source.lisp \
 | =h= / =←=           | Out to the parent    |
 | =q=                 | Quit                 |
 
-Each frame shows the current node's path and kind, its own source collapsed to one line, and every immediate child indexed underneath. There is no editing here — the other ~120 commands under =edit= and =refactor= already cover the transform side, each behind its own safety checks (reparse guards, hash-anchored writes) that a from-scratch in-loop editor would have to either duplicate or bypass. =tui= is scoped to /finding/ the =--path= those commands need: it prints the path last selected to stdout once the session ends, so it composes the same way =git rev-parse= composes with the rest of =git=:
-
-#+begin_src sh
-paredit edit wrap --file source.lisp \
-  --path "$(paredit tui --file source.lisp)"
-#+end_src
+Each frame shows the current node's path and kind, its own source collapsed to one line, and every immediate child indexed underneath. There is no editing here. Commands under =edit= and =refactor= cover transforms with their own safety checks, including reparse guards and hash-anchored writes. =tui= finds the =--path= those commands need and prints the last selected path to stdout when the session ends.
 
 It needs an interactive terminal on both stdin and stdout — piped input or a redirected stdout refuses immediately rather than opening a screen nothing can read or drawing to a script that did not ask for one. Raw terminal mode is POSIX termios, so =tui= also refuses on non-Unix platforms; every other command in this reference is unaffected.
 

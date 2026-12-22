@@ -28,8 +28,9 @@
 //! * an existing file is never overwritten.
 
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::error::{WorkspaceError, WorkspaceLimit, WorkspaceRefusal};
 
@@ -47,6 +48,7 @@ const MAX_ENTRY_BYTES: u64 = 512 * 1024 * 1024;
 
 /// The longest path a GNU long-name entry may carry.
 const MAX_LONG_NAME_BYTES: u64 = 64 * 1024;
+static SPOOL_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// What an extraction produced.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -138,9 +140,10 @@ impl From<ArchiveRefusal> for WorkspaceError {
 /// archive names. Returns what was written, so the caller can scan exactly
 /// those paths rather than whatever else happens to be there.
 pub fn extract_tar<R: Read>(
-    mut reader: R,
+    reader: R,
     destination: &Path,
 ) -> Result<ExtractedArchive, WorkspaceError> {
+    let plan = parse_tar(reader)?;
     fs::create_dir_all(destination).map_err(|source| WorkspaceError::Io {
         context: format!("failed to create {}", destination.display()),
         source,
@@ -151,7 +154,48 @@ pub fn extract_tar<R: Read>(
             source,
         })?;
 
-    let mut extracted = ExtractedArchive::default();
+    let directory =
+        cap_std::fs::Dir::open_ambient_dir(&canonical_destination, cap_std::ambient_authority())
+            .map_err(|source| WorkspaceError::Io {
+                context: format!("failed to open {}", canonical_destination.display()),
+                source,
+            })?;
+    write_archive_plan(plan, &directory, &canonical_destination)
+}
+
+#[derive(Debug)]
+enum ArchiveEntry {
+    Directory(PathBuf),
+    File(PathBuf, u64, u64),
+}
+
+#[derive(Debug)]
+pub struct ArchivePlan {
+    entries: Vec<ArchiveEntry>,
+    written_bytes: u64,
+    skipped_special_count: usize,
+    spool: fs::File,
+}
+
+impl ArchivePlan {
+    #[must_use]
+    pub fn has_files(&self) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| matches!(entry, ArchiveEntry::File(_, _, _)))
+    }
+}
+
+pub fn parse_tar<R: Read>(mut reader: R) -> Result<ArchivePlan, WorkspaceError> {
+    let mut plan = ArchivePlan {
+        entries: Vec::new(),
+        written_bytes: 0,
+        skipped_special_count: 0,
+        spool: archive_spool().map_err(|source| WorkspaceError::Io {
+            context: "failed to create archive spool".to_owned(),
+            source,
+        })?,
+    };
     let mut block = [0_u8; BLOCK_BYTES];
     let mut entry_index = 0;
     let mut pending_long_name: Option<String> = None;
@@ -202,7 +246,7 @@ pub fn extract_tar<R: Read>(
         // Pax and GNU long-link records carry metadata this reader does not
         // use; their data still has to be consumed to stay block-aligned.
         if matches!(type_flag, b'K' | b'x' | b'g') {
-            read_entry_data(&mut reader, size)?;
+            copy_entry_data(&mut reader, size, &mut std::io::sink())?;
             continue;
         }
 
@@ -214,12 +258,7 @@ pub fn extract_tar<R: Read>(
 
         match type_flag {
             b'5' => {
-                let target = canonical_destination.join(&relative);
-                fs::create_dir_all(&target).map_err(|source| WorkspaceError::Io {
-                    context: format!("failed to create {}", target.display()),
-                    source,
-                })?;
-                extracted.directories.push(target);
+                plan.entries.push(ArchiveEntry::Directory(relative));
             }
             b'0' | b'\0' | b'7' => {
                 if size > MAX_ENTRY_BYTES {
@@ -229,7 +268,7 @@ pub fn extract_tar<R: Read>(
                     }
                     .into());
                 }
-                let total = extracted.written_bytes.saturating_add(size);
+                let total = plan.written_bytes.saturating_add(size);
                 if total > MAX_TOTAL_BYTES {
                     return Err(WorkspaceLimit::TotalBytes {
                         actual: total,
@@ -237,23 +276,153 @@ pub fn extract_tar<R: Read>(
                     }
                     .into());
                 }
-                let data = read_entry_data(&mut reader, size)?;
-                let target = canonical_destination.join(&relative);
-                write_regular_file(&target, &data)?;
-                extracted.written_bytes = total;
-                extracted.files.push(target);
+                let offset = plan
+                    .spool
+                    .stream_position()
+                    .map_err(|source| WorkspaceError::Io {
+                        context: "failed to seek archive spool".to_owned(),
+                        source,
+                    })?;
+                copy_entry_data(&mut reader, size, &mut plan.spool)?;
+                plan.written_bytes = total;
+                plan.entries
+                    .push(ArchiveEntry::File(relative, offset, size));
             }
             // '1' hardlink, '2' symlink, '3'/'4' devices, '6' FIFO. None of
             // them is a source file, and each is a way for an archive to point
             // a later write somewhere it was not allowed to go.
             _ => {
-                read_entry_data(&mut reader, size)?;
-                extracted.skipped_special_count += 1;
+                copy_entry_data(&mut reader, size, &mut std::io::sink())?;
+                plan.skipped_special_count += 1;
             }
         }
     }
 
+    Ok(plan)
+}
+
+pub fn write_archive_plan(
+    mut plan: ArchivePlan,
+    directory: &cap_std::fs::Dir,
+    destination: &Path,
+) -> Result<ExtractedArchive, WorkspaceError> {
+    let mut extracted = ExtractedArchive {
+        written_bytes: plan.written_bytes,
+        skipped_special_count: plan.skipped_special_count,
+        ..ExtractedArchive::default()
+    };
+    let mut created_dirs = Vec::new();
+    let mut created_files = Vec::new();
+    let result = (|| -> Result<(), WorkspaceError> {
+        for entry in plan.entries {
+            match entry {
+                ArchiveEntry::Directory(relative) => {
+                    let target = destination.join(&relative);
+                    create_archive_directories(directory, &relative, &mut created_dirs)?;
+                    extracted.directories.push(target);
+                }
+                ArchiveEntry::File(relative, offset, size) => {
+                    let target = destination.join(&relative);
+                    let parent = create_archive_directories(
+                        directory,
+                        relative.parent().unwrap_or_else(|| Path::new("")),
+                        &mut created_dirs,
+                    )?;
+                    let name = Path::new(relative.file_name().ok_or(
+                        WorkspaceError::Unavailable("archive entry has no file name"),
+                    )?);
+                    plan.spool.seek(SeekFrom::Start(offset)).map_err(|source| {
+                        WorkspaceError::Io {
+                            context: "failed to seek archive spool".to_owned(),
+                            source,
+                        }
+                    })?;
+                    let identity =
+                        write_regular_file(&parent, name, &target, &mut plan.spool, size)?;
+                    created_files.push((parent, name.to_path_buf(), identity));
+                    extracted.files.push(target);
+                }
+            }
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        for (parent, path, expected) in created_files.iter().rev() {
+            let actual = parent
+                .symlink_metadata(path)
+                .ok()
+                .and_then(|metadata| crate::fs_identity::FilesystemIdentity::from_cap(&metadata));
+            if expected.is_some() && *expected == actual {
+                let _ = parent.remove_file(path);
+            }
+        }
+        for (parent, path, expected) in created_dirs.iter().rev() {
+            let actual = parent
+                .symlink_metadata(path)
+                .ok()
+                .and_then(|metadata| crate::fs_identity::FilesystemIdentity::from_cap(&metadata));
+            if expected.is_some() && *expected == actual {
+                let _ = parent.remove_dir(path);
+            }
+        }
+        return Err(error);
+    }
     Ok(extracted)
+}
+
+fn create_archive_directories(
+    directory: &cap_std::fs::Dir,
+    relative: &Path,
+    created: &mut Vec<(
+        cap_std::fs::Dir,
+        PathBuf,
+        Option<crate::fs_identity::FilesystemIdentity>,
+    )>,
+) -> Result<cap_std::fs::Dir, WorkspaceError> {
+    let mut path = PathBuf::new();
+    let mut current = directory.try_clone().map_err(|source| WorkspaceError::Io {
+        context: "failed to open archive destination".to_owned(),
+        source,
+    })?;
+    for part in relative.components() {
+        path.push(part.as_os_str());
+        match current.create_dir(part.as_os_str()) {
+            Ok(()) => {
+                let identity =
+                    current
+                        .symlink_metadata(part.as_os_str())
+                        .ok()
+                        .and_then(|metadata| {
+                            crate::fs_identity::FilesystemIdentity::from_cap(&metadata)
+                        });
+                created.push((
+                    current.try_clone().map_err(|source| WorkspaceError::Io {
+                        context: "failed to retain archive directory".to_owned(),
+                        source,
+                    })?,
+                    PathBuf::from(part.as_os_str()),
+                    identity,
+                ));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(source) => {
+                return Err(WorkspaceError::Io {
+                    context: format!("failed to create {}", path.display()),
+                    source,
+                });
+            }
+        }
+        current = paredit_core_safety::authority::strict_directory(
+            &current,
+            Path::new(part.as_os_str()),
+            false,
+        )
+        .map_err(|source| WorkspaceError::Io {
+            context: format!("failed to open {}", path.display()),
+            source,
+        })?;
+    }
+    Ok(current)
 }
 
 /// Extracts from a file, or from standard input when `archive` is `-`.
@@ -271,17 +440,17 @@ pub fn extract_tar_path(
     extract_tar(file, destination)
 }
 
-fn write_regular_file(target: &Path, data: &[u8]) -> Result<(), WorkspaceError> {
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent).map_err(|source| WorkspaceError::Io {
-            context: format!("failed to create {}", parent.display()),
-            source,
-        })?;
-    }
+fn write_regular_file(
+    directory: &cap_std::fs::Dir,
+    relative: &Path,
+    target: &Path,
+    data: &mut fs::File,
+    size: u64,
+) -> Result<Option<crate::fs_identity::FilesystemIdentity>, WorkspaceError> {
     // `symlink_metadata`, not `metadata`: a symlink already sitting at the
     // target would otherwise report the type of whatever it points at, and the
     // write would follow it out of the destination.
-    if let Ok(existing) = fs::symlink_metadata(target) {
+    if let Ok(existing) = directory.symlink_metadata(relative) {
         if existing.is_dir() {
             return Err(WorkspaceRefusal::NonRegularFile {
                 path: target.to_path_buf(),
@@ -293,10 +462,44 @@ fn write_regular_file(target: &Path, data: &[u8]) -> Result<(), WorkspaceError> 
         }
         .into());
     }
-    fs::write(target, data).map_err(|source| WorkspaceError::Io {
-        context: format!("failed to write {}", target.display()),
-        source,
-    })
+    let mut options = cap_std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    let mut file =
+        directory
+            .open_with(relative, &options)
+            .map_err(|source| WorkspaceError::Io {
+                context: format!("failed to open {}", target.display()),
+                source,
+            })?;
+    let expected = file
+        .metadata()
+        .ok()
+        .and_then(|metadata| crate::fs_identity::FilesystemIdentity::from_cap(&metadata));
+    let result = std::io::copy(&mut data.take(size), &mut file).and_then(|written| {
+        if written == size {
+            Ok(())
+        } else {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "short archive spool",
+            ))
+        }
+    });
+    if result.is_err() {
+        let actual = directory
+            .symlink_metadata(relative)
+            .ok()
+            .and_then(|metadata| crate::fs_identity::FilesystemIdentity::from_cap(&metadata));
+        if expected.is_some() && expected == actual {
+            let _ = directory.remove_file(relative);
+        }
+    }
+    result
+        .map(|()| expected)
+        .map_err(|source| WorkspaceError::Io {
+            context: format!("failed to write {}", target.display()),
+            source,
+        })
 }
 
 /// Validates an archive entry name and returns it as a relative path.
@@ -390,6 +593,62 @@ fn verify_checksum(block: &[u8; BLOCK_BYTES], entry: usize) -> Result<(), Worksp
     Err(ArchiveRefusal::ChecksumMismatch { entry }.into())
 }
 
+fn archive_spool() -> std::io::Result<fs::File> {
+    let Some(root) = &paredit_core_safety::authority::current().root_guard else {
+        return tempfile::tempfile();
+    };
+    let directory = root.open_directory(root.root())?;
+    for _ in 0..128 {
+        let counter = SPOOL_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let name = format!(".paredit-archive-{}-{counter}.tmp", std::process::id());
+        let mut options = cap_std::fs::OpenOptions::new();
+        options.read(true).write(true).create_new(true);
+        match directory.open_with(&name, &options) {
+            Ok(file) => {
+                if let Err(error) = directory.remove_file(&name) {
+                    drop(file);
+                    let _ = directory.remove_file(&name);
+                    return Err(error);
+                }
+                return Ok(file.into_std());
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "archive spool names exhausted",
+    ))
+}
+
+fn copy_entry_data<R: Read, W: Write>(
+    reader: &mut R,
+    size: u64,
+    output: &mut W,
+) -> Result<(), WorkspaceError> {
+    let padded = size.div_ceil(BLOCK_BYTES as u64) * BLOCK_BYTES as u64;
+    let mut remaining = padded;
+    let mut data_remaining = size;
+    let mut block = [0_u8; 64 * 1024];
+    while remaining > 0 {
+        let length = usize::try_from(remaining.min(block.len() as u64)).unwrap_or(block.len());
+        if !read_exact_or_eof(reader, &mut block[..length])? {
+            return Err(ArchiveRefusal::MalformedHeader { entry: 0 }.into());
+        }
+        let count = usize::try_from(data_remaining.min(length as u64)).unwrap_or(length);
+        output
+            .write_all(&block[..count])
+            .map_err(|source| WorkspaceError::Io {
+                context: "failed to spool archive entry".to_owned(),
+                source,
+            })?;
+        data_remaining -= count as u64;
+        remaining -= length as u64;
+    }
+    Ok(())
+}
+
 fn read_entry_data<R: Read>(reader: &mut R, size: u64) -> Result<Vec<u8>, WorkspaceError> {
     let padded = size.div_ceil(BLOCK_BYTES as u64) * BLOCK_BYTES as u64;
     let mut data = Vec::new();
@@ -411,12 +670,9 @@ fn read_entry_data<R: Read>(reader: &mut R, size: u64) -> Result<Vec<u8>, Worksp
 }
 
 /// Fills `block`, returning `false` at a clean end of stream.
-fn read_exact_or_eof<R: Read>(
-    reader: &mut R,
-    block: &mut [u8; BLOCK_BYTES],
-) -> Result<bool, WorkspaceError> {
+fn read_exact_or_eof<R: Read>(reader: &mut R, block: &mut [u8]) -> Result<bool, WorkspaceError> {
     let mut filled = 0;
-    while filled < BLOCK_BYTES {
+    while filled < block.len() {
         let count = reader
             .read(&mut block[filled..])
             .map_err(|source| WorkspaceError::Io {
@@ -498,6 +754,18 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
+    fn archive_refuses_existing_symlink_directory() {
+        let destination = tempfile::tempdir().expect("destination");
+        let actual = destination.path().join("actual");
+        std::fs::create_dir(&actual).expect("directory");
+        std::os::unix::fs::symlink("actual", destination.path().join("link")).expect("symlink");
+        let archive = tar(&[tar_entry("link/file.lisp", b'0', b"content")]);
+        assert!(extract_tar(archive.as_slice(), destination.path()).is_err());
+        assert!(!actual.join("file.lisp").exists());
+    }
+
+    #[test]
     fn regular_files_and_directories_are_written_and_specials_are_skipped() {
         let destination = temporary_directory("extract");
         let archive = tar(&[
@@ -570,5 +838,23 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&destination);
+    }
+
+    #[test]
+    fn a_late_occupied_file_rolls_back_earlier_outputs() {
+        let destination = temporary_directory("rollback");
+        std::fs::create_dir_all(&destination).expect("create destination");
+        std::fs::write(destination.join("occupied.lisp"), "original").expect("existing");
+        let archive = tar(&[
+            tar_entry("new/first.lisp", b'0', b"first"),
+            tar_entry("occupied.lisp", b'0', b"replacement"),
+        ]);
+        assert!(extract_tar(archive.as_slice(), &destination).is_err());
+        assert!(!destination.join("new").exists());
+        assert_eq!(
+            std::fs::read_to_string(destination.join("occupied.lisp")).expect("read"),
+            "original"
+        );
+        std::fs::remove_dir_all(destination).expect("cleanup");
     }
 }

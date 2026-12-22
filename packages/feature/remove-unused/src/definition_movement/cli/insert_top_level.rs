@@ -74,7 +74,7 @@ pub fn insert_top_level(args: InsertTopLevelArgs) -> CliResult<()> {
         ),
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string(&json!({
+            paredit_core_cli::runtime::compact_report_json(&json!({
                 "schema_version": 1,
                 "file": args.file.display().to_string(),
                 "dialect": dialect.label(),

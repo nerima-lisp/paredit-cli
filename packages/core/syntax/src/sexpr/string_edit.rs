@@ -90,6 +90,9 @@ impl Edit {
 
         let span = enclosing_string_span(tree, offset)
             .ok_or(StructureError::NotInsideStringLiteral { offset })?;
+        if !is_string_literal(span.slice(input)) {
+            return Err(StructureError::NotAStringLiteral.into());
+        }
         let open = span.start().get();
         let close = span.end().get().saturating_sub(1);
         if offset <= open || offset >= close {
@@ -120,7 +123,7 @@ fn string_contents<'a>(
     }
     let span = content_span(node);
     let text = span.slice(input);
-    if !is_string_atom(node, input) || !is_string_literal(text) {
+    if !is_string_atom(node, tree) || !is_string_literal(text) {
         return Err(StructureError::NotAStringLiteral.into());
     }
     Ok((span, &text[1..text.len() - 1]))
@@ -130,7 +133,7 @@ fn string_contents<'a>(
 fn enclosing_string_span(tree: &SyntaxTree, offset: usize) -> Option<ByteSpan> {
     let node_id = tree.innermost_node_at(offset)?;
     let node = tree.node(node_id);
-    is_string_atom(node, tree.source()).then(|| content_span(node))
+    is_string_atom(node, tree).then(|| content_span(node))
 }
 
 /// Whether `offset` falls immediately after an odd run of backslashes, i.e. in

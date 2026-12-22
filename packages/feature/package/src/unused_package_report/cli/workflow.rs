@@ -2,7 +2,7 @@ use paredit_core_cli::CommandResult;
 
 use crate::unused_package_report::cli::args::UnusedPackageReportArgs;
 use crate::unused_package_report::cli::render::print_unused_package_report;
-use crate::unused_package_report::usecase::{
+use crate::unused_package_report::domain::{
     UnusedPackagePolicyOptions, analyze_unused_packages, collect_declared_packages,
     collect_referenced_package_names, evaluate_unused_package_policy,
 };

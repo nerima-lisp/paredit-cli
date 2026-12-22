@@ -1,3 +1,5 @@
+#![doc = include_str!("../README.org")]
+
 //! Dev-only support code shared by the workspace's property tests.
 //!
 //! This crate is `publish = false`. It must appear only in the

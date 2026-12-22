@@ -2,7 +2,7 @@ use paredit_core_cli::CliResult;
 use paredit_core_cli::safe_text;
 use serde_json::json;
 
-use crate::package_cycle_report::usecase::{PackageCyclePolicy, PackageCycleSummary};
+use crate::package_cycle_report::domain::{PackageCyclePolicy, PackageCycleSummary};
 use paredit_core_cli::args::OutputFormat;
 
 pub fn print_package_cycle_report(
@@ -28,7 +28,7 @@ pub fn print_package_cycle_report(
         OutputFormat::Json => {
             println!(
                 "{}",
-                serde_json::to_string_pretty(&json!({
+                paredit_core_cli::runtime::report_json(&json!({
                     "schema_version": 1,
                     "package_count": summary.package_count,
                     "cycle_count": summary.cycles.len(),

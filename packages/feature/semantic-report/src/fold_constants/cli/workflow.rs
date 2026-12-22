@@ -150,7 +150,7 @@ fn print_plans(plans: &[FoldPlan], output: OutputFormat) -> CliResult<()> {
                 .collect::<Vec<_>>();
             println!(
                 "{}",
-                serde_json::to_string_pretty(&json!({
+                paredit_core_cli::runtime::report_json(&json!({
                     "schema_version": 1,
                     "fold_count": fold_count,
                     "saved_bytes": saved_bytes,

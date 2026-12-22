@@ -23,17 +23,26 @@ pub(super) struct Server {
     /// Refuses every command that would write a file. For an agent given a
     /// repository it should analyse and not edit.
     pub read_only: bool,
+    pub initialized: bool,
 }
 
 impl Handler for Server {
     fn handle(&mut self, request: Request, _notify: &mut dyn FnMut(&str, Value)) -> Outcome {
         match request.method.as_str() {
-            "initialize" => Outcome::Reply(self.capabilities()),
+            "initialize" if request.is_notification() => Outcome::Silent,
+            "initialize" => {
+                self.initialized = true;
+                Outcome::Reply(self.capabilities())
+            }
             // The client's acknowledgement. A notification, so it is answered
             // with silence — replying to it is a protocol violation.
             "notifications/initialized" | "notifications/cancelled" => Outcome::Silent,
             "ping" => Outcome::Reply(json!({})),
             "tools/list" => Outcome::Reply(self.tool_list()),
+            "tools/call" if !self.initialized => Outcome::Fail(ResponseError::new(
+                error_codes::INVALID_REQUEST,
+                "initialize must precede tools/call",
+            )),
             "tools/call" => self.call(&request.params),
             "resources/list" => Outcome::Reply(resource_list()),
             "resources/read" => read_resource(&request.params),
@@ -114,22 +123,77 @@ impl Server {
             .cloned()
             .unwrap_or_else(|| json!({}));
 
-        let argv = match tools::argv_for(tool, &arguments) {
+        let mut argv = match tools::argv_for(tool, &arguments) {
             Ok(argv) => argv,
             Err(detail) => return Outcome::Fail(ResponseError::invalid_params(detail)),
         };
+        if name == "paredit_lint" {
+            let position = argv
+                .iter()
+                .position(|arg| arg == "--")
+                .unwrap_or(argv.len());
+            let mut flags = Vec::new();
+            if arguments.get("include_zero_rules").and_then(Value::as_bool) != Some(true) {
+                flags.push("--active-rules-only".to_owned());
+            }
+            if let Some(n) = arguments.get("max_findings").and_then(Value::as_u64) {
+                flags.push(format!("--max-findings={n}"));
+            }
+            argv.splice(position..position, flags);
+        }
 
         // Refused before the process starts, not after. `--read-only` is a
         // promise about the filesystem, and a check that ran afterwards would
         // be a report.
-        if self.read_only && tools::writes(&argv) {
+        let effects = paredit_core_safety::authority::classify_arguments(&argv);
+        let nested_server =
+            effects.contains(&paredit_core_safety::authority::CommandEffect::ResidentServer);
+        let denied = effects.into_iter().any(|effect| {
+            paredit_core_safety::authority::current()
+                .check(effect, None)
+                .is_err()
+        });
+        let dry_run_denied = if paredit_core_safety::authority::current().dry_run {
+            let mut options = true;
+            let preview = argv
+                .iter()
+                .filter(|arg| {
+                    if arg.as_str() == "--" {
+                        options = false;
+                    }
+                    !options || arg.as_str() != "--write"
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            paredit_core_safety::authority::classify_arguments(&preview)
+                .into_iter()
+                .any(|effect| {
+                    paredit_core_safety::authority::current()
+                        .check(effect, None)
+                        .is_err()
+                })
+        } else {
+            false
+        };
+        if nested_server
+            || dry_run_denied
+            || self.read_only
+                && (tools::writes(&argv)
+                    || denied
+                    || !crate::presentation::cli::valid_invocation(&argv))
+        {
+            let reason = if nested_server {
+                "nested servers are not permitted"
+            } else if dry_run_denied {
+                "refusal.dry-run"
+            } else {
+                "this server is read-only"
+            };
             return Outcome::Reply(json!({
                 "content": [{
                     "type": "text",
                     "text": format!(
-                        "refused: this server was started with --read-only, and `paredit {}` \
-                         would modify a file. Re-run the command without its writing flag to \
-                         see what it would do.",
+                        "refused: {reason}: paredit {}",
                         argv.join(" "),
                     ),
                 }],
@@ -137,8 +201,87 @@ impl Server {
             }));
         }
 
+        argv.insert(0, "--compact-json".to_owned());
         match tools::run(&argv) {
-            Ok(output) => Outcome::Reply(tools::call_result(&output, tools::writes(&argv))),
+            Ok(mut output) => {
+                if name == "paredit_capabilities" && output.code == 0 {
+                    if let Ok(mut catalog) = serde_json::from_str::<Value>(&output.stdout) {
+                        if let Some(object) = catalog.as_object_mut() {
+                            object.remove("global_args");
+                            object.remove("about");
+                        }
+                        fn compact(commands: &mut Value) {
+                            if let Some(commands) = commands.as_array_mut() {
+                                for command in commands {
+                                    if let Some(object) = command.as_object_mut() {
+                                        object.remove("about");
+                                        if let Some(args) =
+                                            object.get_mut("args").and_then(Value::as_array_mut)
+                                        {
+                                            for arg in args {
+                                                if let Some(arg) = arg.as_object_mut() {
+                                                    arg.remove("help");
+                                                    arg.remove("long_help");
+                                                }
+                                            }
+                                        }
+                                        if let Some(children) = object.get_mut("commands") {
+                                            compact(children);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        compact(&mut catalog["commands"]);
+                        if arguments
+                            .as_object()
+                            .is_some_and(|object| object.is_empty())
+                        {
+                            fn count(commands: &Value) -> usize {
+                                commands.as_array().map_or(0, |items| {
+                                    items.iter().map(|item| 1 + count(&item["commands"])).sum()
+                                })
+                            }
+                            let mut index = serde_json::Map::new();
+                            if let Some(namespaces) = catalog["commands"].as_array() {
+                                for namespace in namespaces {
+                                    if let Some(name) = namespace["name"].as_str() {
+                                        index.insert(
+                                            name.to_owned(),
+                                            json!(count(&namespace["commands"])),
+                                        );
+                                    }
+                                }
+                            }
+                            catalog["commands"] = Value::Object(index);
+                            catalog["instructions"] = json!(
+                                "Specify namespace to list its commands; add summary for names only."
+                            );
+                        }
+                        if let Ok(text) = serde_json::to_string(&catalog) {
+                            output.stdout = text;
+                        }
+                    }
+                }
+                if name == "paredit_format"
+                    && output.code == 0
+                    && arguments
+                        .get("mode")
+                        .and_then(Value::as_str)
+                        .unwrap_or("diff")
+                        == "diff"
+                    && output.stdout.is_empty()
+                {
+                    output.stdout = "{\"changed\":false}".to_owned();
+                }
+                if name == "paredit_format"
+                    && arguments.get("mode").and_then(Value::as_str) == Some("check")
+                    && output.stderr.contains(" is not formatted; drop --check")
+                {
+                    output.stderr = "File is not formatted; use mode diff to see changes or mode full for the formatted text.".to_owned();
+                }
+                Outcome::Reply(tools::call_result(&output, tools::writes(&argv)))
+            }
             Err(detail) => Outcome::Fail(ResponseError::new(error_codes::INTERNAL_ERROR, detail)),
         }
     }
@@ -214,6 +357,10 @@ fn read_resource(params: &Value) -> Outcome {
 
     let argv: Vec<String> = argv.iter().map(|part| (*part).to_owned()).collect();
     match tools::run(&argv) {
+        Ok(output) if output.code != 0 => Outcome::Fail(ResponseError::new(
+            error_codes::INTERNAL_ERROR,
+            format!("resource command failed with exit code {}", output.code),
+        )),
         Ok(output) => Outcome::Reply(json!({
             "contents": [{ "uri": uri, "mimeType": mime, "text": output.stdout }],
         })),
@@ -272,7 +419,10 @@ mod tests {
 
     #[test]
     fn a_read_only_server_reports_every_tool_as_read_only() {
-        let mut server = Server { read_only: true };
+        let mut server = Server {
+            read_only: true,
+            initialized: true,
+        };
         let listed = call(&mut server, "tools/list", json!({}));
         for tool in listed["tools"].as_array().expect("tools") {
             assert_eq!(
@@ -288,7 +438,10 @@ mod tests {
     /// afterwards would be a report, not a promise.
     #[test]
     fn a_read_only_server_refuses_a_writing_command_without_running_it() {
-        let mut server = Server { read_only: true };
+        let mut server = Server {
+            read_only: true,
+            initialized: true,
+        };
         let result = call(
             &mut server,
             "tools/call",
@@ -304,7 +457,10 @@ mod tests {
 
     #[test]
     fn an_unknown_tool_is_named_in_the_error() {
-        let mut server = Server::default();
+        let mut server = Server {
+            initialized: true,
+            ..Server::default()
+        };
         let mut notify = |_: &str, _: Value| {};
         let outcome = server.handle(
             request("tools/call", json!({ "name": "paredit_telepathy" })),
@@ -314,6 +470,19 @@ mod tests {
             Outcome::Fail(error) => assert!(error.message.contains("telepathy"), "{error:?}"),
             other => panic!("expected a failure, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn calls_before_initialize_are_rejected() {
+        let mut server = Server::default();
+        let mut notify = |_: &str, _: Value| {};
+        let outcome = server.handle(
+            request("tools/call", json!({"name": "paredit_capabilities"})),
+            &mut notify,
+        );
+        assert!(
+            matches!(outcome, Outcome::Fail(error) if error.code == error_codes::INVALID_REQUEST)
+        );
     }
 
     #[test]

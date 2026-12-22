@@ -1,6 +1,5 @@
 //! Filesystem adapters for the editor application service.
 
-use std::fs;
 use std::io;
 use std::path::Path;
 
@@ -12,14 +11,21 @@ pub struct FileDocumentStore;
 
 impl DocumentStore for FileDocumentStore {
     fn load(&self, path: &Path) -> io::Result<String> {
-        match fs::read_to_string(path) {
-            Ok(text) => Ok(text),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
-            Err(error) => Err(error),
-        }
+        paredit_core_cli::shared::read_file_or_empty(path)
+            .map(|(input, _)| input.text)
+            .map_err(io::Error::other)
     }
 
     fn save(&self, path: &Path, text: &str) -> io::Result<()> {
-        fs::write(path, text)
+        paredit_core_safety::authority::current()
+            .check(
+                paredit_core_safety::authority::CommandEffect::SourceWrite,
+                None,
+            )
+            .map_err(|error| {
+                io::Error::new(io::ErrorKind::PermissionDenied, format!("{error:?}"))
+            })?;
+        paredit_core_cli::shared::write_artifact_with_rollback(path.to_owned(), text.to_owned())
+            .map_err(io::Error::other)
     }
 }

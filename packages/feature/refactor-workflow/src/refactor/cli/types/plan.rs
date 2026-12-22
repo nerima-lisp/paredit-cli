@@ -5,7 +5,7 @@ use crate::refactor::usecase::plan::{
 use crate::refactor::usecase::plan::{
     RefactorPlanAutomationDecision, RefactorPlanRiskSummary, RefactorPlanTargetKind,
 };
-use paredit_feature_project_analysis::impact_report::usecase::ImpactReportFile;
+use paredit_feature_project_analysis::impact_report::domain::ImpactReportFile;
 use std::path::PathBuf;
 
 #[derive(Debug)]

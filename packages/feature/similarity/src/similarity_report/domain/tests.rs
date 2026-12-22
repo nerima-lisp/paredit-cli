@@ -203,6 +203,50 @@ fn build_similarity_pairs(
     .unwrap()
 }
 
+#[test]
+fn measure_containment_checks_for_similar_definitions() {
+    let mut counts = Vec::new();
+    for count in [48, 96, 192] {
+        let source = (0..count)
+            .map(|index| format!("(defun f{index} (x) (+ x 1))\n"))
+            .collect::<String>();
+        let candidates = candidates("f2-complexity-measure.lisp", &source, 4);
+        super::reports::containment_checks(true);
+        let report =
+            build_similarity_pairs(candidates, 0.87, SimilarityOverlapPolicy::Maximal, None);
+        assert_eq!(report.summary().evaluated_pairs(), count * (count - 1));
+        assert_eq!(report.summary().matched_pairs(), count * (count - 1));
+        counts.push(super::reports::containment_checks(false));
+    }
+    assert!(counts[0] > 0, "{counts:?}");
+    for pair in counts.windows(2) {
+        assert!(pair[1] * 10 <= pair[0] * 41, "{counts:?}");
+    }
+}
+
+#[test]
+fn grouped_retention_matches_ungrouped_and_rejects_overlapping_roots() {
+    let source = (0..8)
+        .map(|index| format!("(defun f{index} (x) (+ x 1))\n"))
+        .collect::<String>();
+    let values = candidates("grouping.lisp", &source, 4);
+    assert!(super::reports::roots_are_disjoint(&values));
+    let indexes = (0..values.len())
+        .flat_map(|left| (0..values.len()).map(move |right| (left, right)))
+        .filter(|(left, right)| left != right)
+        .collect::<Vec<_>>();
+    for ordering in [indexes.clone(), indexes.iter().rev().copied().collect()] {
+        let plain = super::reports::grouped_retention_for_test(&values, &ordering, false);
+        let grouped = super::reports::grouped_retention_for_test(&values, &ordering, true);
+        assert_eq!(grouped, plain);
+    }
+    let overlapping = vec![
+        structural_similarity_candidate("same.lisp", "(foo a)", 0),
+        structural_similarity_candidate("same.lisp", "(foo a)", 1),
+    ];
+    assert!(!super::reports::roots_are_disjoint(&overlapping));
+}
+
 fn report_form(path: &str, start: usize, end: usize) -> SimilarityFormReport {
     SimilarityFormReport::new(
         PathBuf::from(path),
@@ -1341,8 +1385,8 @@ fn different_heads_do_not_share_a_comparison_bucket() {
 fn deeply_nested_candidate_collection_does_not_overflow() {
     const DEPTH: usize = 10_001;
 
-    let input = format!("{}target{}", "(".repeat(DEPTH), ")".repeat(DEPTH));
-    let tree = SyntaxTree::parse(&input).expect("valid deeply nested input");
+    let tree = paredit_core_syntax::sexpr::test_support::nested(DEPTH, "target");
+    let input = tree.source();
     let options = report_options(
         0.87,
         2,
@@ -1357,7 +1401,7 @@ fn deeply_nested_candidate_collection_does_not_overflow() {
     let mut values = Vec::new();
     let omitted = collect_similarity_candidates(
         &tree,
-        &input,
+        input,
         FsPath::new("deep.lisp"),
         Dialect::CommonLisp,
         &options,

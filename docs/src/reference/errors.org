@@ -29,7 +29,7 @@ Every command that failed under =--output json= reports this table's shape on st
       }
     ],
     "offset": null,
-    "doc_url": "https://nerima-lisp.github.io/paredit-cli/errors/#argument.target-required",
+    "doc_url": "https://nerima-lisp.github.io/paredit-cli/reference/errors/#argument.target-required",
     "candidates": []
   }
 }

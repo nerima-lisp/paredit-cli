@@ -9,7 +9,7 @@ pub fn collect_inferred_extract_function_lambda(
     parameter_index: usize,
     explicit_params: &[String],
     bound_params: &[String],
-    params: &mut Vec<String>,
+    params: &mut crate::extract_function::domain::inference::InferenceOutput,
 ) -> bool {
     let Some(parameter_form) = view.children.get(parameter_index) else {
         return false;
@@ -38,7 +38,7 @@ pub fn collect_inferred_extract_function_local_callable_form(
     view: &ExpressionView,
     explicit_params: &[String],
     bound_params: &[String],
-    params: &mut Vec<String>,
+    params: &mut crate::extract_function::domain::inference::InferenceOutput,
 ) -> bool {
     let Some(binding_form) = view.children.get(1) else {
         return false;

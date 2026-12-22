@@ -34,12 +34,10 @@ use paredit_core_lint_engine::model::NormalizedHead;
 use paredit_core_lint_engine::policy::RuleDialectScope;
 use paredit_core_syntax::dialect::Dialect;
 use paredit_core_syntax::sexpr::reader::atom_symbol_text;
-use paredit_core_syntax::sexpr::{
-    ByteSpan, ExpressionKind, ExpressionView, Path as SexprPath, ReaderPrefix, SyntaxTree,
-};
-use paredit_core_syntax::view_query::{
-    atom_text, is_paren_list, list_head, symbol_is, unqualified,
-};
+use paredit_core_syntax::sexpr::{ExpressionKind, ExpressionView, SyntaxTree};
+use paredit_core_syntax::view_query::{atom_text, is_paren_list, unqualified};
+#[cfg(test)]
+use paredit_core_syntax::view_query::{list_head, symbol_is};
 
 /// Every rule in this package models the CLOS generic-function protocol, which
 /// exists in Common Lisp and nowhere else this tool reads.
@@ -61,88 +59,7 @@ pub const DISPATCH_HEADS: [NormalizedHead; 3] = [
 ];
 
 // -- evaluation context -------------------------------------------------------
-
-/// How much of the surrounding reader syntax says "this is data".
-///
-/// Two independent counters, because `'` and `` ` `` are not the same thing. A
-/// comma inside `'(…)` is a comma character in a literal list, so `hard` never
-/// clears; a comma inside `` `(…) `` escapes back to code, so `quasi` counts up
-/// and down. A single depth counter gets `'(a ,x)` wrong in the direction that
-/// produces false positives.
-///
-/// This is deliberately the same model — down to the field names — that
-/// `paredit-feature-lint-type-declaration` and
-/// `paredit-feature-lint-object-system` each carry. The packages hold their own
-/// copies rather than a dependency between sibling features, because
-/// `tests/cli/feature_dependency_contract.rs` scans the whole manifest text for
-/// `paredit-feature-`; consolidating the several quote walks in the tree is its
-/// own ticket.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct QuoteState {
-    hard: bool,
-    quasi: u32,
-}
-
-impl QuoteState {
-    const EVALUATED: Self = Self {
-        hard: false,
-        quasi: 0,
-    };
-
-    const fn is_data(self) -> bool {
-        self.hard || self.quasi > 0
-    }
-
-    /// The state inside a node, given the state outside it and the node's own
-    /// reader prefixes.
-    ///
-    /// `#'`, `#.`, `#+` and the rest are deliberately neutral: none of them
-    /// turns code into data.
-    fn after_prefixes(mut self, view: &ExpressionView) -> Self {
-        for prefix in &view.reader_prefixes {
-            match prefix {
-                ReaderPrefix::Quote => self.hard = true,
-                ReaderPrefix::Quasiquote => self.quasi += 1,
-                ReaderPrefix::Unquote | ReaderPrefix::UnquoteSplicing => {
-                    self.quasi = self.quasi.saturating_sub(1);
-                }
-                _ => {}
-            }
-        }
-        self
-    }
-
-    const fn quoted(mut self) -> Self {
-        self.hard = true;
-        self
-    }
-}
-
-/// The long-hand `(quote …)`, which hand-written code and macro output both
-/// spell out.
-fn is_quote_form(view: &ExpressionView) -> bool {
-    list_head(view).is_some_and(|head| symbol_is(head, "quote"))
-}
-
-const fn span_contains(outer: ByteSpan, inner: ByteSpan) -> bool {
-    outer.start().get() <= inner.start().get() && inner.end().get() <= outer.end().get()
-}
-
-/// The one child of `view` whose span contains `target`, by **binary search**.
-///
-/// Children are in source order and their spans do not overlap, so the first
-/// child whose span ends after `target` starts is the only one that can contain
-/// it. This has to be a search rather than a scan: the first level of the
-/// descent is the file's *root*, whose children are its top-level forms, and a
-/// linear `find` there costs one pass over every top-level form **per finding**.
-fn containing_child(view: &ExpressionView, target: ByteSpan) -> Option<&ExpressionView> {
-    let index = view
-        .children
-        .partition_point(|child| child.span.end().get() <= target.start().get());
-    view.children
-        .get(index)
-        .filter(|child| span_contains(child.span, target))
-}
+use paredit_core_lint_engine::view_eval::QuoteState;
 
 /// Whether `view` — a node the dispatcher matched — is unevaluated data rather
 /// than code.
@@ -190,27 +107,7 @@ pub fn is_unevaluated_at(tree: &SyntaxTree, view: &ExpressionView) -> bool {
         // already read its own prefixes.
         return false;
     }
-    // (3) The descent, within one top-level form.
-    let Ok(selection) = tree.select_path(&SexprPath::root_child(index)) else {
-        return false;
-    };
-    let form = selection.view();
-    let mut state = QuoteState::EVALUATED.after_prefixes(&form);
-    let mut view: &ExpressionView = &form;
-    loop {
-        let quoting = is_quote_form(view);
-        let Some(child) = containing_child(view, target) else {
-            return state.is_data();
-        };
-        state = state.after_prefixes(child);
-        if quoting {
-            state = state.quoted();
-        }
-        view = child;
-        if view.span == target {
-            return state.is_data();
-        }
-    }
+    paredit_core_lint_engine::view_eval::is_unevaluated_at(tree, target)
 }
 
 /// The index of the top-level form whose span contains `target`, by binary
@@ -220,28 +117,7 @@ pub fn is_unevaluated_at(tree: &SyntaxTree, view: &ExpressionView) -> bool {
 /// `select_path(&Path::root_child(index))?.span()`; the latter heap-allocates a
 /// `Vec<ChildIndex>` per call, and a binary search would pay `log2(forms)` of
 /// them to answer one question about one node.
-fn top_level_index_containing(tree: &SyntaxTree, target: ByteSpan) -> Option<usize> {
-    let mut low = 0usize;
-    let mut high = tree.root_children().len();
-    while low < high {
-        let middle = low + (high - low) / 2;
-        let span = tree.root_child_span(middle)?;
-        if span.end().get() <= target.start().get() {
-            low = middle + 1;
-        } else {
-            high = middle;
-        }
-    }
-    let span = tree.root_child_span(low)?;
-    // Totality, not a guard. `target` always comes from a node the dispatcher
-    // matched in *this* tree, so some top-level form contains it and this check
-    // cannot fail — mutation-testing it to `Some(low)` kills no test, and the
-    // input that would kill one is a span from a different document. It is kept
-    // because without it the function's contract would silently become "the
-    // nearest top-level form" for a caller that ever passes a foreign span,
-    // which is the same shape as `RuleContext::slice`'s unreachable fallback.
-    span_contains(span, target).then_some(low)
-}
+use paredit_core_lint_engine::view_eval::root_child_index_after_start as top_level_index_containing;
 
 // -- symbols ------------------------------------------------------------------
 

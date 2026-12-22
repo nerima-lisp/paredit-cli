@@ -67,7 +67,7 @@ fn every_workspace_member_inherits_the_shared_lints() {
     );
 
     let mut checked = 0usize;
-    for kind in ["core", "feature"] {
+    for kind in ["core", "feature", "dev"] {
         let Ok(entries) = fs::read_dir(format!("packages/{kind}")) else {
             continue;
         };

@@ -432,6 +432,23 @@ fn edit_wrap_uses_requested_square_bracket_delimiter() {
 }
 
 #[test]
+fn edit_wrap_all_wraps_every_query_match() {
+    let input = "(leaf a) (leaf b)\n";
+    paredit()
+        .args(["edit", "wrap", "--query", "(leaf ?n)", "--all"])
+        .write_stdin(input)
+        .assert()
+        .success()
+        .stdout("((leaf a)) ((leaf b))\n");
+    paredit()
+        .args(["edit", "wrap", "--query", "(leaf ?n)"])
+        .write_stdin(input)
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("selection.ambiguous"));
+}
+
+#[test]
 fn edit_wrap_write_defaults_to_parentheses() {
     let dir = fresh_temp_dir("edit-wrap-default-delimiter");
     let file = dir.join("source.lisp");

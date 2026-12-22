@@ -1,4 +1,63 @@
 use super::*;
+
+#[test]
+fn broken_discarded_malformed_dotted_list_is_accepted() {
+    for source in ["#;(a . b c) tail", "(a . b c)"] {
+        assert!(
+            SyntaxTree::parse_with_dialect(source, Dialect::Scheme).is_err(),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn dotted_lists_follow_dialect_and_container_rules() {
+    for dialect in [
+        Dialect::CommonLisp,
+        Dialect::Scheme,
+        Dialect::EmacsLisp,
+        Dialect::Lfe,
+        Dialect::Racket,
+    ] {
+        for input in ["(a . b)", "(a b . c)", "(a b c)"] {
+            assert!(
+                SyntaxTree::parse_with_dialect(input, dialect).is_ok(),
+                "{dialect:?}: {input}"
+            );
+        }
+        for input in ["(. a)", "(a .)", "(a . b c)", "(a . b .)"] {
+            assert!(
+                SyntaxTree::parse_with_dialect(input, dialect).is_err(),
+                "{dialect:?}: {input}"
+            );
+        }
+    }
+    for input in ["(a . b . c)", "#(a . b . c)"] {
+        assert!(
+            SyntaxTree::parse_with_dialect(input, Dialect::Racket).is_ok(),
+            "{input}"
+        );
+    }
+    for input in ["#(a . b)", "#;#(a . b) x"] {
+        assert!(
+            SyntaxTree::parse_with_dialect(input, Dialect::Racket).is_err(),
+            "{input}"
+        );
+    }
+    for dialect in [
+        Dialect::Clojure,
+        Dialect::Fennel,
+        Dialect::Hy,
+        Dialect::Janet,
+        Dialect::Carp,
+        Dialect::Unknown,
+    ] {
+        assert!(
+            SyntaxTree::parse_with_dialect("(. t k)", dialect).is_ok(),
+            "{dialect:?}"
+        );
+    }
+}
 use crate::dialect::Dialect;
 use crate::sexpr::parser::MAX_DISCARDED_FORM_STACK_FRAMES;
 use crate::sexpr::reader_policy::{DialectReaderPolicy, HyStringExtent, LongStringExtent};
@@ -1149,9 +1208,23 @@ fn rejects_unterminated_strings_inside_reader_comments() {
 fn skips_deeply_nested_reader_comment_forms_without_recursion() {
     const DEPTH: usize = 10_000;
 
-    let nested_list = format!("#;{}ignored{}", "(".repeat(DEPTH), ")".repeat(DEPTH));
-    let tree = SyntaxTree::parse(&nested_list).expect("deep discarded list should parse");
+    let nested_list = format!("#;{}ignored{}", "(".repeat(1024), ")".repeat(1024));
+    let tree = SyntaxTree::parse(&nested_list).expect("discarded list at the limit should parse");
     assert!(tree.root_children().is_empty());
+
+    for depth in [1025, 30_000] {
+        let nested = format!("#;{}ignored{}", "(".repeat(depth), ")".repeat(depth));
+        assert!(matches!(
+            SyntaxTree::parse(&nested),
+            Err(ParseError::ResourceLimitExceeded { .. })
+        ));
+    }
+
+    let nested_comment = format!("{}#;(ignored){}", "(".repeat(1024), ")".repeat(1024));
+    assert!(matches!(
+        SyntaxTree::parse(&nested_comment),
+        Err(ParseError::ResourceLimitExceeded { .. })
+    ));
 
     let nested_comments = format!("{}{}", "#;".repeat(DEPTH), "ignored ".repeat(DEPTH));
     let tree = SyntaxTree::parse(&nested_comments).expect("deep nested comments should parse");
@@ -1187,36 +1260,33 @@ fn bounds_nested_reader_comment_frames() {
 
 #[test]
 fn bounds_discarded_list_frames() {
-    let limit = MAX_DISCARDED_FORM_STACK_FRAMES;
+    let limit = 1024;
     for reader_comment in ["#;", "#_"] {
         let below = format!(
             "{reader_comment}{}ignored{}",
-            "(".repeat(limit - 1),
-            ")".repeat(limit - 1)
+            "(".repeat(limit),
+            ")".repeat(limit)
         );
         SyntaxTree::parse(&below).expect("frame count at limit should parse");
 
         let above = format!(
             "{reader_comment}{}ignored{}",
-            "(".repeat(limit),
-            ")".repeat(limit)
+            "(".repeat(limit + 1),
+            ")".repeat(limit + 1)
         );
         assert!(matches!(
             SyntaxTree::parse(&above),
-            Err(ParseError::ResourceLimitExceeded {
-                limit: MAX_DISCARDED_FORM_STACK_FRAMES,
-                ..
-            })
+            Err(ParseError::ResourceLimitExceeded { limit: 1024, .. })
         ));
     }
 }
 
 #[test]
 fn bounds_discarded_feature_dispatch_frames() {
-    let limit = MAX_DISCARDED_FORM_STACK_FRAMES;
+    let limit = 1024;
     for reader_comment in ["#;", "#_"] {
         for feature_dispatch in ["#+", "#-"] {
-            let below_depth = limit - 2;
+            let below_depth = limit;
             let below = format!(
                 "{reader_comment}{}{feature_dispatch}feature guarded{}",
                 "(".repeat(below_depth),
@@ -1224,7 +1294,7 @@ fn bounds_discarded_feature_dispatch_frames() {
             );
             SyntaxTree::parse(&below).expect("frame count at limit should parse");
 
-            let above_depth = limit - 1;
+            let above_depth = limit + 1;
             let above = format!(
                 "{reader_comment}{}{feature_dispatch}feature guarded{}",
                 "(".repeat(above_depth),
@@ -1232,10 +1302,7 @@ fn bounds_discarded_feature_dispatch_frames() {
             );
             assert!(matches!(
                 SyntaxTree::parse(&above),
-                Err(ParseError::ResourceLimitExceeded {
-                    limit: MAX_DISCARDED_FORM_STACK_FRAMES,
-                    ..
-                })
+                Err(ParseError::ResourceLimitExceeded { limit: 1024, .. })
             ));
         }
     }
@@ -1656,7 +1723,8 @@ fn rejects_unbalanced_document() {
 #[test]
 fn repairs_unclosed_lists_using_matching_delimiters() {
     assert_eq!(
-        SyntaxTree::repair_unclosed_lists("(outer [inner {leaf}").expect("repair"),
+        SyntaxTree::repair_unclosed_lists("(outer [inner {leaf}", Dialect::Unknown)
+            .expect("repair"),
         "(outer [inner {leaf}])"
     );
 }
@@ -1664,15 +1732,26 @@ fn repairs_unclosed_lists_using_matching_delimiters() {
 #[test]
 fn repair_unclosed_lists_leaves_balanced_input_unchanged() {
     assert_eq!(
-        SyntaxTree::repair_unclosed_lists("(outer [inner])").expect("balanced input"),
+        SyntaxTree::repair_unclosed_lists("(outer [inner])", Dialect::Unknown)
+            .expect("balanced input"),
         "(outer [inner])"
     );
 }
 
 #[test]
+fn repair_uses_selected_dialect_for_validation() {
+    let input = "(f #[[(]]";
+    assert_eq!(
+        SyntaxTree::repair_unclosed_lists(input, Dialect::Hy).unwrap(),
+        "(f #[[(]])"
+    );
+    assert!(SyntaxTree::repair_unclosed_lists(input, Dialect::Unknown).is_err());
+}
+
+#[test]
 fn repair_unclosed_lists_rejects_other_parse_errors() {
     assert_eq!(
-        SyntaxTree::repair_unclosed_lists("(alpha]").unwrap_err(),
+        SyntaxTree::repair_unclosed_lists("(alpha]", Dialect::Unknown).unwrap_err(),
         ParseError::MismatchedClose {
             found: ']',
             expected: ')',
@@ -2710,18 +2789,8 @@ fn hy_shebang_is_trivia_only_at_offset_zero() {
     assert_eq!(tree.root_view().children.len(), 3, "{later:?}");
 }
 
-/// Hy's `~` is deliberately still a bare atom, not a reader prefix.
-///
-/// This pins the *known-wrong* reading on purpose, so that whoever makes `~` a
-/// prefix has to come here and read why it was held back. `classify_hy`
-/// carries the reasoning: several formatter paths open a child list without
-/// writing its reader prefixes, so promoting `~` deletes it from the output.
-/// Measured over 2825 real files, that newly changed the meaning of 14 files
-/// `edit format` had previously handled correctly.
-///
-/// The fix belongs with the formatter fix, not before it.
 #[test]
-fn hy_unquote_is_not_yet_a_reader_prefix() {
+fn hy_unquote_is_a_reader_prefix() {
     let input = "`(foo ~bar ~@baz)";
     let tree = SyntaxTree::parse_with_dialect(input, Dialect::Hy).expect("valid");
     let form = &tree.root_view().children[0];
@@ -2733,7 +2802,11 @@ fn hy_unquote_is_not_yet_a_reader_prefix() {
         .collect::<Vec<_>>();
     assert_eq!(
         children,
-        vec![("foo", vec![]), ("~bar", vec![]), ("~@baz", vec![])]
+        vec![
+            ("foo", vec![]),
+            ("~bar", vec![ReaderPrefix::Unquote]),
+            ("~@baz", vec![ReaderPrefix::UnquoteSplicing])
+        ]
     );
 
     // Clojure's `~`, which really is a prefix, must be unaffected either way.
@@ -2751,6 +2824,30 @@ fn hy_unquote_is_not_yet_a_reader_prefix() {
             vec![ReaderPrefix::UnquoteSplicing],
         ]
     );
+}
+
+#[test]
+fn unquote_prefixes_terminate_adjacent_atoms() {
+    for (dialect, input, prefix) in [
+        (Dialect::Hy, "(a~@b)", ReaderPrefix::UnquoteSplicing),
+        (Dialect::Carp, "(a%@b)", ReaderPrefix::UnquoteSplicing),
+    ] {
+        let tree = SyntaxTree::parse_with_dialect(input, dialect).unwrap();
+        let root = tree.root_view();
+        let children = &root.children[0].children;
+        assert_eq!(children.len(), 2);
+        assert_eq!(children[0].span.slice(input), "a");
+        assert_eq!(children[1].reader_prefixes, vec![prefix]);
+    }
+}
+
+#[test]
+fn datum_comment_at_end_of_discarded_list() {
+    let input = "#;(a #;b) tail";
+    let tree = SyntaxTree::parse_with_dialect(input, Dialect::Scheme).unwrap();
+    let root = tree.root_view();
+    assert_eq!(root.children.len(), 1);
+    assert_eq!(root.children[0].span.slice(input), "tail");
 }
 
 /// An unterminated Hy literal fails loudly rather than swallowing the file.
@@ -4097,4 +4194,13 @@ fn scheme_hash_hash_stays_scoped_to_scheme() {
             "{dialect:?} should read `##car` as an ordinary token"
         );
     }
+}
+#[test]
+fn nesting_limit_rejects_excessive_public_input() {
+    for depth in [1025, 30_000] {
+        let input = format!("{}x{}", "(".repeat(depth), ")".repeat(depth));
+        assert!(SyntaxTree::parse(&input).is_err(), "depth {depth}");
+    }
+    let input = format!("{}x{}", "(".repeat(1024), ")".repeat(1024));
+    assert!(SyntaxTree::parse(&input).is_ok());
 }

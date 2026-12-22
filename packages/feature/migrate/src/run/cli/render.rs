@@ -24,7 +24,7 @@ pub fn print_list(entries: &[CatalogEntry], output: OutputFormat) -> CliResult<(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "recipeCount": entries.len(),
                 "recipes": entries.iter().map(recipe_json).collect::<Vec<_>>(),
@@ -72,7 +72,7 @@ pub fn print_explain(entry: &CatalogEntry, output: OutputFormat) -> CliResult<()
                     }))
                     .collect::<Vec<_>>()
             );
-            println!("{}", serde_json::to_string_pretty(&payload)?);
+            println!("{}", paredit_core_cli::runtime::report_json(&payload)?);
         }
     }
     Ok(())
@@ -121,7 +121,7 @@ pub fn print_run_report(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "recipe": entry.migration.name,
                 "origin": entry.origin,

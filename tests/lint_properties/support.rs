@@ -381,7 +381,18 @@ fn run(
     }
 
     for dialect in Dialect::ALL {
-        let templates = (proptest::sample::select(heads.clone()), symbol_strategy())
+        let dialect_heads: Vec<_> = heads
+            .iter()
+            .filter(|head| {
+                paredit_core_syntax::sexpr::SyntaxTree::parse_with_dialect(
+                    &format!("({head} x)"),
+                    dialect,
+                )
+                .is_ok()
+            })
+            .cloned()
+            .collect();
+        let templates = (proptest::sample::select(dialect_heads), symbol_strategy())
             .prop_map(|(head, arg)| format!("({head} {arg})"));
         let strategy = prop_oneof![4 => document_strategy(dialect), 1 => templates];
         let mut runner = TestRunner::new(Config {

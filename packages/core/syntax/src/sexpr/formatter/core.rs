@@ -491,18 +491,9 @@ impl Formatter {
         while node_index < root_children.len() {
             let node_id = root_children[node_index];
             let start = tree.node(node_id).span.start().get();
-            let mut end_node_id = node_id;
-
-            while tree
-                .node(end_node_id)
-                .reader_prefixes()
-                .iter()
-                .any(|prefix| matches!(prefix, crate::sexpr::tree::ReaderPrefix::Metadata))
-                && node_index + 1 < root_children.len()
-            {
-                node_index += 1;
-                end_node_id = root_children[node_index];
-            }
+            let end = Self::logical_group_end(tree, root_children, node_index);
+            node_index = end - 1;
+            let end_node_id = root_children[node_index];
 
             let end = tree.node(end_node_id).span.end().get();
             let mut leading = Vec::new();
@@ -549,6 +540,22 @@ impl Formatter {
         }
 
         items
+    }
+
+    pub(super) fn logical_group_end(tree: &SyntaxTree, children: &[NodeId], start: usize) -> usize {
+        let mut pending = 1usize;
+        let mut end = start;
+        while pending > 0 && end < children.len() {
+            let metadata_count = tree
+                .node(children[end])
+                .reader_prefixes()
+                .iter()
+                .filter(|prefix| matches!(prefix, crate::sexpr::tree::ReaderPrefix::Metadata))
+                .count();
+            pending = (pending - 1).saturating_add(metadata_count);
+            end += 1;
+        }
+        end
     }
 
     /// Renders one [`TopLevelItem`] into a [`RenderedItem`], without yet
@@ -793,6 +800,17 @@ impl Formatter {
         depth: usize,
         output: &mut String,
     ) {
+        self.format_node_inner(tree, node_id, depth, output, false);
+    }
+
+    fn format_node_inner(
+        &self,
+        tree: &SyntaxTree,
+        node_id: NodeId,
+        depth: usize,
+        output: &mut String,
+        compact_failed: bool,
+    ) {
         let node = tree.node(node_id);
         if depth >= MAX_RECURSIVE_FORMAT_DEPTH {
             output.push_str(node.span.slice(&tree.source));
@@ -860,10 +878,13 @@ impl Formatter {
                 // Measured before any reader prefix is written, because
                 // `compact_node` writes the prefix spans itself and so must
                 // charge them against the same budget exactly once.
-                if let Some(inline) = self.inline_list(tree, node_id, Self::last_line_width(output))
-                {
-                    output.push_str(&inline);
-                    return;
+                if !compact_failed {
+                    if let Some(inline) =
+                        self.inline_list(tree, node_id, Self::last_line_width(output))
+                    {
+                        output.push_str(&inline);
+                        return;
+                    }
                 }
                 if self.is_opaque_reader_form(node) {
                     output.push_str(node.span.slice(&tree.source));
@@ -1221,7 +1242,7 @@ impl Formatter {
         if let Some(inline) = self.compact_node(tree, node_id, Self::last_line_width(output)) {
             output.push_str(&inline);
         } else {
-            self.format_node(tree, node_id, depth, output);
+            self.format_node_inner(tree, node_id, depth, output, true);
         }
     }
 

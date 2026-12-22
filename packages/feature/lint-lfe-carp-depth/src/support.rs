@@ -10,9 +10,7 @@
 //! before its cheap head check, and the cheapest way not to make that mistake
 //! is to have no reason to call it at all.
 
-use paredit_core_syntax::sexpr::{
-    ByteSpan, Delimiter, ExpressionKind, ExpressionView, ReaderPrefix, SyntaxTree,
-};
+use paredit_core_syntax::sexpr::{ByteSpan, Delimiter, ExpressionKind, ExpressionView, SyntaxTree};
 
 /// An atom's text, exactly as the source spells it — *including* any reader
 /// prefix the reader did recognize.
@@ -45,92 +43,14 @@ pub(crate) fn is_paren_list(view: &ExpressionView) -> bool {
     view.kind == ExpressionKind::List && view.delimiter == Some(Delimiter::Paren)
 }
 
-/// How much of the surrounding reader syntax says "this is data".
-///
-/// Two independent counters, because `'` and `` ` `` are not the same thing. A
-/// `,x` inside `'(…)` is a comma character in a literal list, so `hard` never
-/// clears; a `,x` inside `` `(…) `` is meant to escape back to code, so
-/// `quasi` counts up and down. A single `i32` depth counter cannot express
-/// that and has shipped elsewhere in this workspace as a false-positive source
-/// twice.
-///
-/// Unlike Carp, LFE genuinely uses `,` and `,@` as unquote and
-/// unquote-splicing, so the [`ReaderPrefix::Unquote`] arm is live here rather
-/// than defensive: LFE macros are written as `` `(…) `` templates with `,`
-/// escapes, and a rule that treated the escaped part as data would miss real
-/// findings in generated code.
-///
-/// This is a copy of the model in
-/// `packages/feature/lint-condition-system/src/support.rs`, as the other
-/// dialect packages also copy it. It should move to a shared home; see this
-/// package's README.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct QuoteState {
-    hard: bool,
-    quasi: u32,
-}
+pub(crate) use paredit_core_lint_engine::view_eval::QuoteState;
 
-impl QuoteState {
-    pub(crate) const EVALUATED: Self = Self {
-        hard: false,
-        quasi: 0,
-    };
-
-    pub(crate) const fn is_data(self) -> bool {
-        self.hard || self.quasi > 0
-    }
-
-    /// Whether the subtree can be pruned outright rather than merely not
-    /// reported on.
-    ///
-    /// The distinction matters and getting it wrong silently loses findings.
-    /// Inside a hard `'` nothing can escape back to code — a `,` there is a
-    /// comma character in a literal list — so the whole subtree is data and
-    /// walking it is wasted work. Inside a `` ` `` a `,` *does* escape back,
-    /// so a quasiquoted node must still be descended into even though the node
-    /// itself is data.
-    ///
-    /// Collapsing the two (pruning on `is_data`) makes every unquoted call
-    /// inside a macro template invisible, which is where LFE puts most of its
-    /// generated code.
-    pub(crate) const fn is_pruned(self) -> bool {
-        self.hard
-    }
-
-    /// The state inside a node, given the state outside it and the node's own
-    /// reader prefixes.
-    ///
-    /// LFE's `#B(…)`, `#M(…)` and `#S(…)` are deliberately neutral: none of
-    /// them turns code into data. They are literal *constructors* whose
-    /// elements are still evaluated.
-    #[must_use]
-    pub(crate) fn after_prefixes(mut self, view: &ExpressionView) -> Self {
-        for prefix in &view.reader_prefixes {
-            match prefix {
-                ReaderPrefix::Quote => self.hard = true,
-                ReaderPrefix::Quasiquote => self.quasi += 1,
-                ReaderPrefix::Unquote | ReaderPrefix::UnquoteSplicing => {
-                    self.quasi = self.quasi.saturating_sub(1);
-                }
-                _ => {}
-            }
-        }
-        self
-    }
-
-    /// The long-hand `(quote …)` / `(quasiquote …)`, which LFE macros spell
-    /// out and which `lfe_macro` treats identically to the reader shorthand.
-    #[must_use]
-    pub(crate) fn after_quoting_head(mut self, view: &ExpressionView) -> Self {
-        match head_symbol(view) {
-            Some("quote") => self.hard = true,
-            Some("quasiquote" | "backquote") => self.quasi += 1,
-            Some("unquote" | "unquote-splicing") => {
-                self.quasi = self.quasi.saturating_sub(1);
-            }
-            _ => {}
-        }
-        self
+pub(crate) fn after_quoting_head(state: QuoteState, view: &ExpressionView) -> QuoteState {
+    match head_symbol(view) {
+        Some("quote") => state.quoted(),
+        Some("quasiquote" | "backquote") => state.quasiquoted(),
+        Some("unquote" | "unquote-splicing") => state.unquoted(),
+        _ => state,
     }
 }
 
@@ -329,7 +249,7 @@ pub(crate) fn node_context(tree: &SyntaxTree, target: ByteSpan) -> NodeContext {
                 in_syntax_template,
             };
         };
-        state = state.after_quoting_head(quoting).after_prefixes(child);
+        state = after_quoting_head(state, quoting).after_prefixes(child);
         view = child;
         if view.span == target {
             // The target itself may be the template form.
@@ -344,9 +264,7 @@ pub(crate) fn node_context(tree: &SyntaxTree, target: ByteSpan) -> NodeContext {
     }
 }
 
-const fn span_contains(outer: ByteSpan, inner: ByteSpan) -> bool {
-    outer.start().get() <= inner.start().get() && inner.end().get() <= outer.end().get()
-}
+use paredit_core_lint_engine::view_eval::span_contains;
 
 /// The guard attached to a clause, if it has one.
 ///
@@ -363,4 +281,24 @@ pub(crate) fn clause_guard(
         .children
         .get(pattern_index + 1)
         .filter(|candidate| head_symbol(candidate) == Some("when"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paredit_core_syntax::dialect::Dialect;
+
+    #[test]
+    fn unquote_escapes_quote_inside_a_longhand_template() {
+        let tree =
+            SyntaxTree::parse_with_dialect("(quasiquote (quote (unquote (call x))))", Dialect::Lfe)
+                .expect("parse");
+        let mut target = None;
+        paredit_core_syntax::view_query::for_each_subview(&tree.root_view(), |view| {
+            if head_symbol(view) == Some("call") {
+                target = Some(view.span);
+            }
+        });
+        assert!(!node_context(&tree, target.expect("call")).is_data);
+    }
 }

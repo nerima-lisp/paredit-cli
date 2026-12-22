@@ -1,17 +1,17 @@
-use std::collections::HashSet;
 use std::path::PathBuf;
 use std::thread;
 
 use crate::error::{AnalysisWorkerError, RemoveUnusedError, RemoveUnusedResult};
 
 use paredit_core_semantics::definition_reference::{
-    collect_package_form_spans, collect_reference_needles, collect_symbol_references,
+    CallableReferenceIndex, QuotedReferenceIndex, ValueReferenceIndex, ValueReferenceTargets,
+    WorkspaceReferenceIndex, collect_package_form_spans,
 };
 use paredit_core_syntax::common_lisp::CommonLispPackageDeclarationForm;
 use paredit_core_syntax::definition::{DefinitionCategory, definition_shape};
 use paredit_core_syntax::dialect::Dialect;
 use paredit_core_syntax::sexpr::{
-    AtomOccurrence, ByteSpan, Delimiter, ExpressionKind, ExpressionView, Path, SymbolName,
+    ByteSpan, Delimiter, ExpressionKind, ExpressionView, ParsedSnapshot, Path, SymbolName,
     SyntaxTree,
 };
 
@@ -91,8 +91,8 @@ pub struct ParsedDefinitionFile {
     pub dialect: Dialect,
     pub package: Option<String>,
     pub definitions: Vec<DefinitionReportItem>,
-    pub atoms: Vec<AtomOccurrence>,
     pub text: String,
+    parsed: ParsedSnapshot,
 }
 
 #[derive(Debug, Clone)]
@@ -148,6 +148,11 @@ pub fn build_parsed_definition_file(
     tree: &SyntaxTree,
     text: &str,
 ) -> RemoveUnusedResult<ParsedDefinitionFile> {
+    if tree.source() != text || tree.dialect() != dialect {
+        return Err(RemoveUnusedError::SnapshotMismatch {
+            path: path.display().to_string(),
+        });
+    }
     let (package, definitions) = collect_definition_forms(tree, dialect)?;
 
     Ok(ParsedDefinitionFile {
@@ -155,8 +160,8 @@ pub fn build_parsed_definition_file(
         dialect,
         package,
         definitions,
-        atoms: tree.atom_occurrences(),
         text: text.to_owned(),
+        parsed: ParsedSnapshot::from_tree(tree.clone()),
     })
 }
 
@@ -172,39 +177,40 @@ pub fn collect_unused_definition_candidates(
         }
     }
 
-    let views: Vec<Option<ExpressionView>> = files
+    let symbols: Vec<SymbolName> = files
         .iter()
-        .map(|file| {
-            SyntaxTree::parse_with_dialect(&file.text, file.dialect)
-                .map_err(|source| RemoveUnusedError::ParseFailed {
-                    path: file.path.display().to_string(),
-                    source,
-                })
-                .map(|tree| Some(tree.root_view()))
-        })
-        .collect::<RemoveUnusedResult<_>>()?;
-
-    let package_form_spans: Vec<Vec<ByteSpan>> = files
-        .iter()
-        .enumerate()
-        .map(|(index, file)| {
-            let mut spans = Vec::new();
-            if let Some(view) = &views[index] {
-                collect_package_form_spans(file.dialect, view, &mut spans);
-            }
-            spans
-        })
+        .flat_map(|file| &file.definitions)
+        .filter_map(|definition| definition.name.as_ref())
+        .filter_map(|name| SymbolName::new(name.clone()).ok())
         .collect();
-    let atom_needles: Vec<HashSet<String>> = views
-        .iter()
-        .map(|view| {
-            let mut needles = HashSet::new();
-            if let Some(view) = view {
-                collect_reference_needles(view, &mut needles);
-            }
-            needles
-        })
-        .collect();
+    let targets =
+        ValueReferenceTargets::for_dialects(files.iter().map(|file| file.dialect), &symbols);
+    let mut references = WorkspaceReferenceIndex::default();
+    for (index, file) in files.iter().enumerate() {
+        if !file.parsed.matches(&file.text, file.dialect) {
+            return Err(RemoveUnusedError::SnapshotMismatch {
+                path: file.path.display().to_string(),
+            });
+        }
+        let tree = file
+            .parsed
+            .tree()
+            .map_err(|source| RemoveUnusedError::ParseFailed {
+                path: file.path.display().to_string(),
+                source: source.clone(),
+            })?;
+        let view = tree.root_view();
+        let mut package_form_spans = Vec::new();
+        collect_package_form_spans(file.dialect, &view, &mut package_form_spans);
+        let targets = targets
+            .iter()
+            .find(|targets| targets.dialect() == file.dialect)
+            .expect("targets exist for every input dialect");
+        let values = ValueReferenceIndex::new(&view, &file.text, targets);
+        let callable = CallableReferenceIndex::new(file.dialect, &view);
+        let quoted = QuotedReferenceIndex::new(file.dialect, &view);
+        references.add_file(index, &values, &callable, &quoted, &package_form_spans);
+    }
 
     // `--jobs` governs this fan-out.
     let worker_count = paredit_core_safety::limits::effective_jobs_or_available()
@@ -212,9 +218,7 @@ pub fn collect_unused_definition_candidates(
         .clamp(1, files.len().max(1));
     let mut ordered: Vec<Option<UnusedDefinitionFile>> = (0..files.len()).map(|_| None).collect();
     thread::scope(|scope| -> RemoveUnusedResult<()> {
-        let views = &views;
-        let package_form_spans = &package_form_spans;
-        let atom_needles = &atom_needles;
+        let references = &references;
         let handles: Vec<_> = (0..worker_count)
             .map(|worker| {
                 scope.spawn(move || {
@@ -226,14 +230,7 @@ pub fn collect_unused_definition_candidates(
                         .map(|(file_index, file)| {
                             (
                                 file_index,
-                                file_unused_definition_report(
-                                    files,
-                                    views,
-                                    package_form_spans,
-                                    atom_needles,
-                                    file_index,
-                                    file,
-                                ),
+                                file_unused_definition_report(references, file_index, file),
                             )
                         })
                         .collect::<Vec<_>>()
@@ -254,10 +251,7 @@ pub fn collect_unused_definition_candidates(
 }
 
 fn file_unused_definition_report(
-    files: &[ParsedDefinitionFile],
-    views: &[Option<ExpressionView>],
-    package_form_spans: &[Vec<ByteSpan>],
-    atom_needles: &[HashSet<String>],
+    references: &WorkspaceReferenceIndex,
     file_index: usize,
     file: &ParsedDefinitionFile,
 ) -> UnusedDefinitionFile {
@@ -271,43 +265,16 @@ fn file_unused_definition_report(
             .filter_map(|definition| {
                 let name = definition.name.as_ref()?;
                 let symbol = SymbolName::new(name.clone()).ok()?;
-                let needle = paredit_core_syntax::common_lisp::common_lisp_symbol_reference_needle(
-                    symbol.as_str(),
-                );
-                let references = files
-                    .iter()
-                    .enumerate()
-                    .flat_map(|(other_index, other)| {
-                        let mut spans = Vec::new();
-                        if let Some(view) = views[other_index]
-                            .as_ref()
-                            .filter(|_| atom_needles[other_index].contains(&needle))
-                        {
-                            collect_symbol_references(
-                                other.dialect,
-                                view,
-                                &symbol,
-                                &other.text,
-                                &mut spans,
-                            );
-                        }
-
-                        let other_package_spans = &package_form_spans[other_index];
-                        spans.retain(|span| {
-                            !other_package_spans
-                                .iter()
-                                .any(|package| package.contains_span(*span))
-                        });
-                        spans
-                            .into_iter()
-                            .filter(move |span| {
-                                !(other_index == file_index && definition.span.contains_span(*span))
-                            })
-                            .map(move |span| DefinitionReference {
-                                file_index: other_index,
-                                path: String::new(),
-                                span,
-                            })
+                let references = references
+                    .references(&symbol)
+                    .filter(|reference| {
+                        !(reference.file_index == file_index
+                            && definition.span.contains_span(reference.span))
+                    })
+                    .map(|reference| DefinitionReference {
+                        file_index: reference.file_index,
+                        path: String::new(),
+                        span: reference.span,
                     })
                     .collect();
 
@@ -428,6 +395,45 @@ mod tests {
     }
 
     #[test]
+    fn candidate_construction_reuses_parsed_trees() {
+        let (result, calls) = paredit_core_syntax::sexpr::measure_parse_calls(|| {
+            let files: Vec<_> = (0..8)
+                .map(|index| {
+                    parsed_file(
+                        &format!("{index}.lisp"),
+                        Dialect::CommonLisp,
+                        "(defun f () nil)",
+                    )
+                })
+                .collect();
+            collect_unused_definition_candidates(&files)
+        });
+        result.expect("candidates");
+        let (_, broken_calls) = paredit_core_syntax::sexpr::measure_parse_calls(|| {
+            for _ in 0..8 {
+                for _ in 0..2 {
+                    SyntaxTree::parse_with_dialect("(defun f () nil)", Dialect::CommonLisp)
+                        .expect("parse fixture");
+                }
+            }
+        });
+        let once_per_file = |count| count == 8;
+        assert!(once_per_file(calls));
+        assert!(!once_per_file(broken_calls));
+        assert_eq!(broken_calls, 16);
+    }
+
+    #[test]
+    fn rejects_source_changed_after_parsing() {
+        let mut file = parsed_file("changed.lisp", Dialect::CommonLisp, "(defun f () nil)");
+        file.text = "(defun g () nil)".to_owned();
+        assert!(matches!(
+            collect_unused_definition_candidates(&[file]),
+            Err(RemoveUnusedError::SnapshotMismatch { .. })
+        ));
+    }
+
+    #[test]
     fn validates_unused_definition_threshold() {
         assert!(UnusedDefinitionPolicyOptions::new(true, Some(1)).is_ok());
         assert_eq!(
@@ -482,16 +488,16 @@ mod tests {
                 dialect: Dialect::CommonLisp,
                 package: None,
                 definitions: Vec::new(),
-                atoms: Vec::new(),
                 text: "(defun broken ()".to_owned(),
+                parsed: ParsedSnapshot::parse("(defun broken ()", Dialect::CommonLisp),
             },
             ParsedDefinitionFile {
                 path: PathBuf::from("unknown.lisp"),
                 dialect: Dialect::Unknown,
                 package: None,
                 definitions: Vec::new(),
-                atoms: Vec::new(),
                 text: "()".to_owned(),
+                parsed: ParsedSnapshot::parse("()", Dialect::Unknown),
             },
         ];
 
@@ -510,8 +516,8 @@ mod tests {
             dialect: Dialect::CommonLisp,
             package: None,
             definitions: Vec::new(),
-            atoms: Vec::new(),
             text: "(defun broken ()".to_owned(),
+            parsed: ParsedSnapshot::parse("(defun broken ()", Dialect::CommonLisp),
         }];
 
         let error = collect_unused_definition_candidates(&files).expect_err("input must fail");

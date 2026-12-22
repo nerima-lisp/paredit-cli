@@ -23,7 +23,6 @@
 
 use std::path::Path;
 
-use paredit_core_cli::report::{FileFindings, Finding};
 use paredit_core_semantics::semantics::value::LiteralValue;
 use paredit_core_semantics::semantics::value::policy::supports_value_propagation;
 use paredit_core_semantics::semantics::value::service::literal_value;
@@ -33,6 +32,7 @@ use paredit_core_syntax::common_lisp::{
 };
 use paredit_core_syntax::definition::{DefinitionCategory, definition_shape};
 use paredit_core_syntax::dialect::Dialect;
+use paredit_core_syntax::report_types::{FileFindings, Finding};
 use paredit_core_syntax::sexpr::{
     ByteSpan, ExpressionKind, ExpressionView, ReaderPrefix, SyntaxTree,
 };

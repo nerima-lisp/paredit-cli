@@ -15,6 +15,77 @@ use std::path::PathBuf;
 pub const MAX_MANIFEST_SOURCE_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
 
 impl RefactorRootGuard {
+    pub fn artifact_directory(
+        &self,
+        path: &FsPath,
+        create: bool,
+    ) -> CliResult<(PathBuf, std::sync::Arc<cap_std::fs::Dir>)> {
+        self.validate_root_identity()?;
+        if create {
+            paredit_core_cli::runtime::check_effect(
+                paredit_core_safety::authority::CommandEffect::ArtifactWrite,
+            )?;
+        }
+        let cwd = std::env::current_dir().map_err(paredit_core_cli::CliError::io(
+            "failed to resolve current directory",
+        ))?;
+        let root_argument = if self.root.is_absolute() {
+            self.root.clone()
+        } else {
+            cwd.join(&self.root)
+        };
+        let absolute = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            cwd.join(path)
+        };
+        let relative = absolute
+            .strip_prefix(&root_argument)
+            .or_else(|_| absolute.strip_prefix(&self.canonical_root))
+            .map_err(|_| {
+                paredit_core_cli::error::FeatureRefusal::message(
+                    paredit_core_cli::diagnosis::ErrorCode::RefusalWorkspace,
+                    "artifact directory is outside refactor root",
+                )
+            })?;
+        let authority_directory = paredit_core_safety::authority::current()
+            .root_guard
+            .as_ref()
+            .map(|root| root.cache_directory(&absolute, create))
+            .transpose()
+            .map_err(paredit_core_cli::CliError::io(
+                "artifact directory outside authority root",
+            ))?;
+        let directory =
+            paredit_core_safety::authority::strict_directory(&self.root_dir, relative, create)
+                .map_err(paredit_core_cli::CliError::io(format!(
+                    "failed to open artifact directory {}",
+                    path.display()
+                )))?;
+        if let Some(authority) = authority_directory {
+            let expected = authority
+                .dir_metadata()
+                .ok()
+                .and_then(|metadata| FilesystemIdentity::from_cap(&metadata));
+            let actual = directory
+                .dir_metadata()
+                .ok()
+                .and_then(|metadata| FilesystemIdentity::from_cap(&metadata));
+            if expected.is_none() || expected != actual {
+                return Err(paredit_core_cli::error::FeatureRefusal::message(
+                    paredit_core_cli::diagnosis::ErrorCode::RefusalWorkspace,
+                    "artifact directory changed between root checks",
+                )
+                .into());
+            }
+        }
+        self.validate_root_identity()?;
+        Ok((
+            self.canonical_root.join(relative),
+            std::sync::Arc::new(directory),
+        ))
+    }
+
     pub fn new(root: &FsPath) -> CliResult<Self> {
         let canonical_root = fs::canonicalize(root).map_err(paredit_core_cli::CliError::io(
             format!("failed to canonicalize refactor root {}", root.display()),
@@ -135,6 +206,7 @@ impl RefactorRootGuard {
         path: &FsPath,
     ) -> CliResult<(PathBuf, String, ExpectedWriteTarget)> {
         let canonical_path = self.resolve_manifest_path(path)?;
+        paredit_core_cli::runtime::check_read_path(&canonical_path)?;
         let ambient_metadata =
             fs::symlink_metadata(&canonical_path).map_err(paredit_core_cli::CliError::io(
                 format!("failed to inspect manifest source {}", path.display()),
@@ -183,6 +255,25 @@ impl RefactorRootGuard {
                 "manifest source identity is unavailable",
             )
         })?;
+        if let Some(authority) = &paredit_core_safety::authority::current().root_guard {
+            let authorized =
+                authority
+                    .open(&canonical_path)
+                    .map_err(paredit_core_cli::CliError::io(
+                        "failed to open source through authority root",
+                    ))?;
+            let authority_identity = authorized
+                .metadata()
+                .ok()
+                .and_then(|metadata| FilesystemIdentity::from_std(&metadata));
+            if authority_identity != Some(opened_identity) {
+                return Err(paredit_core_cli::error::FeatureRefusal::message(
+                    paredit_core_cli::diagnosis::ErrorCode::RefusalWorkspace,
+                    "source changed between root checks",
+                )
+                .into());
+            }
+        }
         if FilesystemIdentity::from_std(&ambient_metadata) != Some(opened_identity) {
             return Err(paredit_core_cli::error::FeatureRefusal::message(
                 paredit_core_cli::diagnosis::ErrorCode::RefusalTargetChanged,

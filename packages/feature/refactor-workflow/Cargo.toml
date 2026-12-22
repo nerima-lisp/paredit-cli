@@ -36,6 +36,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+paredit-core-syntax = { path = "../../core/syntax", features = ["test-support"] }
 proptest.workspace = true
 
 # Mandatory: without it this package silently opts out of the workspace lint

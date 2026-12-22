@@ -15,7 +15,7 @@
 
 use std::collections::BTreeSet;
 
-use paredit_feature_project_inventory::test_map_report::usecase::{Coverage, CoverageEntry};
+use paredit_feature_project_inventory::test_map_report::domain::{Coverage, CoverageEntry};
 
 /// One generated `deftest` skeleton for one untested definition.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,7 +53,7 @@ mod tests {
     use super::*;
     use paredit_core_syntax::dialect::Dialect;
     use paredit_core_syntax::sexpr::SyntaxTree;
-    use paredit_feature_project_inventory::test_map_report::usecase::build_test_map_report;
+    use paredit_feature_project_inventory::test_map_report::domain::build_test_map_report;
     use std::path::Path;
 
     fn stubs(source: &str) -> Vec<TestStub> {

@@ -4,7 +4,7 @@ pub mod plan;
 pub mod preview;
 pub mod verification;
 
-pub use execute::WorkspaceRefactorExecuteArgs;
+pub use execute::{RefactorExecuteArgs, RefactorExecuteOptions, WorkspaceRefactorExecuteArgs};
 pub use manifest::{
     RefactorApplyArgs, RefactorCheckArgs, RefactorDiffArgs, RefactorStatusArgs, RefactorUndoArgs,
 };

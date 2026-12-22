@@ -44,12 +44,6 @@
 //!
 //! # Deliberately not generated
 //!
-//! * Hy `~` and `~@` are generated as parts of atoms (`~name`), because the
-//!   reader does not model them as prefixes.
-//! * Hy `~(f x)` unquote and Carp `%`/`%@` unquote, because the current reader
-//!   does not recognise them as unquotes (`sexpr/reader_policy.rs`: the Hy `~`
-//!   comment near line 948 and the Carp `%` bullet near line 1056), so a
-//!   property conditioned on unquote has no such inputs in those dialects.
 //! * Common Lisp `[]` and `{}`, and Emacs Lisp and Scheme `{}`, because the
 //!   reader treats them as constituents or refuses them.
 //! * Carp and Janet datum comments, which those dialects do not have.
@@ -371,8 +365,8 @@ const fn spec_for(dialect: Dialect) -> Spec {
                 "*args",
                 "**kwargs",
             ],
-            prefixes: &["'", "`"],
-            unquotes: &[],
+            prefixes: &["'", "`", "~", "~@"],
+            unquotes: &["~", "~@"],
             lists: &[PAREN, BRACKET, BRACE, ("#(", ")"), ("#{", "}")],
             discard: Some("#_"),
             headers: &["#!/usr/bin/env hy\n"],
@@ -381,8 +375,8 @@ const fn spec_for(dialect: Dialect) -> Spec {
         Dialect::Carp => Spec {
             chars: &["\\a", "\\space", "\\(", "\\)", "\\;", "\\\""],
             specials: &["#\"a+\""],
-            prefixes: &["'", "`", "&", "@", "~"],
-            unquotes: &[],
+            prefixes: &["'", "`", "&", "@", "~", "%", "%@"],
+            unquotes: &["%", "%@"],
             lists: &[PAREN, BRACKET, BRACE, ("$[", "]")],
             separators: COMMA_SEPARATORS,
             ..base
@@ -606,6 +600,21 @@ fn node(profile: &Profile) -> BoxedStrategy<String> {
         .boxed()
 }
 
+fn corner_cases(dialect: Dialect) -> BoxedStrategy<String> {
+    let comment = spec_for(dialect).line_comment;
+    let adjacent = format!("(a(b)c {comment}corner\n d)");
+    let dotted = match dialect {
+        Dialect::CommonLisp | Dialect::EmacsLisp | Dialect::Lfe | Dialect::Scheme => "(a . b)",
+        Dialect::Racket => "(a . b . c)",
+        _ => "(. t k)",
+    };
+    let mut cases = vec![adjacent, dotted.to_owned()];
+    if dialect == Dialect::Clojure {
+        cases.push("(^:private x y)".to_owned());
+    }
+    select(cases).boxed()
+}
+
 fn header(profile: &Profile) -> BoxedStrategy<String> {
     if profile.spec.headers.is_empty() {
         return Just(String::new()).boxed();
@@ -623,7 +632,7 @@ pub fn document_strategy(dialect: Dialect) -> BoxedStrategy<String> {
     let profile = Profile::new(dialect);
     let top_node = node(&profile);
     let item = element(&profile, &top_node);
-    (
+    let generated = (
         header(&profile),
         select(BLANK_LINES),
         prop::collection::vec(item, 1..5),
@@ -634,7 +643,16 @@ pub fn document_strategy(dialect: Dialect) -> BoxedStrategy<String> {
             items.extend(trailing);
             format!("{header}{blank}{}\n", items.join(separator))
         })
-        .boxed()
+        .boxed();
+    weighted(vec![
+        (9, generated),
+        (
+            1,
+            corner_cases(dialect)
+                .prop_map(|value| format!("{value}\n"))
+                .boxed(),
+        ),
+    ])
 }
 
 /// A single top-level expression in `dialect`, with no surrounding whitespace.
@@ -652,6 +670,7 @@ pub fn expression_strategy(dialect: Dialect) -> BoxedStrategy<String> {
         (3, profile.atom.clone()),
         (6, list),
         (3, prefixed(&profile, target)),
+        (1, corner_cases(dialect)),
     ];
     if let Some(quasi) = profile.spec.quasi {
         options.push((2, template(&profile, quasi)));

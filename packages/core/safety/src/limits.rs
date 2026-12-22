@@ -221,15 +221,16 @@ pub fn effective_jobs() -> usize {
 ///
 /// The sentinel is the whole reason this exists: every fan-out in the tree
 /// wants a concrete count, and each one that decoded `0` for itself was a
-/// place the decoding could drift. This is the only caller of
-/// [`std::thread::available_parallelism`] outside a test, and a machine that
-/// declines to report its parallelism is one worker rather than an error —
-/// a serial run is slow, not wrong.
+/// place the decoding could drift. A machine that declines to report its
+/// parallelism is one worker rather than an error.
 #[must_use]
 pub fn effective_jobs_or_available() -> std::num::NonZeroUsize {
-    std::num::NonZeroUsize::new(effective_jobs()).unwrap_or_else(|| {
-        std::thread::available_parallelism().unwrap_or(std::num::NonZeroUsize::MIN)
-    })
+    std::num::NonZeroUsize::new(effective_jobs()).unwrap_or_else(available_parallelism)
+}
+
+#[must_use]
+pub fn available_parallelism() -> std::num::NonZeroUsize {
+    std::thread::available_parallelism().unwrap_or(std::num::NonZeroUsize::MIN)
 }
 
 /// Reads the `PAREDIT_MAX_*` environment overrides.

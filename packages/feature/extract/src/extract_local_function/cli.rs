@@ -1,4 +1,4 @@
-use crate::extract_local_function::usecase::{
+use crate::extract_local_function::domain::{
     ExtractLocalFunctionPlan, ExtractLocalFunctionRequest, plan_extract_local_function,
 };
 use clap::Args;
@@ -119,7 +119,7 @@ fn print_extract_local_function_plan(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "path": plan.path.as_ref().map(ToString::to_string),
                 "enclosing_path": plan.enclosing_path.to_string(),
                 "span": {

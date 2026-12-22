@@ -135,7 +135,7 @@ pub fn shape_hash(view: &ExpressionView) -> [u8; 32] {
 
 fn hash_into(view: &ExpressionView, hasher: &mut blake3::Hasher) {
     for prefix in &view.reader_prefixes {
-        hasher.update(prefix.as_source().as_bytes());
+        hasher.update(&[*prefix as u8]);
     }
     match view.kind {
         ExpressionKind::Atom => {

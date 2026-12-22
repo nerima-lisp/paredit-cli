@@ -53,13 +53,17 @@ struct ResultBudget {
     state: AtomicUsize,
     limit: usize,
     tree_edit_operations: TreeSimilarityOperationBudget,
+    disjoint_roots: bool,
     #[cfg(test)]
     tree_similarity_calls: AtomicUsize,
 }
 
 impl ResultBudget {
-    fn new() -> Self {
-        Self::with_limits_internal(MAX_STORED_RESULTS, MAX_REPORT_TREE_EDIT_OPERATIONS)
+    fn new(candidates: &[SimilarityCandidate]) -> Self {
+        let mut budget =
+            Self::with_limits_internal(MAX_STORED_RESULTS, MAX_REPORT_TREE_EDIT_OPERATIONS);
+        budget.disjoint_roots = roots_are_disjoint(candidates);
+        budget
     }
 
     fn with_limits_internal(result_limit: usize, operation_limit: usize) -> Self {
@@ -68,6 +72,7 @@ impl ResultBudget {
             state: AtomicUsize::new(0),
             limit: result_limit,
             tree_edit_operations: TreeSimilarityOperationBudget::new(operation_limit),
+            disjoint_roots: false,
             #[cfg(test)]
             tree_similarity_calls: AtomicUsize::new(0),
         }
@@ -184,6 +189,91 @@ struct SimilarityPairCandidate<'a> {
     right: &'a SimilarityCandidate,
 }
 
+type FormRoot<'a> = (&'a Path, usize);
+type PairRoot<'a> = (FormRoot<'a>, FormRoot<'a>);
+
+fn form_root(candidate: &SimilarityCandidate) -> Option<FormRoot<'_>> {
+    let form = candidate.form();
+    Some((form.path(), form.form_path().indexes().first()?.get()))
+}
+
+fn pair_root<'a>(pair: &SimilarityPairCandidate<'a>) -> Option<PairRoot<'a>> {
+    let left = form_root(pair.left)?;
+    let right = form_root(pair.right)?;
+    Some(if left <= right {
+        (left, right)
+    } else {
+        (right, left)
+    })
+}
+
+pub(super) fn roots_are_disjoint(candidates: &[SimilarityCandidate]) -> bool {
+    let mut bounds = BTreeMap::<FormRoot<'_>, (usize, usize)>::new();
+    for candidate in candidates {
+        let Some(root) = form_root(candidate) else {
+            return false;
+        };
+        let span = candidate.form().span();
+        let start = span.start().get();
+        let end = span.end().get();
+        bounds
+            .entry(root)
+            .and_modify(|range| {
+                range.0 = range.0.min(start);
+                range.1 = range.1.max(end);
+            })
+            .or_insert((start, end));
+    }
+    let mut ranges = bounds
+        .into_iter()
+        .map(|((path, _), (start, end))| (path, start, end))
+        .collect::<Vec<_>>();
+    ranges.sort_unstable();
+    ranges
+        .windows(2)
+        .all(|pair| pair[0].0 != pair[1].0 || pair[0].2 < pair[1].1)
+}
+
+#[cfg(test)]
+pub(super) fn grouped_retention_for_test(
+    candidates: &[SimilarityCandidate],
+    indexes: &[(usize, usize)],
+    grouped: bool,
+) -> (Vec<(usize, usize, usize, usize)>, usize) {
+    let mut budget = ResultBudget::with_limit(indexes.len() + 1);
+    budget.disjoint_roots = grouped;
+    let mut retained = RetainedPairs::new();
+    for &(left, right) in indexes {
+        assert!(budget.try_reserve());
+        retained.push_maximal_reserved(
+            SimilarityPairCandidate {
+                similarity: 1.0,
+                score: 1.0,
+                left: &candidates[left],
+                right: &candidates[right],
+            },
+            &budget,
+        );
+    }
+    let count = budget.retained_count();
+    let mut spans = retained
+        .into_pairs()
+        .into_iter()
+        .map(|pair| {
+            let left = pair.left.form().span();
+            let right = pair.right.form().span();
+            (
+                left.start().get(),
+                left.end().get(),
+                right.start().get(),
+                right.end().get(),
+            )
+        })
+        .collect::<Vec<_>>();
+    spans.sort_unstable();
+    (spans, count)
+}
+
 #[derive(Clone, Copy)]
 struct RankedPairCandidate<'a>(SimilarityPairCandidate<'a>);
 
@@ -214,6 +304,7 @@ enum RetainedPairStorage<'a> {
 
 struct RetainedPairs<'a> {
     storage: RetainedPairStorage<'a>,
+    groups: Option<BTreeMap<PairRoot<'a>, RetainedPairs<'a>>>,
     min_total_span_len: Option<usize>,
     max_total_span_len: Option<usize>,
 }
@@ -222,12 +313,16 @@ impl<'a> RetainedPairs<'a> {
     const fn new() -> Self {
         Self {
             storage: RetainedPairStorage::Buffered(Vec::new()),
+            groups: None,
             min_total_span_len: None,
             max_total_span_len: None,
         }
     }
 
     fn len(&self) -> usize {
+        if let Some(groups) = &self.groups {
+            return groups.values().map(Self::len).sum();
+        }
         match &self.storage {
             RetainedPairStorage::Buffered(pairs) => pairs.len(),
             RetainedPairStorage::Ranked(pairs) => pairs.len(),
@@ -274,6 +369,21 @@ impl<'a> RetainedPairs<'a> {
     }
 
     fn push_maximal_reserved(&mut self, pair: SimilarityPairCandidate<'a>, budget: &ResultBudget) {
+        if budget.disjoint_roots {
+            let key = pair_root(&pair).expect("validated candidate roots");
+            let groups = self.groups.get_or_insert_with(BTreeMap::new);
+            let group = groups.entry(key).or_insert_with(Self::new);
+            group.push_maximal_reserved_ungrouped(pair, budget);
+            return;
+        }
+        self.push_maximal_reserved_ungrouped(pair, budget);
+    }
+
+    fn push_maximal_reserved_ungrouped(
+        &mut self,
+        pair: SimilarityPairCandidate<'a>,
+        budget: &ResultBudget,
+    ) {
         let total_span_len = pair_total_span_len(&pair);
         if self
             .max_total_span_len
@@ -321,6 +431,9 @@ impl<'a> RetainedPairs<'a> {
     }
 
     fn into_pairs(self) -> Vec<SimilarityPairCandidate<'a>> {
+        if let Some(groups) = self.groups {
+            return groups.into_values().flat_map(Self::into_pairs).collect();
+        }
         match self.storage {
             RetainedPairStorage::Buffered(pairs) => {
                 pairs.into_iter().map(|ranked| ranked.0).collect()
@@ -393,7 +506,7 @@ pub fn build_similarity_pairs_with_omissions(
 ) -> SimilarityAnalysisResult<SimilarityReport> {
     options.validate()?;
     validate_candidate_budget(candidates.len())?;
-    let result_budget = ResultBudget::new();
+    let result_budget = ResultBudget::new(&candidates);
     if options.max_comparisons().is_some() {
         return build_similarity_pairs_sequential(
             candidates,
@@ -1038,7 +1151,7 @@ pub fn pruning_execution_for_test(
     let work_items = build_work_items(&groups, SimilarityComparisonScope::All, 1);
     let worker_items =
         partition_items_for_workers(work_items, 1).expect("valid pruning test worker");
-    let budget = ResultBudget::new();
+    let budget = ResultBudget::new(candidates);
     let output = compare_work_items(
         &worker_items[0],
         threshold,
@@ -1923,7 +2036,7 @@ pub fn compare_cross_file_group_pair<'a>(
         result_limit,
         inspected_pairs,
         workspace,
-        &ResultBudget::new(),
+        &ResultBudget::with_limits_internal(MAX_STORED_RESULTS, MAX_REPORT_TREE_EDIT_OPERATIONS),
     )
 }
 
@@ -1997,7 +2110,23 @@ fn same_file_pair_count(candidates: &[SimilarityCandidate]) -> usize {
         .fold(0, usize::saturating_add)
 }
 
+#[cfg(test)]
+static CONTAINMENT_CHECKS: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(test)]
+pub(super) fn containment_checks(reset: bool) -> usize {
+    if reset {
+        CONTAINMENT_CHECKS.swap(0, AtomicOrdering::Relaxed)
+    } else {
+        CONTAINMENT_CHECKS.load(AtomicOrdering::Relaxed)
+    }
+}
+
 fn pair_strictly_contains<P: PairLike>(outer: &P, inner: &P) -> bool {
+    #[cfg(test)]
+    if outer.left_form().path() == Path::new("f2-complexity-measure.lisp") {
+        CONTAINMENT_CHECKS.fetch_add(1, AtomicOrdering::Relaxed);
+    }
     let outer_left = outer.left_form();
     let outer_right = outer.right_form();
     let inner_left = inner.left_form();

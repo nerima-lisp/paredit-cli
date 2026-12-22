@@ -89,7 +89,7 @@ CI runs the gate on Linux only. A flake check is evaluated for the host it runs 
 | Code                                                           | What it does                                                                                                |
 |----------------------------------------------------------------+-------------------------------------------------------------------------------------------------------------|
 | =packages/core/cli/src/macos_acl.rs=                           | Reads and restores POSIX ACLs so an autofix preserves file permissions. Twelve =unsafe= blocks over =libc=. |
-| the ~target_os = "macos"~ arm in =packages/core/cli/src/io.rs= | The Darwin path of the atomic file replacement used by every write.                                         |
+| the ~target_os = "macos"~ arm in =packages/core/cli/src/io/commit.rs= | The Darwin path of the atomic file replacement used by every write.                                         |
 
 Both sit on the path that rewrites a user's source files, so a regression there is expensive and CI will not catch it. Until that changes, *run =nix flake check= on a Mac before tagging a release* — locally, that command is the Darwin check, and the release checklist calls for it.
 

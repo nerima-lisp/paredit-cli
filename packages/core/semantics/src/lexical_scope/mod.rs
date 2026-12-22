@@ -10,7 +10,9 @@ mod traversal;
 mod tests;
 
 pub use capture::value_capture;
-pub use traversal::collect_unshadowed_symbol_references;
+pub use traversal::{
+    collect_unshadowed_symbol_references, collect_unshadowed_symbol_references_counted,
+};
 
 /// The name-extraction half of the binding knowledge, shared with the
 /// persistent binding table so the two cannot disagree about what a form binds.

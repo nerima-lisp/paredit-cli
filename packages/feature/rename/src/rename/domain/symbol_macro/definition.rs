@@ -321,12 +321,19 @@ mod tests {
     #[test]
     fn deep_definition_walk_uses_one_path_node_per_edge() {
         let depth = 6_000usize;
-        let input = format!(
-            "{}(define-symbol-macro target 1){}",
-            "(".repeat(depth),
-            ")".repeat(depth)
-        );
-        let tree = SyntaxTree::parse(&input).expect("deep input should parse");
+        let mut b = paredit_core_syntax::sexpr::test_support::TreeBuilder::new();
+        for _ in 0..depth {
+            b.open();
+        }
+        b.open();
+        b.atom("define-symbol-macro");
+        b.atom("target");
+        b.atom("1");
+        b.close();
+        for _ in 0..depth {
+            b.close();
+        }
+        let tree = b.finish();
         let path = Path::root_child(0);
         let view = tree.select_path(&path).expect("root form").view();
         let from = SymbolName::new("target").expect("symbol");

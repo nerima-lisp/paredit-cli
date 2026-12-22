@@ -1,6 +1,6 @@
 use super::args::PackageBoundaryReportArgs;
 use super::render::print_package_boundary_report;
-use crate::package_boundary_report::usecase::{
+use crate::package_boundary_report::domain::{
     PackageBoundaryPolicyOptions, build_package_boundary_report, evaluate_package_boundary_policy,
 };
 use paredit_core_cli::CommandResult;

@@ -7,6 +7,19 @@ use paredit_core_syntax::sexpr::reader::apply_reader_prefix_context;
 use paredit_core_syntax::sexpr::{
     ByteSpan, ExpressionKind, ExpressionView, ReaderPrefix, SymbolName,
 };
+use std::cell::Cell;
+
+thread_local! {
+    static COUNTED_VISITS: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+struct VisitCounterGuard(Option<usize>);
+
+impl Drop for VisitCounterGuard {
+    fn drop(&mut self) {
+        COUNTED_VISITS.with(|count| count.set(self.0));
+    }
+}
 
 mod binding_forms;
 mod body;
@@ -24,6 +37,19 @@ pub fn collect_unshadowed_symbol_references(
     collect_unshadowed_symbol_references_in_context(dialect, view, symbol, input, output, 0);
 }
 
+pub fn collect_unshadowed_symbol_references_counted(
+    dialect: Dialect,
+    view: &ExpressionView,
+    symbol: &SymbolName,
+    input: &str,
+    output: &mut Vec<ByteSpan>,
+) -> usize {
+    let previous = COUNTED_VISITS.with(|count| count.replace(Some(0)));
+    let _guard = VisitCounterGuard(previous);
+    collect_unshadowed_symbol_references(dialect, view, symbol, input, output);
+    COUNTED_VISITS.with(|count| count.get().unwrap_or(0))
+}
+
 pub(super) fn collect_unshadowed_symbol_references_in_context(
     dialect: Dialect,
     view: &ExpressionView,
@@ -32,6 +58,11 @@ pub(super) fn collect_unshadowed_symbol_references_in_context(
     output: &mut Vec<ByteSpan>,
     quasiquote_depth: usize,
 ) {
+    COUNTED_VISITS.with(|count| {
+        if let Some(value) = count.get() {
+            count.set(Some(value.saturating_add(1)));
+        }
+    });
     let Some(quasiquote_depth) = apply_reader_prefix_context(view, quasiquote_depth) else {
         return;
     };

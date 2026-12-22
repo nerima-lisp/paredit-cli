@@ -38,6 +38,7 @@ pub fn build_refactor_check_result(
 )
 .into());
         }
+        super::validation::validate_function_manifest_source(&manifest, file, &input)?;
         let input_hash = stable_text_hash(&input);
         let edits = file
             .edits

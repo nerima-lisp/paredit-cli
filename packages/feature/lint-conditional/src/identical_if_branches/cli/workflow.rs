@@ -5,14 +5,16 @@ use crate::identical_if_branches::cli::render::print_identical_if_branch_report;
 use crate::identical_if_branches::usecase::{
     build_identical_if_branch_report, evaluate_fail_on_identical_policy,
 };
-use paredit_core_cli::shared::read_input_dialect_and_tree;
+use paredit_core_cli::report::analyze_files_ordered;
 
 pub fn identical_if_branch_report(args: IdenticalIfBranchReportArgs) -> CommandResult {
-    let mut reports = Vec::with_capacity(args.files.len());
-    for file in &args.files {
-        let (_, dialect, tree) = read_input_dialect_and_tree(Some(file.clone()), args.dialect)?;
-        reports.push(build_identical_if_branch_report(file, dialect, &tree)?);
-    }
+    let reports: Vec<_> =
+        analyze_files_ordered(&args.files, args.dialect, |file, dialect, tree, _| {
+            build_identical_if_branch_report(file, dialect, tree)
+                .map_err(paredit_core_cli::CommandFailure::from)
+        })
+        .into_iter()
+        .collect::<Result<_, _>>()?;
 
     let policy = evaluate_fail_on_identical_policy(args.fail_on_identical, &reports);
     let passed = policy.passed;

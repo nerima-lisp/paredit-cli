@@ -2,11 +2,11 @@ use paredit_core_cli::CommandResult;
 
 use crate::system_cycle_report::cli::args::SystemCycleReportArgs;
 use crate::system_cycle_report::cli::render::print_system_cycle_report;
-use crate::system_cycle_report::usecase::{
-    SystemCyclePolicyOptions, analyze_system_cycles, build_system_dependency_edges,
-    evaluate_system_cycle_policy,
+use crate::system_cycle_report::domain::{
+    SystemCyclePolicyOptions, analyze_system_cycles, evaluate_system_cycle_policy,
 };
 use paredit_core_cli::shared::read_input_dialect_and_tree;
+use paredit_feature_package::dependency_report::domain::build_system_dependency_edges;
 
 pub fn system_cycle_report(args: SystemCycleReportArgs) -> CommandResult {
     let mut edges = Vec::new();

@@ -13,7 +13,7 @@ pub fn collect_inferred_extract_function_let(
     view: &ExpressionView,
     explicit_params: &[String],
     bound_params: &[String],
-    params: &mut Vec<String>,
+    params: &mut crate::extract_function::domain::inference::InferenceOutput,
 ) -> bool {
     let Some(binding_form) = view.children.get(1) else {
         return false;
@@ -66,7 +66,7 @@ pub fn collect_inferred_extract_function_let_star(
     view: &ExpressionView,
     explicit_params: &[String],
     bound_params: &[String],
-    params: &mut Vec<String>,
+    params: &mut crate::extract_function::domain::inference::InferenceOutput,
 ) -> bool {
     let Some(binding_form) = view.children.get(1) else {
         return false;
@@ -107,7 +107,7 @@ pub fn collect_inferred_extract_function_value_binding(
     view: &ExpressionView,
     explicit_params: &[String],
     bound_params: &[String],
-    params: &mut Vec<String>,
+    params: &mut crate::extract_function::domain::inference::InferenceOutput,
 ) -> bool {
     let Some(binding_form) = view.children.get(1) else {
         return false;
@@ -146,7 +146,7 @@ pub fn collect_inferred_extract_function_clause_form(
     view: &ExpressionView,
     explicit_params: &[String],
     bound_params: &[String],
-    params: &mut Vec<String>,
+    params: &mut crate::extract_function::domain::inference::InferenceOutput,
 ) -> bool {
     let Some(protected_form) = view.children.get(1) else {
         return false;
@@ -199,7 +199,7 @@ pub fn collect_inferred_extract_function_handler_bind(
     view: &ExpressionView,
     explicit_params: &[String],
     bound_params: &[String],
-    params: &mut Vec<String>,
+    params: &mut crate::extract_function::domain::inference::InferenceOutput,
     include_restart_options: bool,
 ) -> bool {
     let Some(binding_form) = view.children.get(1) else {
@@ -248,7 +248,7 @@ fn collect_inferred_extract_function_restart_option_values(
     spec: &ExpressionView,
     explicit_params: &[String],
     bound_params: &[String],
-    params: &mut Vec<String>,
+    params: &mut crate::extract_function::domain::inference::InferenceOutput,
 ) {
     let mut index = 2;
     while index + 1 < spec.children.len() {
@@ -269,7 +269,7 @@ pub fn collect_inferred_extract_function_iteration_binding(
     view: &ExpressionView,
     explicit_params: &[String],
     bound_params: &[String],
-    params: &mut Vec<String>,
+    params: &mut crate::extract_function::domain::inference::InferenceOutput,
 ) -> bool {
     let Some(binding_form) = view.children.get(1) else {
         return false;
@@ -322,7 +322,7 @@ pub fn collect_inferred_extract_function_slot_binding(
     view: &ExpressionView,
     explicit_params: &[String],
     bound_params: &[String],
-    params: &mut Vec<String>,
+    params: &mut crate::extract_function::domain::inference::InferenceOutput,
 ) -> bool {
     let Some(slot_specs) = view.children.get(1) else {
         return false;
@@ -360,7 +360,7 @@ fn collect_bodies(
     bodies: &[ExpressionView],
     explicit_params: &[String],
     bound_params: &[String],
-    params: &mut Vec<String>,
+    params: &mut crate::extract_function::domain::inference::InferenceOutput,
 ) {
     for body in bodies {
         super::super::collect_inferred_extract_function_params(
@@ -379,7 +379,7 @@ pub fn collect_inferred_extract_function_resource_binding(
     view: &ExpressionView,
     explicit_params: &[String],
     bound_params: &[String],
-    params: &mut Vec<String>,
+    params: &mut crate::extract_function::domain::inference::InferenceOutput,
     resource_form: CommonLispResourceBindingForm,
 ) -> bool {
     let Some(binding_spec) = view.children.get(1) else {

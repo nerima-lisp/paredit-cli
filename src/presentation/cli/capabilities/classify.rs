@@ -99,6 +99,44 @@ fn has_long(args: &[&Arg], long: &str) -> bool {
     args.iter().any(|arg| arg.get_long() == Some(long))
 }
 
+pub(super) fn auxiliary_effects(path: &[String], args: &[&Arg]) -> Vec<&'static str> {
+    let mut effects = Vec::new();
+    if [
+        "write-baseline",
+        "manifest-out",
+        "to-ring",
+        "save-baseline",
+        "undo-out",
+        "into",
+        "repair-reset",
+    ]
+    .iter()
+    .any(|flag| has_long(args, flag))
+    {
+        effects.push("artifact_write");
+    }
+    if has_long(args, "extract-to") {
+        effects.push("archive_extract");
+    }
+    if has_long(args, "cache-dir") || has_long(args, "clear-cache") {
+        effects.push("cache_mutate");
+    }
+    if path
+        .iter()
+        .map(String::as_str)
+        .eq(["refactor", "delete-checkpoint"])
+    {
+        effects.push("checkpoint_delete");
+    }
+    if has_long(args, "verify-command") || path.iter().any(|part| part == "external-diagnostics") {
+        effects.push("external_exec");
+    }
+    if path.len() == 1 && ["mcp", "serve", "lsp"].contains(&path[0].as_str()) {
+        effects.push("resident_server");
+    }
+    effects
+}
+
 /// Codes every file-reading command carries, because they come from the
 /// shared read/parse/serialize plumbing every command goes through on the
 /// way to its own logic (`paredit_core_cli::shared::read_input_and_dialect`

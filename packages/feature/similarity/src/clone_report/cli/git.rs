@@ -12,7 +12,6 @@
 
 use std::collections::HashMap;
 use std::path::{Path as FsPath, PathBuf};
-use std::process::Command;
 use std::sync::Mutex;
 
 use crate::clone_report::domain::{CloneHistoryPort, MemberHistory};
@@ -55,7 +54,7 @@ fn blame_range(path: &FsPath, start: usize, end: usize) -> MemberHistory {
         return MemberHistory::unavailable("file has no parent directory");
     };
 
-    let output = Command::new("git")
+    let output = paredit_core_workspace::workspace::vcs::git_command()
         .current_dir(directory)
         .args(["blame", "--line-porcelain", "-L"])
         .arg(format!("{start},{end}"))

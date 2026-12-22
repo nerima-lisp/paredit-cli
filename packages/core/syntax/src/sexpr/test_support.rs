@@ -1,0 +1,135 @@
+//! Explicit construction of test trees without invoking the input parser.
+
+use super::tree::{Node, NodeKind, ReaderPrefixes};
+use super::{ByteOffset, ByteSpan, Delimiter, NodeId, ReaderPrefix, SyntaxTree};
+
+const fn span(start: usize, end: usize) -> ByteSpan {
+    ByteSpan::new(ByteOffset::new(start), ByteOffset::new(end))
+}
+
+/// Builds a tree from explicit list and atom operations.
+#[derive(Debug)]
+pub struct TreeBuilder {
+    nodes: Vec<Node>,
+    stack: Vec<NodeId>,
+    source: String,
+}
+
+impl Default for TreeBuilder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TreeBuilder {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            nodes: vec![Node {
+                kind: NodeKind::Root,
+                delimiter: None,
+                reader: None,
+                parent: None,
+                children: Vec::new(),
+                span: span(0, 0),
+                open: None,
+                close: None,
+                symbol_offset: 0,
+                opaque_reader_form: false,
+            }],
+            stack: vec![NodeId::ROOT],
+            source: String::new(),
+        }
+    }
+
+    fn push_node(&mut self, kind: NodeKind, text: &str, prefix: bool) -> NodeId {
+        let parent = *self.stack.last().expect("root exists");
+        if !self.nodes[parent.get()].children.is_empty() {
+            self.source.push(' ');
+        }
+        let start = self.source.len();
+        self.source.push_str(text);
+        let id = NodeId::new(self.nodes.len());
+        self.nodes[parent.get()].children.push(id);
+        self.nodes.push(Node {
+            kind,
+            delimiter: (kind == NodeKind::List).then_some(Delimiter::Paren),
+            reader: if prefix {
+                ReaderPrefixes::boxed(vec![ReaderPrefix::Function], vec![span(start, start + 2)])
+            } else {
+                None
+            },
+            parent: Some(parent),
+            children: Vec::new(),
+            span: span(start, self.source.len()),
+            open: (kind == NodeKind::List).then_some(ByteOffset::new(start)),
+            close: None,
+            symbol_offset: if prefix { 2 } else { 0 },
+            opaque_reader_form: false,
+        });
+        id
+    }
+
+    pub fn open(&mut self) {
+        let id = self.push_node(NodeKind::List, "(", false);
+        self.stack.push(id);
+    }
+    pub fn atom(&mut self, text: &str) {
+        self.push_node(NodeKind::Atom, text, false);
+    }
+    pub fn function_atom(&mut self, text: &str) {
+        self.push_node(NodeKind::Atom, &format!("#'{text}"), true);
+    }
+    pub fn close(&mut self) {
+        assert!(self.stack.len() > 1, "no list to close");
+        let id = self.stack.pop().expect("open list");
+        let end = self.source.len();
+        self.source.push(')');
+        self.nodes[id.get()].close = Some(ByteOffset::new(end));
+        self.nodes[id.get()].span = span(self.nodes[id.get()].span.start().get(), end + 1);
+    }
+    #[must_use]
+    pub fn finish(mut self) -> SyntaxTree {
+        assert_eq!(self.stack.len(), 1, "unclosed list");
+        self.nodes[0].span = span(0, self.source.len());
+        SyntaxTree {
+            dialect: crate::dialect::Dialect::Unknown,
+            nodes: self.nodes,
+            comments: Vec::new(),
+            source: self.source,
+        }
+    }
+}
+
+/// Builds a chain of lists containing one atom.
+#[must_use]
+pub fn nested(depth: usize, leaf: &str) -> SyntaxTree {
+    let mut builder = TreeBuilder::new();
+    for _ in 0..depth {
+        builder.open();
+    }
+    builder.atom(leaf);
+    for _ in 0..depth {
+        builder.close();
+    }
+    builder.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn builder_matches_shallow_parser() {
+        let mut builder = TreeBuilder::new();
+        builder.open();
+        builder.atom("flet");
+        builder.open();
+        builder.close();
+        builder.function_atom("foo");
+        builder.close();
+        assert_eq!(
+            builder.finish(),
+            SyntaxTree::parse("(flet () #'foo)").expect("parse")
+        );
+    }
+}

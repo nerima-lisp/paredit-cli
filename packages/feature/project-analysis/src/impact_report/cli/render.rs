@@ -1,6 +1,6 @@
-use crate::call_graph_report::usecase::CallGraphEdge;
-use crate::impact_report::usecase::ImpactRiskLevel as ApplicationImpactRiskLevel;
-use crate::impact_report::usecase::{
+use crate::call_graph_report::domain::CallGraphEdge;
+use crate::impact_report::domain::ImpactRiskLevel as ApplicationImpactRiskLevel;
+use crate::impact_report::domain::{
     ImpactReportFile, ImpactReportPolicy, impact_risks, impact_status_counts,
 };
 use paredit_core_cli::CliResult;
@@ -74,7 +74,7 @@ pub fn print_impact_report(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "symbol": symbol.as_str(),
                 "riskLevel": policy.risk_level.label(),

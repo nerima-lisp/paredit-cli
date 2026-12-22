@@ -13,6 +13,7 @@
 //! layering testable without a process-wide mutation.
 
 use std::collections::BTreeMap;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use crate::editorconfig;
@@ -180,6 +181,27 @@ impl Loaded {
 /// loops. A file that parses but says something unrecognised produces
 /// diagnostics and a usable [`Settings`], not an error.
 pub fn load(options: &LoadOptions, vocabulary: Option<Vocabulary<'_>>) -> ConfigResult<Loaded> {
+    load_with_boundary(options, vocabulary, None)
+}
+
+/// Loads the usual layers while confining project and explicit files to `boundary`.
+///
+/// # Errors
+///
+/// Returns an error if a selected file cannot be read, parsed, or leaves its boundary.
+pub fn load_with_project_boundary(
+    options: &LoadOptions,
+    vocabulary: Option<Vocabulary<'_>>,
+    boundary: &paredit_core_safety::authority::RootGuard,
+) -> ConfigResult<Loaded> {
+    load_with_boundary(options, vocabulary, Some(boundary))
+}
+
+fn load_with_boundary(
+    options: &LoadOptions,
+    vocabulary: Option<Vocabulary<'_>>,
+    project_boundary: Option<&paredit_core_safety::authority::RootGuard>,
+) -> ConfigResult<Loaded> {
     let mut settings = Settings::with_defaults();
     let mut diagnostics = Vec::new();
     let mut sources = Vec::new();
@@ -188,6 +210,22 @@ pub fn load(options: &LoadOptions, vocabulary: Option<Vocabulary<'_>>) -> Config
         None
     } else {
         find_repository_root(&options.start)
+    };
+    let repository_guard = if options.explicit.is_none() {
+        repository_root
+            .as_deref()
+            .or_else(|| options.start.is_dir().then_some(options.start.as_path()))
+            .map(|root| {
+                paredit_core_safety::authority::RootGuard::new(root).map_err(|source| {
+                    ConfigError::Read {
+                        path: root.to_path_buf(),
+                        source,
+                    }
+                })
+            })
+            .transpose()?
+    } else {
+        None
     };
 
     // Below every `paredit.toml` layer: `--config`/`PAREDIT_CONFIG` already
@@ -210,9 +248,23 @@ pub fn load(options: &LoadOptions, vocabulary: Option<Vocabulary<'_>>) -> Config
 
     for (layer, path) in discover(options, repository_root.as_deref())? {
         let mut visiting = Vec::new();
+        let selected_project = if options.explicit.is_some() {
+            project_boundary
+        } else {
+            project_boundary.filter(|root| path.starts_with(root.root()))
+        };
+        let boundary = if matches!(layer, Layer::Repository | Layer::Directory) {
+            selected_project.or(repository_guard.as_ref())
+        } else if options.explicit.is_some() {
+            selected_project
+        } else {
+            None
+        };
         apply_file(
             &path,
             layer,
+            boundary,
+            selected_project.is_some() && boundary.is_some(),
             None,
             0,
             &mut visiting,
@@ -234,6 +286,41 @@ pub fn load(options: &LoadOptions, vocabulary: Option<Vocabulary<'_>>) -> Config
         diagnostics,
         sources,
         repository_root,
+    })
+}
+
+/// Loads a selected project file and its inherited files within `boundary`.
+///
+/// # Errors
+///
+/// Returns an error if a file cannot be read, parsed, or leaves the boundary.
+pub fn load_guarded_file(
+    path: &Path,
+    boundary: &paredit_core_safety::authority::RootGuard,
+    vocabulary: Option<Vocabulary<'_>>,
+) -> ConfigResult<Loaded> {
+    let mut settings = Settings::with_defaults();
+    let mut diagnostics = Vec::new();
+    let mut sources = Vec::new();
+    apply_file(
+        path,
+        Layer::Repository,
+        Some(boundary),
+        true,
+        None,
+        0,
+        &mut Vec::new(),
+        &mut settings,
+        &mut diagnostics,
+        &mut sources,
+        vocabulary,
+    )?;
+    diagnostics.extend(check_conflicts(&settings));
+    Ok(Loaded {
+        settings,
+        diagnostics,
+        sources,
+        repository_root: Some(boundary.root().to_path_buf()),
     })
 }
 
@@ -345,6 +432,8 @@ fn canonical(path: &Path) -> PathBuf {
 fn apply_file(
     path: &Path,
     layer: Layer,
+    boundary: Option<&paredit_core_safety::authority::RootGuard>,
+    guarded: bool,
     extended_by: Option<&Path>,
     depth: usize,
     visiting: &mut Vec<PathBuf>,
@@ -360,6 +449,14 @@ fn apply_file(
     }
 
     let identity = canonical(path);
+    if let Some(root) = boundary.map(paredit_core_safety::authority::RootGuard::root) {
+        if !identity.starts_with(root) {
+            return Err(ConfigError::OutsideRepository {
+                path: path.to_path_buf(),
+                root: root.to_path_buf(),
+            });
+        }
+    }
     if visiting.contains(&identity) {
         let mut chain = visiting.clone();
         chain.push(identity);
@@ -367,11 +464,18 @@ fn apply_file(
     }
     visiting.push(identity);
 
-    let document = read_document(path)?;
+    let document = read_document(path, boundary)?;
 
     // `extends` is applied first and beneath: a file always wins over what it
     // inherits, which is the only reading of "extends" anyone expects.
     for target in extends_targets(path, &document, diagnostics) {
+        if guarded {
+            let root = boundary.expect("guarded load has a boundary");
+            root.open(&target).map_err(|source| ConfigError::Read {
+                path: target.clone(),
+                source,
+            })?;
+        }
         if !target.is_file() {
             return Err(ConfigError::ExtendsMissing {
                 path: path.to_path_buf(),
@@ -381,6 +485,8 @@ fn apply_file(
         apply_file(
             &target,
             layer,
+            boundary,
+            guarded,
             Some(path),
             depth + 1,
             visiting,
@@ -399,6 +505,11 @@ fn apply_file(
         if entry.key == "extends" {
             continue;
         }
+        if let Some(root) = boundary.map(paredit_core_safety::authority::RootGuard::root) {
+            if schema::PATH_KEYS.contains(&entry.key.as_str()) {
+                validate_repository_value(root, path, &entry.value)?;
+            }
+        }
         entry_count += 1;
         diagnostics.extend(settings.apply(
             &entry.key,
@@ -416,6 +527,64 @@ fn apply_file(
     });
     visiting.pop();
     Ok(())
+}
+
+fn validate_repository_value(root: &Path, source: &Path, value: &Value) -> ConfigResult<()> {
+    match value {
+        Value::String(text) => validate_repository_path(root, source, text),
+        Value::Array(items) => {
+            for item in items {
+                validate_repository_value(root, source, item)?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+fn validate_repository_path(root: &Path, source: &Path, text: &str) -> ConfigResult<()> {
+    use std::path::Component;
+
+    let requested = Path::new(text);
+    let reject = || ConfigError::OutsideRepository {
+        path: requested.to_path_buf(),
+        root: root.to_path_buf(),
+    };
+    let mut current = if requested.is_absolute() {
+        PathBuf::new()
+    } else {
+        std::fs::canonicalize(source.parent().unwrap_or(root)).map_err(|_| reject())?
+    };
+    for component in requested.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if (!requested.is_absolute() && current == root) || !current.pop() {
+                    return Err(reject());
+                }
+            }
+            Component::Normal(part) => {
+                current.push(part);
+                match std::fs::symlink_metadata(&current) {
+                    Ok(_) => current = std::fs::canonicalize(&current).map_err(|_| reject())?,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(_) => return Err(reject()),
+                }
+                if !requested.is_absolute() && !current.starts_with(root) {
+                    return Err(reject());
+                }
+            }
+            Component::RootDir | Component::Prefix(_) if requested.is_absolute() => {
+                current.push(component.as_os_str());
+            }
+            Component::RootDir | Component::Prefix(_) => return Err(reject()),
+        }
+    }
+    if current.starts_with(root) {
+        Ok(())
+    } else {
+        Err(reject())
+    }
 }
 
 /// The files one document's `extends` names, resolved against its directory.
@@ -465,8 +634,19 @@ fn extends_targets(
     targets
 }
 
-fn read_document(path: &Path) -> ConfigResult<toml::Document> {
-    let metadata = std::fs::metadata(path).map_err(|source| ConfigError::Read {
+fn read_document(
+    path: &Path,
+    boundary: Option<&paredit_core_safety::authority::RootGuard>,
+) -> ConfigResult<toml::Document> {
+    let file = match boundary {
+        Some(guard) => guard.open(path),
+        None => std::fs::File::open(path),
+    }
+    .map_err(|source| ConfigError::Read {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let metadata = file.metadata().map_err(|source| ConfigError::Read {
         path: path.to_path_buf(),
         source,
     })?;
@@ -477,10 +657,19 @@ fn read_document(path: &Path) -> ConfigResult<toml::Document> {
         });
     }
 
-    let bytes = std::fs::read(path).map_err(|source| ConfigError::Read {
-        path: path.to_path_buf(),
-        source,
-    })?;
+    let mut bytes = Vec::new();
+    file.take(MAX_CONFIG_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|source| ConfigError::Read {
+            path: path.to_path_buf(),
+            source,
+        })?;
+    if bytes.len() as u64 > MAX_CONFIG_BYTES {
+        return Err(ConfigError::TooLarge {
+            path: path.to_path_buf(),
+            limit: MAX_CONFIG_BYTES,
+        });
+    }
     let text = String::from_utf8(bytes).map_err(|_| ConfigError::NotUtf8 {
         path: path.to_path_buf(),
     })?;
@@ -678,6 +867,84 @@ mod tests {
             start,
             ..LoadOptions::default()
         }
+    }
+
+    #[test]
+    fn guarded_file_tracks_inherited_sources_and_refuses_escape() {
+        let scratch = Scratch::new("guarded-file");
+        let root = scratch.dir("repo");
+        scratch.write("repo/base.toml", "[format]\nindent = 7\n");
+        let config = scratch.write("repo/paredit.toml", "extends = 'base.toml'\n");
+        let guard = paredit_core_safety::authority::RootGuard::new(&root).expect("guard");
+        let loaded = load_guarded_file(&config, &guard, None).expect("load inside root");
+        assert_eq!(loaded.sources.len(), 2);
+        assert_eq!(loaded.settings.integer("format.indent"), Some(7));
+
+        let outside = scratch.write("outside.toml", "[format]\nindent = 8\n");
+        for target in ["../outside.toml".to_owned(), outside.display().to_string()] {
+            fs::write(&config, format!("extends = '{target}'\n")).expect("write config");
+            assert!(load_guarded_file(&config, &guard, None).is_err());
+        }
+    }
+
+    #[test]
+    fn repository_extends_cannot_escape_the_repository() {
+        let scratch = Scratch::new("outside-extends");
+        scratch.dir("repo/.git");
+        scratch.write("outside.toml", "[format]\nindent = 7\n");
+        scratch.write("repo/paredit.toml", "extends = '../outside.toml'\n");
+        let error = load(&options(scratch.0.join("repo")), None).unwrap_err();
+        assert!(matches!(error, ConfigError::OutsideRepository { .. }));
+    }
+
+    #[test]
+    fn repository_setting_path_cannot_escape_the_repository() {
+        let scratch = Scratch::new("outside-setting");
+        scratch.dir("repo/.git");
+        scratch.write("repo/paredit.toml", "[cache]\ndir = '../escape'\n");
+        let error = load(&options(scratch.0.join("repo")), None).unwrap_err();
+        assert!(matches!(error, ConfigError::OutsideRepository { .. }));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn repository_setting_path_cannot_follow_a_link_outside() {
+        let scratch = Scratch::new("outside-setting-link");
+        scratch.dir("repo/.git");
+        let outside = scratch.dir("outside");
+        std::os::unix::fs::symlink(outside, scratch.0.join("repo/cache-link")).unwrap();
+        scratch.write("repo/paredit.toml", "[cache]\ndir = 'cache-link'\n");
+        let error = load(&options(scratch.0.join("repo")), None).unwrap_err();
+        assert!(matches!(error, ConfigError::OutsideRepository { .. }));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn repository_setting_allows_uncreated_path_through_root_alias() {
+        let scratch = Scratch::new("inside-alias-setting");
+        let root = scratch.dir("repo");
+        scratch.dir("repo/.git");
+        let alias = scratch.0.join("alias");
+        std::os::unix::fs::symlink(&root, &alias).unwrap();
+        let path = alias.join("future/cache");
+        scratch.write(
+            "repo/paredit.toml",
+            &format!("[cache]\ndir = {:?}\n", path.to_string_lossy()),
+        );
+        assert!(load(&options(root), None).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn repository_extends_cannot_follow_a_symlink_outside() {
+        let scratch = Scratch::new("outside-extends-link");
+        scratch.dir("repo/.git");
+        let outside = scratch.write("outside.toml", "[format]\nindent = 7\n");
+        std::os::unix::fs::symlink(outside, scratch.0.join("repo/link.toml"))
+            .expect("create symlink");
+        scratch.write("repo/paredit.toml", "extends = 'link.toml'\n");
+        let error = load(&options(scratch.0.join("repo")), None).unwrap_err();
+        assert!(matches!(error, ConfigError::OutsideRepository { .. }));
     }
 
     #[test]

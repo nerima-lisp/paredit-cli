@@ -118,57 +118,9 @@ pub(crate) fn subtree_any(
 // ---------------------------------------------------------------------------
 // Evaluation context and position
 // ---------------------------------------------------------------------------
+use paredit_core_lint_engine::view_eval::QuoteState;
 
-/// How much of the surrounding reader syntax says "this is data".
-///
-/// Two independent counters, because `'` and `` ` `` are not the same thing. A
-/// comma inside `'(…)` is a comma character in a literal list, so `hard` never
-/// clears; a comma inside `` `(…) `` escapes back to code, so `quasi` counts up
-/// and down. A single `i32` depth counter cannot express that and has shipped
-/// elsewhere in this workspace as a false-positive source.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct QuoteState {
-    hard: bool,
-    quasi: u32,
-}
-
-impl QuoteState {
-    const EVALUATED: Self = Self {
-        hard: false,
-        quasi: 0,
-    };
-
-    const fn is_data(self) -> bool {
-        self.hard || self.quasi > 0
-    }
-
-    fn after_prefixes(mut self, view: &ExpressionView) -> Self {
-        for prefix in &view.reader_prefixes {
-            match prefix {
-                ReaderPrefix::Quote => self.hard = true,
-                ReaderPrefix::Quasiquote => self.quasi += 1,
-                ReaderPrefix::Unquote | ReaderPrefix::UnquoteSplicing => {
-                    self.quasi = self.quasi.saturating_sub(1);
-                }
-                _ => {}
-            }
-        }
-        self
-    }
-
-    const fn quoted(mut self) -> Self {
-        self.hard = true;
-        self
-    }
-}
-
-fn is_quote_form(view: &ExpressionView) -> bool {
-    list_head(view) == Some("quote")
-}
-
-const fn span_contains(outer: ByteSpan, inner: ByteSpan) -> bool {
-    outer.start().get() <= inner.start().get() && inner.end().get() <= outer.end().get()
-}
+use paredit_core_lint_engine::view_eval::span_contains;
 
 /// Where a node sits: whether it is data, and what its parent is.
 ///
@@ -218,7 +170,6 @@ pub(crate) fn ancestry_at<'a>(root: &'a ExpressionView, target: ByteSpan) -> Anc
     let mut index_in_parent = 0usize;
 
     loop {
-        let quoting = is_quote_form(view);
         // A span naming no node is judged by the innermost node containing it,
         // which is the honest answer for a span a caller synthesized.
         let Some((index, child)) = view
@@ -233,10 +184,9 @@ pub(crate) fn ancestry_at<'a>(root: &'a ExpressionView, target: ByteSpan) -> Anc
                 index_in_parent,
             };
         };
-        state = state.after_prefixes(child);
-        if quoting {
-            state = state.quoted();
-        }
+        state = state
+            .for_exact_child(view, child, list_head(view))
+            .after_prefixes(child);
         // The root view is a synthetic container for the file's top-level
         // forms, not a form itself, so a top-level node reports no parent.
         parent = (view.kind == ExpressionKind::List).then_some(view);

@@ -23,7 +23,7 @@ use paredit_core_syntax::emacs_lisp::{
     EmacsLispLocalCallableForm, EmacsLispOperator, emacs_lisp_file_header,
 };
 use paredit_core_syntax::sexpr::reader::atom_symbol_span;
-use paredit_core_syntax::sexpr::{Delimiter, ExpressionKind, ExpressionView, SyntaxTree};
+use paredit_core_syntax::sexpr::{Delimiter, ExpressionKind, ExpressionView};
 
 use super::super::model::{BindingKind, OpacityCause, OpacityCauseKind, ScopeId};
 use super::builder::{Walk, head_text};
@@ -53,7 +53,7 @@ pub(super) struct EmacsLispDynamicScope {
 impl EmacsLispDynamicScope {
     /// Scans a file, or produces an inert index for a dialect this does not
     /// apply to.
-    pub(super) fn of(dialect: Dialect, tree: &SyntaxTree, input: &str) -> Self {
+    pub(super) fn of(dialect: Dialect, document: &ExpressionView, input: &str) -> Self {
         if dialect != Dialect::EmacsLisp {
             return Self::default();
         }
@@ -63,7 +63,7 @@ impl EmacsLispDynamicScope {
             declared: HashSet::new(),
             applies: true,
         };
-        scope.visit(&tree.root_view());
+        scope.visit(document);
         scope
     }
 

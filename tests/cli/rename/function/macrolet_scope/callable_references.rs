@@ -1,8 +1,8 @@
 use super::*;
 
 #[test]
-fn cli_writes_package_qualified_function_references_inside_macrolet_body_and_expander() {
-    assert_write_case(WriteCase {
+fn cli_refuses_package_qualified_function_references_inside_macrolet_body_and_expander() {
+    assert_refused_write_case(WriteCase {
         fixture_name: "rename-function-qualified-callable-references-macrolet",
         dialect: None,
         from: "helper",
@@ -33,8 +33,8 @@ fn cli_writes_package_qualified_function_references_inside_macrolet_body_and_exp
 }
 
 #[test]
-fn cli_writes_package_qualified_function_references_inside_compiler_macrolet_body_and_expander() {
-    assert_write_case(WriteCase {
+fn cli_refuses_package_qualified_function_references_inside_compiler_macrolet_body_and_expander() {
+    assert_refused_write_case(WriteCase {
         fixture_name: "rename-function-qualified-callable-references-compiler-macrolet",
         dialect: None,
         from: "helper",

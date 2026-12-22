@@ -163,6 +163,7 @@ mod tests {
     fn outcome(stdout: &str, stderr: &str, exit_code: Option<i32>) -> VerificationOutcome {
         VerificationOutcome {
             command: "sbcl".to_owned(),
+            output_limit_exceeded: false,
             exit_code,
             timed_out: false,
             duration_ms: 1,

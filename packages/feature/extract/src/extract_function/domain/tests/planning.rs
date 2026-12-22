@@ -55,6 +55,43 @@ fn plans_extract_function_with_inferred_params() {
 }
 
 #[test]
+fn scheme_extraction_does_not_pass_internally_bound_standard_procedure() {
+    let plan = plan_at_dialect(
+        Dialect::Scheme,
+        "(let ((+ f)) (+ x 1))",
+        &[0],
+        "helper",
+        &[],
+        true,
+    );
+    assert_eq!(plan.params, ["f", "x"]);
+}
+
+#[test]
+fn scheme_call_heads_are_parameters_only_when_lexically_bound() {
+    for dialect in [Dialect::Scheme, Dialect::Racket] {
+        let plan = plan_at_dialect(
+            dialect,
+            "(define (g f x) (f x 42))",
+            &[0, 2],
+            "helper",
+            &[],
+            true,
+        );
+        assert_eq!(plan.params, ["f", "x"]);
+        let plan = plan_at_dialect(
+            dialect,
+            "(define (g x) (if x 1 2))",
+            &[0, 2],
+            "helper",
+            &[],
+            true,
+        );
+        assert_eq!(plan.params, ["x"]);
+    }
+}
+
+#[test]
 fn extract_function_preserves_dialect_reader_collisions() {
     let cases = [(
         Dialect::Janet,

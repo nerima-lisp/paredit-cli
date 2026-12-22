@@ -1,7 +1,7 @@
 use crate::error::RenameResult;
 
 use paredit_core_syntax::common_lisp::common_lisp_symbol_reference_eq;
-use paredit_core_syntax::definition::definition_shape;
+use paredit_core_syntax::definition::{DefinitionCategory, definition_shape};
 use paredit_core_syntax::dialect::Dialect;
 use paredit_core_syntax::sexpr::{SymbolName, SyntaxTree};
 
@@ -12,6 +12,16 @@ pub mod target;
 mod traversal;
 
 pub use traversal::collect_function_call_head_renames;
+
+pub(super) const fn is_callable_category(category: DefinitionCategory) -> bool {
+    matches!(
+        category,
+        DefinitionCategory::Function
+            | DefinitionCategory::Macro
+            | DefinitionCategory::GenericFunction
+            | DefinitionCategory::Method
+    )
+}
 
 pub fn collect_callable_definition_renames(
     tree: &SyntaxTree,
@@ -30,10 +40,15 @@ pub fn collect_callable_definition_renames(
         let Some(shape) = definition_shape(dialect, &view, head) else {
             continue;
         };
+        if dialect == Dialect::CommonLisp && !is_callable_category(shape.category) {
+            continue;
+        }
         let Some(name_target) = shape.name_target(&view, &form_path) else {
             continue;
         };
-        if !common_lisp_symbol_reference_eq(name_target.text, from.as_str()) {
+        if (dialect == Dialect::CommonLisp && name_target.text.starts_with("#:"))
+            || !common_lisp_symbol_reference_eq(name_target.text, from.as_str())
+        {
             continue;
         }
         renames.push(RenameFunctionOccurrence {

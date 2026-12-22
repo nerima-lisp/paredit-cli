@@ -2,7 +2,7 @@ use paredit_core_cli::CommandResult;
 
 use crate::system_conflict_report::cli::args::SystemConflictReportArgs;
 use crate::system_conflict_report::cli::render::print_system_conflict_report;
-use crate::system_conflict_report::usecase::{
+use crate::system_conflict_report::domain::{
     SystemConflictPolicyOptions, analyze_system_conflicts, collect_declared_systems,
     evaluate_system_conflict_policy,
 };

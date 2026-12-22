@@ -7,7 +7,7 @@ use paredit_core_syntax::sexpr::{ExpressionKind, ExpressionView};
 
 use crate::error::{ExtractionResult, ExtractionScopeError};
 
-pub(super) fn reject_free_variable_mutation(view: &ExpressionView) -> ExtractionResult<()> {
+pub(crate) fn reject_free_variable_mutation(view: &ExpressionView) -> ExtractionResult<()> {
     inspect(view, &[], 0)
 }
 

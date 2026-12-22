@@ -9,10 +9,8 @@ use crate::api_diff_report::usecase::{
 };
 
 pub fn api_diff_report(args: ApiDiffReportArgs) -> CommandResult {
-    let document = std::fs::read_to_string(&args.baseline).map_err(CliError::io(format!(
-        "read baseline {}",
-        args.baseline.display()
-    )))?;
+    let document =
+        paredit_core_cli::shared::read_text_file_with_limit(&args.baseline, u64::MAX - 1)?;
     let document: serde_json::Value =
         serde_json::from_str(&document).map_err(|source| CliError::Json {
             context: format!("parse baseline {}", args.baseline.display()),

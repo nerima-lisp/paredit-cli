@@ -3,7 +3,7 @@ use std::path::Path as FsPath;
 
 use paredit_core_cli::CliResult;
 
-use paredit_feature_form_transform::split_file::usecase::{
+use paredit_feature_form_transform::split_file::domain::{
     SplitFileDestination, SplitFileRequest, plan_split_file,
 };
 
@@ -49,17 +49,34 @@ pub fn split_file(args: SplitFileArgs) -> CliResult<()> {
     })?;
 
     if plan.written {
+        paredit_core_cli::runtime::check_effect(
+            paredit_core_safety::authority::CommandEffect::SourceWrite,
+        )?;
         if let Some(parent) = args
             .to_file
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
         {
-            fs::create_dir_all(parent).map_err(|source| {
-                crate::error::DefinitionMovementError::CreateDirectory {
-                    path: parent.display().to_string(),
-                    source,
-                }
-            })?;
+            let created: CliResult<()> = match &paredit_core_safety::authority::current().root_guard
+            {
+                Some(root) => root.create_directory_all(parent).map_err(|source| {
+                    paredit_core_cli::error::FeatureRefusal::message(
+                        paredit_core_cli::diagnosis::ErrorCode::RefusalWriteTarget,
+                        format!("refusal.write-target: {source}"),
+                    )
+                    .into()
+                }),
+                None => fs::create_dir_all(parent).map_err(|source| {
+                    {
+                        crate::error::DefinitionMovementError::CreateDirectory {
+                            path: parent.display().to_string(),
+                            source,
+                        }
+                    }
+                    .into()
+                }),
+            };
+            created?;
         }
         write_files_with_rollback([
             (

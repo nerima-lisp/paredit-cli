@@ -41,7 +41,7 @@ pub fn print_steps(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "report": "refactor step",
                 "step_count": steps.len(),

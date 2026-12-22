@@ -32,7 +32,7 @@ pub fn print_move_definition_plan(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "from_file": plan.from_file,
                 "to_file": plan.to_file,

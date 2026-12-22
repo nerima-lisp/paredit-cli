@@ -137,6 +137,6 @@ pub(super) fn print_semantic_coverage_report(
         "dialect_policies": dialect_policies,
     });
 
-    println!("{}", serde_json::to_string_pretty(&payload)?);
+    println!("{}", paredit_core_cli::runtime::report_json(&payload)?);
     Ok(())
 }

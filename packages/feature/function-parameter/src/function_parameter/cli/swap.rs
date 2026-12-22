@@ -1,6 +1,6 @@
 use paredit_core_cli::CliResult;
 
-use crate::function_parameter::usecase::{
+use crate::function_parameter::domain::{
     SwapFunctionParametersRequest, plan_swap_function_parameters,
 };
 use paredit_core_cli::shared::read_input_and_dialect;

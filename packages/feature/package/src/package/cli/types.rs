@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use crate::package::usecase::{self as package_usecase, PackageRenameOccurrence};
+use crate::package::domain::{self as package_usecase, PackageRenameOccurrence};
 use crate::package_report::usecase::PackageReport as ApplicationPackageReport;
 use paredit_core_cli::args::{DialectArg, OutputFormat};
 use paredit_core_syntax::dialect::Dialect;

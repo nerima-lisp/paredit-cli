@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use clap::{Args, ValueEnum};
 use paredit_core_syntax::definition::DefinitionCategory;
 use paredit_core_syntax::sexpr::Path;
-use paredit_feature_form_transform::sort_definitions::usecase::SortDefinitionsStrategy;
+use paredit_feature_form_transform::sort_definitions::domain::SortDefinitionsStrategy;
 
 use paredit_core_cli::args::{DialectArg, MoveInsert, OutputFormat};
 

@@ -2,7 +2,7 @@ use paredit_core_cli::CliResult;
 use paredit_core_cli::safe_text;
 use serde_json::json;
 
-use crate::leftover_step_call::usecase::{LeftoverStepCallPolicy, LeftoverStepCallSummary};
+use crate::leftover_step_call::domain::{LeftoverStepCallPolicy, LeftoverStepCallSummary};
 use paredit_core_cli::args::OutputFormat;
 
 pub fn print_leftover_step_call_report(
@@ -28,7 +28,7 @@ pub fn print_leftover_step_call_report(
         OutputFormat::Json => {
             println!(
                 "{}",
-                serde_json::to_string_pretty(&json!({
+                paredit_core_cli::runtime::report_json(&json!({
                     "schema_version": 1,
                     "scanned_form_count": summary.scanned_form_count,
                     "violation_count": summary.violations.len(),

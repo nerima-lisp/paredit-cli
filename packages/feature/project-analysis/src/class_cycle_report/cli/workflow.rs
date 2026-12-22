@@ -2,7 +2,7 @@ use paredit_core_cli::CommandResult;
 
 use crate::class_cycle_report::cli::args::ClassCycleReportArgs;
 use crate::class_cycle_report::cli::render::print_class_cycle_report;
-use crate::class_cycle_report::usecase::{
+use crate::class_cycle_report::domain::{
     ClassCyclePolicyOptions, analyze_class_cycles, collect_class_inheritance_edges,
     evaluate_class_cycle_policy,
 };

@@ -3,8 +3,35 @@ use paredit_core_syntax::definition::DefinitionCategory;
 use paredit_core_syntax::dialect::Dialect;
 use paredit_core_syntax::sexpr::ByteOffset;
 use paredit_core_syntax::sexpr::ByteSpan;
-use paredit_core_syntax::sexpr::SyntaxTree;
 use std::path::PathBuf;
+
+#[test]
+fn rejects_source_changed_after_parsing() {
+    let mut file = file_with_text(
+        PathBuf::from("changed.lisp"),
+        "(defun f () nil)",
+        Vec::new(),
+    );
+    file.text = "(defun g () nil)".to_owned();
+    assert!(matches!(
+        super::super::candidates::collect_unused_definition_candidates(&[file]),
+        Err(RemoveUnusedError::SnapshotMismatch { .. })
+    ));
+}
+
+#[test]
+fn rejects_parse_error_from_another_source() {
+    let mut file = file_with_text(
+        PathBuf::from("changed.lisp"),
+        "(defun f () nil)",
+        Vec::new(),
+    );
+    file.parsed = paredit_core_syntax::sexpr::ParsedSnapshot::parse("(broken", file.dialect);
+    assert!(matches!(
+        super::super::candidates::collect_unused_definition_candidates(&[file]),
+        Err(RemoveUnusedError::SnapshotMismatch { .. })
+    ));
+}
 
 #[test]
 fn rejects_unparseable_input_files_instead_of_panicking() {
@@ -14,8 +41,11 @@ fn rejects_unparseable_input_files_instead_of_panicking() {
             dialect: Dialect::CommonLisp,
             package: Some("app".to_owned()),
             definitions: Vec::new(),
-            atoms: Vec::new(),
             text: "(defun broken ()".to_owned(),
+            parsed: paredit_core_syntax::sexpr::ParsedSnapshot::parse(
+                "(defun broken ()",
+                Dialect::CommonLisp,
+            ),
         }],
         package_definitions: Vec::new(),
         include_protected: false,
@@ -39,16 +69,19 @@ fn rejects_unknown_dialect_before_parsing_any_file() {
                 dialect: Dialect::CommonLisp,
                 package: Some("app".to_owned()),
                 definitions: Vec::new(),
-                atoms: Vec::new(),
                 text: "(defun broken ()".to_owned(),
+                parsed: paredit_core_syntax::sexpr::ParsedSnapshot::parse(
+                    "(defun broken ()",
+                    Dialect::CommonLisp,
+                ),
             },
             RemoveUnusedDefinitionInputFile {
                 path: PathBuf::from("unknown.lisp"),
                 dialect: Dialect::Unknown,
                 package: None,
                 definitions: Vec::new(),
-                atoms: Vec::new(),
                 text: "()".to_owned(),
+                parsed: paredit_core_syntax::sexpr::ParsedSnapshot::parse("()", Dialect::Unknown),
             },
         ],
         package_definitions: Vec::new(),
@@ -82,10 +115,8 @@ fn rejects_invalid_definition_symbols_instead_of_panicking() {
                 body_form_count: Some(1),
                 package: Some("app".to_owned()),
             }],
-            atoms: SyntaxTree::parse_with_dialect(text, Dialect::CommonLisp)
-                .expect("fixture must parse")
-                .atom_occurrences(),
             text: text.to_owned(),
+            parsed: paredit_core_syntax::sexpr::ParsedSnapshot::parse(text, Dialect::CommonLisp),
         }],
         package_definitions: Vec::new(),
         include_protected: false,

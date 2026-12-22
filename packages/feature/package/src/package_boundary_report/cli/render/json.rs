@@ -8,7 +8,7 @@ pub fn print_package_boundary_report(
 ) -> CliResult<()> {
     println!(
         "{}",
-        serde_json::to_string_pretty(&json!({
+        paredit_core_cli::runtime::report_json(&json!({
             "schema_version": 1,
             "file_count": reports.len(),
             "qualified_symbol_count": policy.qualified_symbol_count,

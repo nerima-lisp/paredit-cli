@@ -117,6 +117,12 @@ pub(in crate::presentation::cli) struct LintReportArgs {
     /// exit. Ignores --output; the payload is the document.
     #[arg(long)]
     pub(in crate::presentation::cli::lint_report) docs: bool,
+    /// Omit rules with no findings from the rule counts.
+    #[arg(long)]
+    pub(in crate::presentation::cli::lint_report) active_rules_only: bool,
+    /// Limit the number of displayed findings.
+    #[arg(long)]
+    pub(in crate::presentation::cli::lint_report) max_findings: Option<usize>,
     /// Render findings in an interchange format instead of --output's
     /// (sarif, github, junit, code-climate, csv, tsv, html, markdown).
     #[arg(long, value_enum, value_name = "FORMAT", conflicts_with_all = [
@@ -388,6 +394,8 @@ impl LintReportArgs {
             list_presets: false,
             list_tags: false,
             docs: false,
+            active_rules_only: false,
+            max_findings: None,
             emit: None,
             sarif: false,
             github: false,

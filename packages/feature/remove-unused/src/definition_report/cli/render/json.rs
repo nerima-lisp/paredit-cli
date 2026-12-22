@@ -8,7 +8,7 @@ pub fn print_definition_report(
 ) -> CliResult<()> {
     println!(
         "{}",
-        serde_json::to_string_pretty(&json!({
+        paredit_core_cli::runtime::report_json(&json!({
             "schema_version": 1,
             "file_count": reports.len(),
             "definition_count": summary.definition_count,
@@ -58,7 +58,7 @@ pub fn print_unused_definition_report(
 ) -> CliResult<()> {
     println!(
         "{}",
-        serde_json::to_string_pretty(&json!({
+        paredit_core_cli::runtime::report_json(&json!({
             "schema_version": 1,
             "file_count": reports.len(),
             "definition_count": policy.definition_count,

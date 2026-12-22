@@ -4,7 +4,7 @@ use serde_json::json;
 use paredit_core_cli::args::OutputFormat;
 use paredit_core_cli::safe_text;
 
-use crate::generate_accessors::usecase::AccessorsOutcome;
+use crate::generate_accessors::domain::AccessorsOutcome;
 
 pub fn print_accessors_plan(
     outcome: &AccessorsOutcome,
@@ -36,7 +36,7 @@ pub fn print_accessors_plan(
         },
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&match outcome {
+            paredit_core_cli::runtime::report_json(&match outcome {
                 AccessorsOutcome::Ready {
                     class_name,
                     edits,

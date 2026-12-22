@@ -46,6 +46,7 @@
 //! more of the format (nested sections, escaping rules, full brace-glob
 //! matching) than this reduced pass ever uses.
 
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use crate::toml::Value;
@@ -119,10 +120,32 @@ fn files_shallowest_first(
     start: &Path,
 ) -> Vec<(PathBuf, Document)> {
     let mut deepest_first = Vec::new();
+    let guard =
+        repository_root.and_then(|root| paredit_core_safety::authority::RootGuard::new(root).ok());
+    if repository_root.is_some() && guard.is_none() {
+        return deepest_first;
+    }
     let mut current = Some(start);
     while let Some(directory) = current {
         let candidate = directory.join(FILE_NAME);
-        if let Ok(text) = std::fs::read_to_string(&candidate) {
+        let file = match &guard {
+            Some(guard) => guard.open(&candidate),
+            None => std::fs::File::open(&candidate),
+        };
+        let text = file.and_then(|file| {
+            let mut bytes = Vec::new();
+            file.take(crate::load::MAX_CONFIG_BYTES + 1)
+                .read_to_end(&mut bytes)?;
+            if bytes.len() as u64 > crate::load::MAX_CONFIG_BYTES {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "editorconfig exceeds limit",
+                ));
+            }
+            String::from_utf8(bytes)
+                .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
+        });
+        if let Ok(text) = text {
             let document = parse(&text);
             let stop = document.root;
             deepest_first.push((candidate, document));
@@ -271,6 +294,16 @@ mod tests {
         let scratch = Scratch::new("none");
         let start = scratch.dir("work");
         assert!(discover(None, &start).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn repository_editorconfig_cannot_follow_a_link_outside() {
+        let scratch = Scratch::new("outside-link");
+        let root = scratch.dir("repo");
+        let outside = scratch.write("outside", "root = true\n[*]\nindent_size = 7\n");
+        std::os::unix::fs::symlink(outside, root.join(".editorconfig")).unwrap();
+        assert!(discover(Some(&root), &root).is_empty());
     }
 
     #[test]

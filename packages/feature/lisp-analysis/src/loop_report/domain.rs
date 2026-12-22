@@ -34,7 +34,7 @@ use paredit_core_syntax::sexpr::{ByteSpan, ExpressionView, SyntaxTree};
 use paredit_core_syntax::view_query::list_head;
 use serde_json::{Value, json};
 
-use paredit_core_cli::report::{FileFindings, Finding};
+use paredit_core_syntax::report_types::{FileFindings, Finding};
 
 /// What kind of `loop` this is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

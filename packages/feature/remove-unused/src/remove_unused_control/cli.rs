@@ -1,4 +1,4 @@
-use crate::remove_unused_control::usecase::{
+use crate::remove_unused_control::domain::{
     RemoveUnusedControlPlan, RemoveUnusedControlRequest, plan_remove_unused_block,
     plan_remove_unused_tag,
 };
@@ -79,7 +79,7 @@ fn run(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(
+            paredit_core_cli::runtime::report_json(
                 &json!({ "dialect": plan.dialect.label(), "path": plan.path.to_string(), "form_span": { "start": plan.form_span.start().get(), "end": plan.form_span.end().get() }, "reference_count": plan.reference_count, "changed": plan.changed, "written": written, "rewritten": plan.rewritten })
             )?
         ),

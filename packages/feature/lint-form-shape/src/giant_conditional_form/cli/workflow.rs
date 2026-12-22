@@ -2,11 +2,12 @@ use paredit_core_cli::CommandResult;
 
 use crate::giant_conditional_form::cli::args::GiantConditionalFormReportArgs;
 use crate::giant_conditional_form::cli::render::print_giant_conditional_form_report;
-use crate::giant_conditional_form::usecase::{
+use crate::giant_conditional_form::domain::{
     GiantConditionalFormPolicyOptions, collect_giant_conditional_form,
     evaluate_giant_conditional_form_policy, summarize_giant_conditional_form,
 };
-use paredit_core_cli::shared::{expand_input_files, read_input_dialect_and_tree};
+use paredit_core_cli::report::analyze_files_ordered;
+use paredit_core_cli::shared::expand_input_files;
 
 pub fn giant_conditional_form_report(args: GiantConditionalFormReportArgs) -> CommandResult {
     let files = expand_input_files(&args.files, args.dialect)?;
@@ -14,10 +15,12 @@ pub fn giant_conditional_form_report(args: GiantConditionalFormReportArgs) -> Co
     let mut scanned_form_count = 0;
     let mut violations = Vec::new();
 
-    for file in &files {
-        let (_, dialect, tree) = read_input_dialect_and_tree(Some(file.clone()), args.dialect)?;
-        let (file_form_count, file_violations) =
-            collect_giant_conditional_form(file, dialect, &tree)?;
+    let results = analyze_files_ordered(&files, args.dialect, |file, dialect, tree, _| {
+        collect_giant_conditional_form(file, dialect, tree)
+            .map_err(paredit_core_cli::CommandFailure::from)
+    });
+    for result in results {
+        let (file_form_count, file_violations) = result?;
         scanned_form_count += file_form_count;
         violations.extend(file_violations);
     }

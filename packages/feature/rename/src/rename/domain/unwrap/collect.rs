@@ -397,11 +397,7 @@ mod tests {
     fn deep_unwrap_walk_uses_one_path_operation_per_edge() {
         const DEPTH: usize = 6_000;
 
-        let mut input = "(".repeat(DEPTH);
-        input.push_str("leaf");
-        input.push_str(&")".repeat(DEPTH));
-        let tree = SyntaxTree::parse_with_dialect(&input, Dialect::CommonLisp)
-            .expect("deep expression parses");
+        let tree = paredit_core_syntax::sexpr::test_support::nested(DEPTH, "leaf");
         let view = tree
             .select_path(&Path::root_child(0))
             .expect("root expression")
@@ -409,7 +405,7 @@ mod tests {
         let function = SymbolName::new("target").expect("function symbol");
         let wrapper = SymbolName::new("wrapper").expect("wrapper symbol");
         let mut collection =
-            UnwrapCollection::new(Dialect::CommonLisp, &input, &function, &wrapper);
+            UnwrapCollection::new(Dialect::CommonLisp, tree.source(), &function, &wrapper);
 
         collection.collect_from_view(&view, Path::root_child(0), 0, false);
 

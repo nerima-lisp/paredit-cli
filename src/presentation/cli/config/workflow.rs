@@ -43,17 +43,32 @@ pub const fn vocabulary() -> Vocabulary<'static> {
 /// exist, or a rule file that does not parse, contributes nothing here rather
 /// than blocking every command's configuration from loading at all —
 /// `inspect lint` reads the same directory itself and is where that failure
-/// belongs. Only `--custom-rules` read directly off the process's own argv is
-/// honored here; a directory relocated *by* `lint.custom-rules` inside the
-/// configuration being validated is not yet known at this point in the
-/// bootstrap and falls back to the default `.paredit/rules`.
-fn rule_names_for_this_invocation() -> Vec<&'static str> {
+/// belongs. A command-line directory takes precedence over configuration.
+fn rule_names_for_this_invocation(
+    boundary: Option<&paredit_core_safety::authority::RootGuard>,
+    skip_ambient_config: bool,
+) -> Vec<&'static str> {
     let argv: Vec<String> = std::env::args().collect();
-    let explicit =
-        crate::presentation::cli::argv::long_flag_value(&argv, "custom-rules").map(PathBuf::from);
+    let explicit = crate::presentation::cli::argv::long_flag_value(&argv, "custom-rules")
+        .map(PathBuf::from)
+        .or_else(|| {
+            if skip_ambient_config {
+                return None;
+            }
+            let start = std::env::current_dir().ok()?;
+            let options = LoadOptions::from_process(start);
+            let loaded = match boundary {
+                Some(root) => {
+                    paredit_core_config::load::load_with_project_boundary(&options, None, root)
+                }
+                None => paredit_core_config::load(&options, None),
+            }
+            .ok()?;
+            loaded.settings.text("lint.custom-rules").map(PathBuf::from)
+        });
 
     let mut names: Vec<&'static str> = vocabulary().rules.to_vec();
-    if let Ok(custom) = crate::presentation::cli::lint_report::custom::load(explicit.as_deref()) {
+    if let Ok(custom) = crate::lint::custom::load(explicit.as_deref()) {
         names.extend(custom.names());
     }
     names
@@ -65,6 +80,45 @@ fn rule_names_for_this_invocation() -> Vec<&'static str> {
 /// files from the one the next command actually applies — a check that looks
 /// somewhere else is worse than no check.
 pub fn load(location: &ConfigLocationArgs) -> CliResult<Loaded> {
+    let argv: Vec<String> = std::env::args().collect();
+    let guarded_invocation = argv
+        .iter()
+        .position(|arg| arg == "inspect")
+        .is_some_and(|index| {
+            argv[index + 1..]
+                .iter()
+                .take_while(|arg| arg.as_str() != "--")
+                .any(|arg| arg == "lint")
+        })
+        || argv
+            .windows(2)
+            .any(|pair| pair == ["fix", "apply"] || pair == ["fix", "plan"])
+        || argv.iter().any(|arg| arg == "lsp" || arg == "serve");
+    let skip_ambient_config = guarded_invocation
+        && location.config.is_none()
+        && std::env::var_os("PAREDIT_CONFIG").is_none()
+        && paredit_core_safety::authority::current()
+            .root_guard
+            .as_ref()
+            .is_some_and(|root| {
+                std::env::current_dir()
+                    .and_then(|cwd| root.open_directory(&cwd))
+                    .is_err()
+            });
+    let boundary = if guarded_invocation
+        && !skip_ambient_config
+        && location.config.is_none()
+        && !location.no_config
+    {
+        crate::lint::pipeline::validate_working_directory_config().map_err(|error| {
+            paredit_core_cli::error::FeatureRefusal::message(
+                paredit_core_cli::diagnosis::ErrorCode::InputUnparsable,
+                error,
+            )
+        })?
+    } else {
+        None
+    };
     let start = match &location.from {
         Some(directory) => directory.clone(),
         None => std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
@@ -79,9 +133,10 @@ pub fn load(location: &ConfigLocationArgs) -> CliResult<Loaded> {
         options.explicit.clone_from(&location.config);
     }
     options.skip_files |= location.no_config;
+    options.skip_files |= skip_ambient_config;
     options.skip_environment |= location.no_config_env;
 
-    let rule_names = rule_names_for_this_invocation();
+    let rule_names = rule_names_for_this_invocation(boundary.as_ref(), skip_ambient_config);
     let vocabulary = Vocabulary {
         rules: &rule_names,
         categories: &CATEGORIES,
@@ -91,7 +146,13 @@ pub fn load(location: &ConfigLocationArgs) -> CliResult<Loaded> {
     // conversion between their error types — the orphan rule, and the right
     // answer anyway: choosing which documented code a configuration failure
     // earns is a composition-root decision, and this is the composition root.
-    paredit_core_config::load::load(&options, Some(vocabulary)).map_err(|error| {
+    let loaded = match boundary.as_ref() {
+        Some(root) => {
+            paredit_core_config::load::load_with_project_boundary(&options, Some(vocabulary), root)
+        }
+        None => paredit_core_config::load::load(&options, Some(vocabulary)),
+    };
+    loaded.map_err(|error| {
         paredit_core_cli::error::FeatureRefusal::new(
             paredit_core_cli::diagnosis::ErrorCode::InputUnparsable,
             &error,

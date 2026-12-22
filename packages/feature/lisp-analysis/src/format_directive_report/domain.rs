@@ -22,7 +22,7 @@ use paredit_core_syntax::sexpr::{ByteSpan, ExpressionKind, ExpressionView, Synta
 use paredit_core_syntax::view_query::{is_paren_list, list_head};
 use serde_json::{Value, json};
 
-use paredit_core_cli::report::{FileFindings, Finding};
+use paredit_core_syntax::report_types::{FileFindings, Finding};
 
 /// What the analysis concluded about one `format` call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -114,22 +114,20 @@ pub fn from_directory(directory: &Path) -> CliResult<Vec<CatalogEntry>> {
     Ok(entries)
 }
 
-/// The built-ins plus `directory`'s, with a project's recipe shadowing a
-/// built-in of the same name.
-///
-/// Shadowing rather than refusing: a project that wants `nil-conditionals` to
-/// mean something slightly different for its codebase should be able to say
-/// so, and the origin column in `migrate list` makes the override visible.
+/// The built-ins plus `directory`'s, rejecting names that collide.
 pub fn resolve(directory: &Path) -> CliResult<Vec<CatalogEntry>> {
     let project = from_directory(directory)?;
-    let mut entries: Vec<CatalogEntry> = built_in()?
-        .into_iter()
-        .filter(|entry| {
-            !project
-                .iter()
-                .any(|other| other.migration.name == entry.migration.name)
-        })
-        .collect();
+    let mut entries = built_in()?;
+    if let Some(collision) = project.iter().find(|project_entry| {
+        entries
+            .iter()
+            .any(|entry| entry.migration.name == project_entry.migration.name)
+    }) {
+        return Err(MigrateError::BuiltInCollision {
+            name: collision.migration.name.clone(),
+        }
+        .into());
+    }
     entries.extend(project);
     entries.sort_by(|left, right| left.migration.name.cmp(&right.migration.name));
     Ok(entries)

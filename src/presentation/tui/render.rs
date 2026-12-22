@@ -78,7 +78,8 @@ fn node_source<'a>(tree: &'a SyntaxTree, view: &ExpressionView) -> &'a str {
 /// like a `defun` body always has — to single spaces, so one node's preview
 /// never spans more than the one screen line it is drawn on.
 fn single_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    paredit_core_cli::shared::terminal_safe(text.split_whitespace().collect::<Vec<_>>().join(" "))
+        .to_string()
 }
 
 fn clip(text: &str, max_chars: usize) -> String {
@@ -100,6 +101,12 @@ mod tests {
             single_line("(defun f (x)\n   (+ x  1))"),
             "(defun f (x) (+ x 1))"
         );
+    }
+
+    #[test]
+    fn preview_escapes_terminal_controls() {
+        assert!(!single_line("x\x1b[31m").contains('\x1b'));
+        assert!(single_line("x\x1b[31m").contains("\\u{1b}"));
     }
 
     #[test]

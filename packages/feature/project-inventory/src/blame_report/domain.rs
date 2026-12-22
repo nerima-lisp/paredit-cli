@@ -17,11 +17,10 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::process::Command;
 
-use paredit_core_cli::report::{FileFindings, Finding, line_of};
 use paredit_core_syntax::definition::definition_shape;
 use paredit_core_syntax::dialect::Dialect;
+use paredit_core_syntax::report_types::{FileFindings, Finding, line_of};
 use paredit_core_syntax::sexpr::{ByteSpan, SyntaxTree};
 use paredit_core_syntax::view_query::list_head;
 use serde_json::{Value, json};
@@ -174,7 +173,7 @@ pub fn measure_blame(path: &Path) -> Blame {
         return Blame::Unavailable("path has no file name".to_owned());
     };
 
-    let output = Command::new("git")
+    let output = paredit_core_workspace::workspace::vcs::git_command()
         .arg("-C")
         .arg(directory)
         .args(["blame", "--line-porcelain", "--"])

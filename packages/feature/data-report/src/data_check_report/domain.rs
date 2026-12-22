@@ -17,7 +17,7 @@ use paredit_core_syntax::sexpr::{
 use paredit_core_syntax::view_query::{atom_text, for_each_subview, is_paren_list, list_head};
 use serde_json::{Value, json};
 
-use paredit_core_cli::report::{FileFindings, Finding};
+use paredit_core_syntax::report_types::{FileFindings, Finding};
 
 /// Which family of checks `data-check` ran, on top of the baseline ones every
 /// run performs.

@@ -11,7 +11,8 @@ use std::path::PathBuf;
 use paredit_core_cli::{CliResult, CommandResult};
 
 use paredit_core_cli::shared::{
-    analyze_files, emit_document, note_partial_file_failures, total_file_failure,
+    analyze_files, emit_document, note_partial_file_failures, prepare_expected_write,
+    total_file_failure, write_files_with_rollback_expected,
 };
 use paredit_core_syntax::selector::RewriteAllowances;
 
@@ -80,13 +81,22 @@ fn run(args: MigrateRunArgs) -> CommandResult {
     let totals = MigrationTotals::of(&plans);
 
     if args.write || args.diff {
+        let mut writes = Vec::new();
         for (plan, source) in &outcomes {
             let (Some(rewritten), Some((input, dialect))) =
                 (plan.rewritten.clone(), source.as_ref())
             else {
                 continue;
             };
-            emit_document(input, *dialect, args.write, args.diff, rewritten)?;
+            if args.write {
+                writes.push(prepare_expected_write(input, *dialect, rewritten.clone())?);
+            }
+            if args.diff {
+                emit_document(input, *dialect, false, true, rewritten)?;
+            }
+        }
+        if !writes.is_empty() {
+            write_files_with_rollback_expected(writes)?;
         }
         if !args.diff {
             print_run_report(&entry, &plans, &totals, args.write, args.output)?;

@@ -56,8 +56,6 @@
 //! or fragments referencing each other in a cycle, is a load-time error, not
 //! a silent no-op.
 
-use std::collections::BTreeMap;
-
 use paredit_core_lint_engine::model::{RuleCategory, Severity};
 use paredit_core_syntax::dialect::Dialect;
 use paredit_core_syntax::selector::error::{PatternError, RewriteError};
@@ -133,6 +131,9 @@ pub enum RulesetError {
 
     #[error("pattern fragments form a cycle: {}", chain.join(" -> "))]
     FragmentCycle { chain: Vec<String> },
+
+    #[error("pattern fragment expansion limit exceeded")]
+    FragmentExpansionLimit,
 
     #[error("(deftest {name:?}) names no custom rule in this rule set")]
     TestWithoutRule { name: String },
@@ -219,10 +220,10 @@ impl Ruleset {
     /// yet, so a self-referential fragment is caught at load time rather
     /// than only the day something finally uses it.
     pub fn resolve_fragments(&mut self) -> Result<(), RulesetError> {
-        let mut resolved: BTreeMap<String, Pattern> = BTreeMap::new();
-        for (name, _) in self.fragments.clone() {
+        let mut remaining = 65_536;
+        for (name, _) in &self.fragments {
             let mut visiting = Vec::new();
-            resolve_named_fragment(&name, &self.fragments, &mut resolved, &mut visiting)?;
+            resolve_named_fragment(name, &self.fragments, &mut visiting, &mut remaining, 0)?;
         }
 
         for rule in &mut self.rules {
@@ -231,8 +232,9 @@ impl Ruleset {
                 &format!("defrule {}", rule.name),
                 &rule.pattern,
                 &self.fragments,
-                &mut resolved,
                 &mut visiting,
+                &mut remaining,
+                0,
             )?;
             // Deferred from `read_defrule`: a fix naming a variable a
             // fragment binds could not be checked until the fragment it
@@ -333,9 +335,7 @@ fn fragment_ref_name(pattern: &Pattern) -> Option<String> {
     Some(name.clone())
 }
 
-/// Resolves `name` to its fully-substituted pattern, using and populating the
-/// shared `resolved` cache so a fragment referenced from several places (or
-/// referenced by another fragment) is only ever walked once.
+/// Resolves `name` to its fully-substituted pattern.
 ///
 /// `visiting` is the chain of fragment names currently being resolved, which
 /// is what turns a fragment cycle into [`RulesetError::FragmentCycle`]
@@ -343,12 +343,10 @@ fn fragment_ref_name(pattern: &Pattern) -> Option<String> {
 fn resolve_named_fragment(
     name: &str,
     raw: &[(String, Pattern)],
-    resolved: &mut BTreeMap<String, Pattern>,
     visiting: &mut Vec<String>,
+    remaining: &mut usize,
+    depth: usize,
 ) -> Result<Pattern, RulesetError> {
-    if let Some(cached) = resolved.get(name) {
-        return Ok(cached.clone());
-    }
     if visiting.iter().any(|seen| seen == name) {
         let mut chain = visiting.clone();
         chain.push(name.to_owned());
@@ -369,11 +367,11 @@ fn resolve_named_fragment(
         &format!("defpattern {name}"),
         raw_pattern,
         raw,
-        resolved,
         visiting,
+        remaining,
+        depth + 1,
     )?;
     visiting.pop();
-    resolved.insert(name.to_owned(), value.clone());
     Ok(value)
 }
 
@@ -385,12 +383,17 @@ fn resolve_pattern(
     referrer: &str,
     pattern: &Pattern,
     raw: &[(String, Pattern)],
-    resolved: &mut BTreeMap<String, Pattern>,
     visiting: &mut Vec<String>,
+    remaining: &mut usize,
+    depth: usize,
 ) -> Result<Pattern, RulesetError> {
+    if depth >= 128 || *remaining == 0 {
+        return Err(RulesetError::FragmentExpansionLimit);
+    }
+    *remaining -= 1;
     if let Some(name) = fragment_ref_name(pattern) {
         if raw.iter().any(|(candidate, _)| *candidate == name) {
-            return resolve_named_fragment(&name, raw, resolved, visiting);
+            return resolve_named_fragment(&name, raw, visiting, remaining, depth);
         }
         return Err(RulesetError::UndefinedFragment {
             referrer: referrer.to_owned(),
@@ -410,12 +413,12 @@ fn resolve_pattern(
             prefixes: prefixes.clone(),
             before: before
                 .iter()
-                .map(|child| resolve_pattern(referrer, child, raw, resolved, visiting))
+                .map(|child| resolve_pattern(referrer, child, raw, visiting, remaining, depth + 1))
                 .collect::<Result<_, _>>()?,
             rest: rest.clone(),
             after: after
                 .iter()
-                .map(|child| resolve_pattern(referrer, child, raw, resolved, visiting))
+                .map(|child| resolve_pattern(referrer, child, raw, visiting, remaining, depth + 1))
                 .collect::<Result<_, _>>()?,
         }),
     }
@@ -1017,6 +1020,20 @@ mod tests {
     // -----------------------------------------------------------------
     // FR-E14: `defpattern` fragments, referenced with `(:fragment name)`.
     // -----------------------------------------------------------------
+
+    #[test]
+    fn fragment_expansion_rejects_exponential_dag() {
+        let mut input = "(defpattern p0 (x))\n".to_owned();
+        for index in 1..=16 {
+            input.push_str(&format!(
+                "(defpattern p{index} ((:fragment p{}) (:fragment p{})))\n",
+                index - 1,
+                index - 1
+            ));
+        }
+        let mut ruleset = parse(&input);
+        assert!(ruleset.resolve_fragments().is_err());
+    }
 
     #[test]
     fn a_rule_pattern_resolves_a_referenced_fragment() {

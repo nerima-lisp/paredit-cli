@@ -11,7 +11,7 @@ use paredit_core_syntax::sexpr::{ByteOffset, ByteSpan, SyntaxTree};
 
 use crate::generate_defgeneric::cli::args::GenerateDefgenericArgs;
 use crate::generate_defgeneric::cli::render::print_defgeneric_plan;
-use crate::generate_defgeneric::usecase::{Candidate, find_by_name, find_undeclared_generics};
+use crate::generate_defgeneric::domain::{Candidate, find_by_name, find_undeclared_generics};
 
 pub fn generate_defgeneric(args: GenerateDefgenericArgs) -> CliResult<()> {
     let (input, dialect, tree) = read_input_dialect_and_tree(args.file.clone(), args.dialect)?;

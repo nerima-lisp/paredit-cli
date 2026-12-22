@@ -351,13 +351,11 @@ pub fn schedule_children<'a>(
 mod tests {
     use super::*;
     use crate::rename::domain::macrolet::traversal::CallTraversal;
-    use paredit_core_syntax::sexpr::SyntaxTree;
 
     #[test]
     fn deep_walk_uses_one_path_node_per_edge_without_materializing_paths() {
         let depth = 6_000;
-        let source = format!("{}other{}", "(".repeat(depth), ")".repeat(depth));
-        let tree = SyntaxTree::parse(&source).expect("deep input should parse");
+        let tree = paredit_core_syntax::sexpr::test_support::nested(depth, "other");
         let view = tree
             .select_path(&Path::root_child(0))
             .expect("root form")

@@ -828,8 +828,8 @@ fn load_file(
         )
     })?;
 
-    let bindings = build_binding_table(dialect, &tree, &text);
-    let values = build_value_table(dialect, &tree, &bindings);
+    let bindings = build_binding_table(dialect, &tree.root_view(), &text);
+    let values = build_value_table(dialect, &tree, &bindings, None);
     let packages = resolve_file_packages(dialect, &tree);
 
     Ok(LoadedFile {
@@ -861,7 +861,7 @@ fn measure_file(file: &LoadedFile, globals: &GlobalTable) -> SemanticCoverageFil
     } = file;
     let dialect = *dialect;
     let project = ProjectConstants::new(globals, packages);
-    let values = build_value_table_in_project(dialect, tree, bindings, Some(&project));
+    let values = build_value_table_in_project(dialect, tree, bindings, Some(&project), None);
 
     let mut report = SemanticCoverageFileReport {
         path: file.path.clone(),

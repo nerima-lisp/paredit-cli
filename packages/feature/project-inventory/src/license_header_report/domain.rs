@@ -23,9 +23,9 @@
 
 use std::path::Path;
 
-use paredit_core_cli::report::{FileFindings, Finding};
 use paredit_core_cli::shared::bounded_preview;
 use paredit_core_syntax::dialect::Dialect;
+use paredit_core_syntax::report_types::{FileFindings, Finding};
 use paredit_core_syntax::sexpr::{ByteOffset, ByteSpan, SyntaxTree};
 use serde_json::{Value, json};
 

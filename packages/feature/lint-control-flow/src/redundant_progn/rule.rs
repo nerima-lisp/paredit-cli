@@ -57,9 +57,12 @@ impl LintRule for Rule {
             let fix = {
                 // An empty progn is `nil`; a single-form progn becomes that form,
                 // copied verbatim from source to preserve reader prefixes/spacing.
-                let replacement = item
-                    .inner_span
-                    .map_or_else(|| "nil".to_owned(), |span| context.slice(span).to_owned());
+                let replacement = paredit_core_lint_engine::support::unwrap_form_replacement(
+                    context,
+                    view,
+                    item.inner_span,
+                    "nil",
+                );
 
                 // `content_span`, not `span`: the latter starts at this form's
                 // *own* reader prefixes, and replacing it would delete them.
@@ -92,6 +95,13 @@ mod tests {
     use paredit_dev_test_support::lint::run_rule_fixed;
 
     static ENTRIES: [RuleEntry; 1] = [RuleEntry::new(&META, &RULE)];
+
+    #[test]
+    fn broken_unwrap_fuses_tokens_or_drops_comments() {
+        assert_eq!(fixed("(a(progn x)b)"), vec!["(a x b)"]);
+        let output = fixed("(progn ;keep\n x)");
+        assert!(output[0].contains(";keep\n"));
+    }
 
     /// The source each finding's fix produces, in report order.
     fn fixed(source: &str) -> Vec<String> {

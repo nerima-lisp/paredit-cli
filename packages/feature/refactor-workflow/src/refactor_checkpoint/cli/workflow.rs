@@ -9,9 +9,10 @@ use crate::error::RefactorContext;
 use crate::refactor::cli::manifest::root::read_refactor_manifest_source;
 use crate::refactor::cli::types::root::RefactorRootGuard;
 use crate::refactor_checkpoint::domain::{Checkpoint, now_unix, validate_checkpoint_name};
+#[cfg(not(unix))]
+use crate::refactor_checkpoint::store::write_checkpoint;
 use crate::refactor_checkpoint::store::{
     checkpoints_dir, delete_checkpoint_file, list_checkpoint_names, read_checkpoint,
-    write_checkpoint,
 };
 
 use super::args::{
@@ -39,15 +40,60 @@ fn require_valid_name(name: &str) -> Result<(), paredit_core_cli::CliError> {
 
 /// Records the current content of `--files` as a named checkpoint.
 ///
-/// Each file becomes an [`UndoJournalFile`] whose before- and after-image are
-/// the *same* text: nothing has changed yet, so the only honest journal entry
-/// is the identity edit. See the module documentation for why that is also
-/// what makes `restore-checkpoint` a byte-exact check rather than a general
-/// undo.
+/// Each file has an identity journal entry and a content snapshot.
 pub fn create_checkpoint(args: CreateCheckpointArgs) -> CommandResult {
     require_valid_name(&args.name)?;
 
+    let root_guard = args
+        .root
+        .as_deref()
+        .map(RefactorRootGuard::new)
+        .transpose()?;
     let dir = checkpoints_dir(args.store.checkpoints_dir.clone());
+    #[cfg(unix)]
+    let rooted_store = {
+        paredit_core_cli::runtime::check_effect(
+            paredit_core_safety::authority::CommandEffect::ArtifactWrite,
+        )?;
+        let (path, directory) = if let Some(guard) = &root_guard {
+            guard.artifact_directory(&dir, true)?
+        } else {
+            let directory =
+                if let Some(authority) = &paredit_core_safety::authority::current().root_guard {
+                    authority.cache_directory(&dir, true).map_err(
+                        paredit_core_cli::CliError::io("failed to open checkpoint directory"),
+                    )?
+                } else {
+                    std::fs::create_dir_all(&dir).map_err(paredit_core_cli::CliError::io(
+                        "failed to create checkpoint directory",
+                    ))?;
+                    std::sync::Arc::new(
+                        cap_std::fs::Dir::open_ambient_dir(&dir, cap_std::ambient_authority())
+                            .map_err(paredit_core_cli::CliError::io(
+                                "failed to open checkpoint directory",
+                            ))?,
+                    )
+                };
+            let path = std::fs::canonicalize(&dir).map_err(paredit_core_cli::CliError::io(
+                "failed to resolve checkpoint directory",
+            ))?;
+            (path, directory)
+        };
+        let existing =
+            super::super::store::read_checkpoint_anchored(&directory, &path, &args.name)?;
+        (path, directory, existing)
+    };
+    #[cfg(not(unix))]
+    if root_guard.is_some() {
+        return Err(FeatureRefusal::message(
+            ErrorCode::RefusalWriteTarget,
+            "rooted checkpoint stores are unavailable on this platform",
+        )
+        .into());
+    }
+    #[cfg(unix)]
+    let replaced_existing = rooted_store.2.is_some();
+    #[cfg(not(unix))]
     let replaced_existing = read_checkpoint(&dir, &args.name)?.is_some();
     if replaced_existing && !args.force {
         return Err(FeatureRefusal::message(
@@ -60,13 +106,8 @@ pub fn create_checkpoint(args: CreateCheckpointArgs) -> CommandResult {
         .into());
     }
 
-    let root_guard = args
-        .root
-        .as_deref()
-        .map(RefactorRootGuard::new)
-        .transpose()?;
-
     let mut entries = Vec::with_capacity(args.files.len());
+    let mut snapshots = Vec::with_capacity(args.files.len());
     let mut resolved_paths = Vec::with_capacity(args.files.len());
     for path in &args.files {
         let (resolved_path, text, _expected) =
@@ -85,6 +126,7 @@ pub fn create_checkpoint(args: CreateCheckpointArgs) -> CommandResult {
         )?;
         resolved_paths.push(resolved_path);
         entries.push(entry);
+        snapshots.push(text);
     }
 
     let created_at_unix = now_unix();
@@ -92,7 +134,19 @@ pub fn create_checkpoint(args: CreateCheckpointArgs) -> CommandResult {
         name: args.name.clone(),
         created_at_unix,
         journal: UndoJournal::new("refactor create-checkpoint", entries),
+        snapshots: Some(snapshots),
     };
+    #[cfg(unix)]
+    {
+        let (path, directory, existing) = rooted_store;
+        super::super::store::write_checkpoint_anchored(
+            &path,
+            directory,
+            &checkpoint,
+            existing.map(|(_, expected)| expected),
+        )?;
+    }
+    #[cfg(not(unix))]
     write_checkpoint(&dir, &checkpoint)?;
 
     print_create_checkpoint_result(
@@ -144,34 +198,70 @@ pub fn list_checkpoints(args: ListCheckpointsArgs) -> CommandResult {
 /// Reports whether a checkpoint can be restored, and with `--write`, restores
 /// it.
 ///
-/// A file is restorable only when its current content is exactly what the
-/// checkpoint recorded — [`UndoJournalFile::restore`]'s own check, reused
-/// unchanged. Anything else, whether from a later `refactor apply --write` or
-/// from a person editing the file directly, is refused: this command has no
-/// way to tell the two apart, and silently overwriting either would be the
-/// wrong default.
+/// Without `--force`, files must still match their checkpoint journal entries.
 pub fn restore_checkpoint(args: RestoreCheckpointArgs) -> CommandResult {
     require_valid_name(&args.name)?;
-
-    let dir = checkpoints_dir(args.store.checkpoints_dir.clone());
-    let Some(checkpoint) = read_checkpoint(&dir, &args.name)? else {
-        return Err(unknown_checkpoint(&dir, &args.name)?.into());
-    };
 
     let root_guard = args
         .root
         .as_deref()
         .map(RefactorRootGuard::new)
         .transpose()?;
+    let dir = checkpoints_dir(args.store.checkpoints_dir.clone());
+    #[cfg(unix)]
+    let checkpoint = if let Some(guard) = &root_guard {
+        let (path, directory) = guard.artifact_directory(&dir, false)?;
+        super::super::store::read_checkpoint_anchored(&directory, &path, &args.name)?
+            .map(|(checkpoint, _)| checkpoint)
+    } else {
+        read_checkpoint(&dir, &args.name)?
+    };
+    #[cfg(not(unix))]
+    let checkpoint = {
+        if root_guard.is_some() {
+            return Err(FeatureRefusal::message(
+                ErrorCode::RefusalWriteTarget,
+                "rooted checkpoint stores are unavailable on this platform",
+            )
+            .into());
+        }
+        read_checkpoint(&dir, &args.name)?
+    };
+    let Some(checkpoint) = checkpoint else {
+        return Err(unknown_checkpoint(&dir, &args.name)?.into());
+    };
+
+    if args.force && checkpoint.snapshots.is_none() {
+        return Err(FeatureRefusal::message(
+            ErrorCode::RefusalTargetChanged,
+            "refactor restore-checkpoint refused: this checkpoint has no saved snapshots",
+        )
+        .into());
+    }
 
     let mut files = Vec::with_capacity(checkpoint.journal.files.len());
-    for entry in &checkpoint.journal.files {
+    let mut restores = Vec::with_capacity(checkpoint.journal.files.len());
+    for (index, entry) in checkpoint.journal.files.iter().enumerate() {
         let (matches_checkpoint, blocked_reason) =
             match read_refactor_manifest_source(&entry.path, root_guard.as_ref()) {
-                Ok((_, current, _)) => match entry.restore(&current) {
-                    Ok(_) => (true, None),
-                    Err(error) => (false, Some(error.to_string())),
-                },
+                Ok((path, current, expected)) => {
+                    if args.force {
+                        if let Some(snapshots) = &checkpoint.snapshots {
+                            restores.push((
+                                path,
+                                snapshots[index].clone(),
+                                expected,
+                                entry.dialect,
+                            ));
+                        }
+                        (true, None)
+                    } else {
+                        match entry.restore(&current) {
+                            Ok(_) => (true, None),
+                            Err(error) => (false, Some(error.to_string())),
+                        }
+                    }
+                }
                 Err(error) => (false, Some(format!("{error:#}"))),
             };
         files.push(CheckpointRestoreFileResult {
@@ -188,11 +278,22 @@ pub fn restore_checkpoint(args: RestoreCheckpointArgs) -> CommandResult {
 
     let mut restored_file_count = 0;
     if args.write && can_restore {
-        // Every covered file already matches the checkpoint exactly — that is
-        // what made it restorable — so there is nothing left to write.
-        // `--write` confirms the checkpoint still holds rather than issuing a
-        // no-op write, the same way `refactor undo` never rewrites a file its
-        // own journal records as unchanged.
+        if args.force {
+            match root_guard.as_ref() {
+                Some(guard) => {
+                    let anchored = restores
+                        .into_iter()
+                        .map(|(path, content, expected, dialect)| {
+                            guard.anchored_manifest_write(path, content, expected, dialect)
+                        })
+                        .collect::<paredit_core_cli::CliResult<Vec<_>>>()?;
+                    paredit_core_cli::shared::write_files_with_rollback_expected_anchored(
+                        anchored,
+                    )?;
+                }
+                None => paredit_core_cli::shared::write_files_with_rollback_expected(restores)?,
+            }
+        }
         restored_file_count = files.len();
         for file in &mut files {
             file.restored = true;

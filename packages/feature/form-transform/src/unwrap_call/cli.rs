@@ -95,7 +95,7 @@ fn print_unwrap_call_plan(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "dialect": plan.dialect.label(),
                 "path": plan.path.as_ref().map(ToString::to_string),

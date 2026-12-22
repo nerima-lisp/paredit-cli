@@ -173,6 +173,31 @@ impl Error for TreeSimilarityError {}
 pub struct TreeSimilarityWorkspace {
     tree_distances: Vec<usize>,
     forest_distances: Vec<usize>,
+    memo: Option<DistanceMemo>,
+    #[cfg(test)]
+    memo_hits: usize,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum NormalizedLabel {
+    Root(Vec<ReaderPrefix>),
+    List(Option<Delimiter>, Vec<ReaderPrefix>),
+    Atom(usize, Vec<ReaderPrefix>),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct NormalizedPair {
+    hash: u64,
+    left: Vec<NormalizedLabel>,
+    right: Vec<NormalizedLabel>,
+    leftmost_left: Vec<usize>,
+    leftmost_right: Vec<usize>,
+}
+
+#[derive(Debug)]
+struct DistanceMemo {
+    key: NormalizedPair,
+    distance: usize,
 }
 
 #[derive(Debug)]
@@ -560,6 +585,85 @@ fn fnv_u64(hash: u64, value: u64) -> u64 {
         .fold(hash, |hash, &byte| fnv_byte(hash, byte))
 }
 
+fn normalized_labels<'a>(
+    labels: &'a [NodeLabel],
+    names: &mut HashMap<&'a str, usize>,
+) -> Option<Vec<NormalizedLabel>> {
+    let mut output = Vec::new();
+    output.try_reserve_exact(labels.len()).ok()?;
+    for label in labels {
+        let prefixes = match label {
+            NodeLabel::Root(prefixes)
+            | NodeLabel::List(_, prefixes)
+            | NodeLabel::Atom(_, prefixes) => prefixes,
+        };
+        let mut copied = Vec::new();
+        copied.try_reserve_exact(prefixes.len()).ok()?;
+        copied.extend_from_slice(prefixes);
+        output.push(match label {
+            NodeLabel::Root(_) => NormalizedLabel::Root(copied),
+            NodeLabel::List(delimiter, _) => NormalizedLabel::List(*delimiter, copied),
+            NodeLabel::Atom(name, _) => {
+                let id = if let Some(id) = names.get(name.as_str()) {
+                    *id
+                } else {
+                    names.try_reserve(1).ok()?;
+                    let id = names.len();
+                    names.insert(name.as_str(), id);
+                    id
+                };
+                NormalizedLabel::Atom(id, copied)
+            }
+        });
+    }
+    Some(output)
+}
+
+fn normalized_pair<'a>(
+    left: &'a StructuralTree,
+    right: &'a StructuralTree,
+) -> Option<NormalizedPair> {
+    let mut names = HashMap::new();
+    let left_labels = normalized_labels(&left.labels, &mut names)?;
+    let right_labels = normalized_labels(&right.labels, &mut names)?;
+    let mut hash = FNV_OFFSET;
+    for label in left_labels.iter().chain(&right_labels) {
+        let (tag, prefixes) = match label {
+            NormalizedLabel::Root(prefixes) => (0, prefixes),
+            NormalizedLabel::List(delimiter, prefixes) => {
+                (1 + delimiter.map_or(0, |value| value as u64 + 1), prefixes)
+            }
+            NormalizedLabel::Atom(id, prefixes) => {
+                hash = fnv_u64(hash, *id as u64);
+                (8, prefixes)
+            }
+        };
+        hash = fnv_u64(hash, tag);
+        hash = fnv_u64(hash, prefixes.len() as u64);
+        for prefix in prefixes {
+            hash = fnv_u64(hash, *prefix as u64);
+        }
+    }
+    for &index in left.leftmost.iter().chain(&right.leftmost) {
+        hash = fnv_u64(hash, index as u64);
+    }
+    let mut leftmost_left = Vec::new();
+    leftmost_left.try_reserve_exact(left.leftmost.len()).ok()?;
+    leftmost_left.extend_from_slice(&left.leftmost);
+    let mut leftmost_right = Vec::new();
+    leftmost_right
+        .try_reserve_exact(right.leftmost.len())
+        .ok()?;
+    leftmost_right.extend_from_slice(&right.leftmost);
+    Some(NormalizedPair {
+        hash,
+        left: left_labels,
+        right: right_labels,
+        leftmost_left,
+        leftmost_right,
+    })
+}
+
 fn hash_label(label: &NodeLabel) -> u64 {
     fn hash_prefixes(mut hash: u64, prefixes: &[ReaderPrefix]) -> u64 {
         for prefix in prefixes {
@@ -729,6 +833,47 @@ fn tree_edit_distance_scaled_with_workspace(
     let left_len = left.labels.len();
     let right_len = right.labels.len();
     let (width, len, bytes) = distance_matrix_dimensions(left_len, right_len)?;
+    let capacity_bytes = workspace
+        .tree_distances
+        .capacity()
+        .saturating_add(workspace.forest_distances.capacity())
+        .saturating_mul(std::mem::size_of::<usize>());
+    let key = (left_len.saturating_add(right_len) <= 64
+        && capacity_bytes <= MAX_TREE_SIMILARITY_WORKSPACE_BYTES - 128 * 1024
+        && left
+            .labels
+            .iter()
+            .chain(&right.labels)
+            .all(|label| match label {
+                NodeLabel::Root(prefixes) | NodeLabel::List(_, prefixes) => prefixes.len() <= 16,
+                NodeLabel::Atom(name, prefixes) => name.len() <= 64 && prefixes.len() <= 16,
+            }))
+    .then(|| normalized_pair(left, right))
+    .flatten();
+    if let (Some(memo), Some(key)) = (&workspace.memo, &key) {
+        if memo.key == *key {
+            let mut local = TreeEditOperationBudget::new(MAX_TREE_EDIT_OPERATIONS);
+            let mut budgets = TreeEditOperationBudgets {
+                local: &mut local,
+                shared: shared_operation_budget,
+            };
+            for &left_root in &left.keyroots {
+                for &right_root in &right.keyroots {
+                    let rows = left_root - left.leftmost[left_root - 1] + 1;
+                    let columns = right_root - right.leftmost[right_root - 1] + 1;
+                    for _ in 0..rows {
+                        budgets.consume_many(columns)?;
+                    }
+                }
+            }
+            #[cfg(test)]
+            {
+                workspace.memo_hits += 1;
+            }
+            return Ok(memo.distance);
+        }
+    }
+    workspace.memo = None;
     workspace.try_reset(len, bytes)?;
     let mut local_operation_budget = TreeEditOperationBudget::new(MAX_TREE_EDIT_OPERATIONS);
     let mut operation_budgets = TreeEditOperationBudgets {
@@ -753,7 +898,9 @@ fn tree_edit_distance_scaled_with_workspace(
         }
     }
 
-    Ok(workspace.tree_distances[index(left_len, right_len, width)])
+    let distance = workspace.tree_distances[index(left_len, right_len, width)];
+    workspace.memo = key.map(|key| DistanceMemo { key, distance });
+    Ok(distance)
 }
 
 fn distance_matrix_dimensions(
@@ -920,6 +1067,61 @@ mod tests {
     fn form(input: &str) -> StructuralTree {
         let tree = SyntaxTree::parse(input).unwrap();
         StructuralTree::from_view(&tree.select_path(&Path::root_child(0)).unwrap().view())
+    }
+
+    #[test]
+    fn normalized_pair_memo_preserves_distance_and_budget() {
+        let left = form("(a (b c d) e)");
+        let right = form("((b) a d e)");
+        let renamed_left = form("(x (y z w) v)");
+        let renamed_right = form("((y) x w v)");
+        let different = form("((y) z w v)");
+        let mut workspace = TreeSimilarityWorkspace::default();
+        let first_budget = TreeSimilarityOperationBudget::new(MAX_TREE_EDIT_OPERATIONS);
+        let first = tree_similarity_with_workspace_and_budget(
+            &left,
+            &right,
+            &mut workspace,
+            Some(&first_budget),
+        )
+        .unwrap();
+        let second_budget = TreeSimilarityOperationBudget::new(MAX_TREE_EDIT_OPERATIONS);
+        let second = tree_similarity_with_workspace_and_budget(
+            &renamed_left,
+            &renamed_right,
+            &mut workspace,
+            Some(&second_budget),
+        )
+        .unwrap();
+        assert_eq!(first, second);
+        assert_eq!(workspace.memo_hits, 1);
+        assert_eq!(first_budget.operations(), second_budget.operations());
+        let limit = first_budget.operations() - 1;
+        let cached_budget = TreeSimilarityOperationBudget::new(limit);
+        let fresh_budget = TreeSimilarityOperationBudget::new(limit);
+        let mut fresh_for_budget = TreeSimilarityWorkspace::default();
+        assert_eq!(
+            tree_similarity_with_workspace_and_budget(
+                &renamed_left,
+                &renamed_right,
+                &mut workspace,
+                Some(&cached_budget)
+            ),
+            tree_similarity_with_workspace_and_budget(
+                &renamed_left,
+                &renamed_right,
+                &mut fresh_for_budget,
+                Some(&fresh_budget)
+            ),
+        );
+        assert_eq!(cached_budget.operations(), fresh_budget.operations());
+        let mut fresh = TreeSimilarityWorkspace::default();
+        let expected =
+            tree_similarity_with_workspace(&renamed_left, &different, &mut fresh).unwrap();
+        let actual =
+            tree_similarity_with_workspace(&renamed_left, &different, &mut workspace).unwrap();
+        assert_eq!(actual, expected);
+        assert_eq!(workspace.memo_hits, 1);
     }
 
     fn assert_similarity_contract(left: &StructuralTree, right: &StructuralTree) -> f64 {
@@ -1536,6 +1738,7 @@ mod tests {
             kind: ExpressionKind::Atom,
             delimiter: None,
             reader_prefixes: Vec::new(),
+            reader_prefix_spans: Vec::new(),
             span,
             content_span: span,
             text: Some("leaf".to_string()),
@@ -1547,6 +1750,7 @@ mod tests {
                 kind: ExpressionKind::List,
                 delimiter: Some(Delimiter::Paren),
                 reader_prefixes: Vec::new(),
+                reader_prefix_spans: Vec::new(),
                 span,
                 content_span: span,
                 text: None,

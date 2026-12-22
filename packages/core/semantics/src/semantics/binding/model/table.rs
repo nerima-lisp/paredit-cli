@@ -9,6 +9,30 @@ use crate::semantics::NodeKey;
 use super::binding::{Binding, BindingDraft};
 use super::ids::{BindingId, ScopeId};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReferenceNamespace {
+    Value,
+    Function,
+    Unified,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReferenceClassification {
+    Resolved {
+        binding: BindingId,
+        namespace: ReferenceNamespace,
+    },
+    Free {
+        namespace: ReferenceNamespace,
+    },
+    Declaration {
+        binding: BindingId,
+        namespace: ReferenceNamespace,
+    },
+    NonEvaluated,
+    Unknown,
+}
+
 /// One lexical scope. The file scope is the root and has no parent.
 #[derive(Debug, Clone)]
 pub struct Scope {
@@ -46,6 +70,7 @@ pub struct BindingTable {
     scopes: Vec<Scope>,
     bindings: Vec<Binding>,
     resolution: HashMap<NodeKey, BindingId>,
+    classifications: HashMap<NodeKey, ReferenceClassification>,
 }
 
 impl BindingTable {
@@ -79,6 +104,20 @@ impl BindingTable {
         self.resolution.get(&key).copied()
     }
 
+    #[must_use]
+    pub fn classify(&self, key: NodeKey) -> ReferenceClassification {
+        self.classifications
+            .get(&key)
+            .copied()
+            .unwrap_or(ReferenceClassification::Unknown)
+    }
+
+    pub fn classifications(&self) -> impl Iterator<Item = (NodeKey, ReferenceClassification)> + '_ {
+        self.classifications
+            .iter()
+            .map(|(key, class)| (*key, *class))
+    }
+
     /// Whether `scope` is `ancestor` or is lexically nested inside it.
     #[must_use]
     pub fn is_within(&self, scope: ScopeId, ancestor: ScopeId) -> bool {
@@ -104,6 +143,7 @@ pub struct BindingTableBuilder {
     scopes: Vec<Scope>,
     drafts: Vec<BindingDraft>,
     resolution: HashMap<NodeKey, BindingId>,
+    classifications: HashMap<NodeKey, ReferenceClassification>,
 }
 
 impl BindingTableBuilder {
@@ -116,6 +156,7 @@ impl BindingTableBuilder {
             }],
             drafts: Vec::new(),
             resolution: HashMap::new(),
+            classifications: HashMap::new(),
         }
     }
 
@@ -153,11 +194,16 @@ impl BindingTableBuilder {
         self.resolution.entry(key).or_insert(binding);
     }
 
+    pub fn classify_as(&mut self, key: NodeKey, classification: ReferenceClassification) {
+        self.classifications.insert(key, classification);
+    }
+
     pub fn finish(self) -> BindingTable {
         BindingTable {
             scopes: self.scopes,
             bindings: self.drafts.into_iter().map(BindingDraft::finish).collect(),
             resolution: self.resolution,
+            classifications: self.classifications,
         }
     }
 }

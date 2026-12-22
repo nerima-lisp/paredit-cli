@@ -1,4 +1,4 @@
-use crate::convert_unless_to_if::usecase::plan_convert_unless_to_if;
+use crate::conditional_sugar::domain::plan_convert_unless_to_if;
 use paredit_core_cli::CliResult;
 pub type ConvertUnlessToIfArgs = crate::conditional_conversion::cli::ConditionalConversionArgs;
 pub fn convert_unless_to_if(args: ConvertUnlessToIfArgs) -> CliResult<()> {

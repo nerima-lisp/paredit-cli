@@ -23,6 +23,8 @@
 use std::io::{self, Read};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -32,6 +34,8 @@ use thiserror::Error;
 /// A command that could not be run at all.
 #[derive(Debug, Error)]
 pub enum ExternalError {
+    #[error("refusing external execution under read-only or dry-run authority")]
+    Refused,
     #[error("verification command is empty")]
     EmptyCommand,
     #[error("failed to spawn verification command {command:?}: {source}")]
@@ -56,6 +60,7 @@ pub struct VerificationOutcome {
     /// by the deadline.
     pub exit_code: Option<i32>,
     pub timed_out: bool,
+    pub output_limit_exceeded: bool,
     pub duration_ms: u64,
     pub stdout: String,
     pub stderr: String,
@@ -69,12 +74,18 @@ impl VerificationOutcome {
     /// would silently disarm the gate.
     #[must_use]
     pub fn passed(&self) -> bool {
-        !self.timed_out && self.exit_code == Some(0)
+        !self.timed_out && !self.output_limit_exceeded && self.exit_code == Some(0)
     }
 
     /// A one-line reason a caller can put in an error.
     #[must_use]
     pub fn failure_reason(&self) -> String {
+        if self.output_limit_exceeded {
+            return format!(
+                "verification command {:?} exceeded its output limit",
+                self.command
+            );
+        }
         if self.timed_out {
             return format!(
                 "verification command {:?} exceeded its budget after {}ms",
@@ -100,6 +111,7 @@ impl VerificationOutcome {
             "command": self.command,
             "exit_code": self.exit_code,
             "timed_out": self.timed_out,
+            "output_limit_exceeded": self.output_limit_exceeded,
             "duration_ms": self.duration_ms,
             "passed": self.passed(),
             "stdout": self.stdout,
@@ -112,6 +124,7 @@ impl VerificationOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerificationCommand {
     command: String,
+    direct: Option<(String, Vec<String>)>,
     working_directory: Option<PathBuf>,
     budget: Option<Duration>,
 }
@@ -132,6 +145,7 @@ impl VerificationCommand {
         }
         Ok(Self {
             command,
+            direct: None,
             working_directory: None,
             budget: None,
         })
@@ -162,8 +176,22 @@ impl VerificationCommand {
     /// first second — so the reader threads are what make the budget usable
     /// rather than an optimisation.
     pub fn run(&self) -> Result<VerificationOutcome, ExternalError> {
+        crate::authority::current()
+            .check(crate::authority::CommandEffect::ExternalExec, None)
+            .map_err(|_| ExternalError::Refused)?;
         let started = Instant::now();
-        let mut builder = shell_command(&self.command);
+        let mut builder = if let Some((program, arguments)) = &self.direct {
+            let mut builder = Command::new(program);
+            builder.args(arguments);
+            builder
+        } else {
+            shell_command(&self.command)
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt as _;
+            builder.process_group(0);
+        }
         if let Some(directory) = &self.working_directory {
             builder.current_dir(directory);
         }
@@ -177,19 +205,30 @@ impl VerificationCommand {
                 source,
             })?;
 
-        let stdout = child.stdout.take().map(drain);
-        let stderr = child.stderr.take().map(drain);
+        let overflow = Arc::new(AtomicBool::new(false));
+        let stdout = child
+            .stdout
+            .take()
+            .map(|pipe| drain(pipe, Arc::clone(&overflow)));
+        let stderr = child
+            .stderr
+            .take()
+            .map(|pipe| drain(pipe, Arc::clone(&overflow)));
 
-        let (status, timed_out) = self.wait_within_budget(&mut child)?;
+        let (status, timed_out) =
+            self.wait_within_budget(&mut child, &overflow, &stdout, &stderr)?;
         let duration = started.elapsed();
+        let stdout = stdout.map(join_reader).unwrap_or_default();
+        let stderr = stderr.map(join_reader).unwrap_or_default();
 
         Ok(VerificationOutcome {
             command: self.command.clone(),
             exit_code: status,
             timed_out,
+            output_limit_exceeded: overflow.load(Ordering::Relaxed),
             duration_ms: u64::try_from(duration.as_millis()).unwrap_or(u64::MAX),
-            stdout: stdout.map(join_reader).unwrap_or_default(),
-            stderr: stderr.map(join_reader).unwrap_or_default(),
+            stdout,
+            stderr,
         })
     }
 
@@ -197,35 +236,70 @@ impl VerificationCommand {
     ///
     /// Returns the exit code (absent when the child was killed or signalled)
     /// and whether the budget is what ended it.
-    fn wait_within_budget(&self, child: &mut Child) -> Result<(Option<i32>, bool), ExternalError> {
-        let Some(budget) = self.budget else {
-            let status = child.wait().map_err(|source| ExternalError::Wait {
-                command: self.command.clone(),
-                source,
-            })?;
-            return Ok((status.code(), false));
-        };
-
-        let deadline = Instant::now() + budget;
+    fn wait_within_budget(
+        &self,
+        child: &mut Child,
+        overflow: &AtomicBool,
+        stdout: &Option<thread::JoinHandle<String>>,
+        stderr: &Option<thread::JoinHandle<String>>,
+    ) -> Result<(Option<i32>, bool), ExternalError> {
+        let deadline = self
+            .budget
+            .and_then(|budget| Instant::now().checked_add(budget));
         loop {
-            match child.try_wait() {
+            let timed_out = deadline.is_some_and(|deadline| Instant::now() >= deadline);
+            if timed_out || overflow.load(Ordering::Relaxed) {
+                terminate_group(child);
+                let _ = child.wait();
+                return Ok((None, timed_out));
+            }
+            #[cfg(all(unix, not(target_os = "openbsd")))]
+            let status = {
+                let pid = i32::try_from(child.id())
+                    .ok()
+                    .and_then(rustix::process::Pid::from_raw)
+                    .ok_or_else(|| ExternalError::Wait {
+                        command: self.command.clone(),
+                        source: io::Error::other("invalid child process id"),
+                    })?;
+                let options = rustix::process::WaitIdOptions::EXITED
+                    | rustix::process::WaitIdOptions::NOHANG
+                    | rustix::process::WaitIdOptions::NOWAIT;
+                match rustix::process::waitid(rustix::process::WaitId::Pid(pid), options) {
+                    Ok(status) => {
+                        let drained = stdout.as_ref().is_none_or(thread::JoinHandle::is_finished)
+                            && stderr.as_ref().is_none_or(thread::JoinHandle::is_finished);
+                        if status.is_some() && drained {
+                            child.try_wait()
+                        } else {
+                            Ok(None)
+                        }
+                    }
+                    Err(error) => Err(io::Error::from_raw_os_error(error.raw_os_error())),
+                }
+            };
+            #[cfg(target_os = "openbsd")]
+            let status: io::Result<Option<std::process::ExitStatus>> = Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "safe process group waiting is unavailable on this platform",
+            ));
+            #[cfg(not(unix))]
+            let status = child.try_wait();
+            match status {
                 Ok(Some(status)) => return Ok((status.code(), false)),
                 Ok(None) => {}
                 Err(source) => {
+                    terminate_group(child);
+                    let _ = child.wait();
                     return Err(ExternalError::Wait {
                         command: self.command.clone(),
                         source,
                     });
                 }
             }
-            if Instant::now() >= deadline {
-                // A kill failure is not fatal: the child may have exited
-                // between the poll and the kill, which `wait` below settles.
-                let _ = child.kill();
-                let _ = child.wait();
-                return Ok((None, true));
-            }
-            thread::sleep(POLL_INTERVAL.min(deadline.saturating_duration_since(Instant::now())));
+            thread::sleep(deadline.map_or(POLL_INTERVAL, |deadline| {
+                POLL_INTERVAL.min(deadline.saturating_duration_since(Instant::now()))
+            }));
         }
     }
 }
@@ -235,15 +309,41 @@ impl VerificationCommand {
 /// Short enough that a timeout is reported promptly, long enough that waiting
 /// on a multi-minute test suite costs nothing measurable.
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
+const MAX_CAPTURE_BYTES: usize = 1024 * 1024;
+
+fn terminate_group(child: &mut Child) {
+    #[cfg(unix)]
+    if let Ok(raw) = i32::try_from(child.id()) {
+        if let Some(pid) =
+            rustix::process::Pid::from_raw(raw).filter(|pid| *pid != rustix::process::Pid::INIT)
+        {
+            let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+        }
+    }
+    let _ = child.kill();
+}
 
 /// Reads a pipe to end on its own thread.
-fn drain(mut source: impl Read + Send + 'static) -> thread::JoinHandle<String> {
+fn drain(
+    mut source: impl Read + Send + 'static,
+    overflow: Arc<AtomicBool>,
+) -> thread::JoinHandle<String> {
     thread::spawn(move || {
         let mut buffer = Vec::new();
         // A read failure means the output is unavailable, not that the command
         // failed; the exit status is the verdict, and losing the transcript
         // must not turn a passing check into an error.
-        let _ = source.read_to_end(&mut buffer);
+        let mut chunk = [0_u8; 8192];
+        while let Ok(count) = source.read(&mut chunk) {
+            if count == 0 {
+                break;
+            }
+            let available = MAX_CAPTURE_BYTES.saturating_sub(buffer.len());
+            buffer.extend_from_slice(&chunk[..count.min(available)]);
+            if count > available {
+                overflow.store(true, Ordering::Relaxed);
+            }
+        }
         String::from_utf8_lossy(&buffer).into_owned()
     })
 }
@@ -520,12 +620,23 @@ pub mod sbcl {
         source: &Path,
         fasl_output: &Path,
     ) -> Result<VerificationCommand, ExternalError> {
-        VerificationCommand::new(format!(
-            "{program} --non-interactive --no-userinit --no-sysinit \
-             --eval '(compile-file {} :output-file {})'",
+        let expression = format!(
+            "(compile-file {} :output-file {})",
             lisp_string(&source.display().to_string()),
             lisp_string(&fasl_output.display().to_string()),
-        ))
+        );
+        let mut command = VerificationCommand::new(program)?;
+        command.direct = Some((
+            program.to_owned(),
+            vec![
+                "--non-interactive".to_owned(),
+                "--no-userinit".to_owned(),
+                "--no-sysinit".to_owned(),
+                "--eval".to_owned(),
+                expression,
+            ],
+        ));
+        Ok(command)
     }
 
     /// Quotes a path as a Common Lisp string literal.
@@ -701,6 +812,64 @@ mod tests {
     use super::{ExternalError, VerificationCommand};
     #[cfg(unix)]
     use std::time::Duration;
+
+    #[cfg(unix)]
+    #[test]
+    fn sbcl_source_path_is_not_interpreted_by_a_shell() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let marker = directory.path().join("injected");
+        let source = format!("'; touch {}; #", marker.display());
+        let command = super::sbcl::compile_file_command(
+            "true",
+            std::path::Path::new(&source),
+            std::path::Path::new("output.fasl"),
+        )
+        .expect("command");
+        command.run().expect("run");
+        assert!(!marker.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn excessive_output_fails_the_verification() {
+        let outcome = VerificationCommand::new("head -c 1100000 /dev/zero")
+            .unwrap()
+            .with_budget(Some(Duration::from_secs(10)))
+            .run()
+            .unwrap();
+        assert!(!outcome.passed());
+        assert!(outcome.stdout.len() <= 1_048_576);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn timeout_terminates_descendants() {
+        let directory = tempfile::tempdir().unwrap();
+        let marker = directory.path().join("marker");
+        let command = format!("(sleep 0.4; touch '{}') & wait", marker.display());
+        let outcome = VerificationCommand::new(command)
+            .unwrap()
+            .with_budget(Some(Duration::from_millis(50)))
+            .run()
+            .unwrap();
+        assert!(outcome.timed_out);
+        assert!(!marker.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn timeout_applies_after_shell_exits_with_inherited_pipe() {
+        let directory = tempfile::tempdir().unwrap();
+        let marker = directory.path().join("marker");
+        let command = format!("(sleep 0.4; touch '{}') & exit 0", marker.display());
+        let outcome = VerificationCommand::new(command)
+            .unwrap()
+            .with_budget(Some(Duration::from_millis(50)))
+            .run()
+            .unwrap();
+        assert!(outcome.timed_out);
+        assert!(!marker.exists());
+    }
 
     #[test]
     fn an_empty_command_is_refused_before_spawning() {

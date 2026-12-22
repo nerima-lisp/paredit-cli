@@ -6,6 +6,7 @@ use paredit_core_syntax::sexpr::SymbolName;
 
 use super::plan::RefactorOperation;
 use super::preview::RefactorPreviewMode;
+use paredit_core_cli::args::DialectArg;
 use paredit_core_cli::args::OutputFormat;
 use paredit_core_cli::workspace_args::WorkspaceInputArgs;
 
@@ -17,6 +18,30 @@ pub struct WorkspaceRefactorExecuteArgs {
     /// Every input selector and filter this tool understands.
     #[command(flatten)]
     pub input: WorkspaceInputArgs,
+    /// Rewrite strategy.
+    #[arg(long, value_enum, default_value_t = RefactorPreviewMode::Symbol)]
+    pub mode: RefactorPreviewMode,
+    #[command(flatten)]
+    pub options: RefactorExecuteOptions,
+}
+
+#[derive(Debug, Args)]
+pub struct RefactorExecuteArgs {
+    /// Explicit input files.
+    #[arg(required = true)]
+    pub files: Vec<PathBuf>,
+    /// Override extension-based dialect detection.
+    #[arg(long)]
+    pub dialect: Option<DialectArg>,
+    /// Rewrite strategy.
+    #[arg(long, value_enum, default_value_t = RefactorPreviewMode::Function)]
+    pub mode: RefactorPreviewMode,
+    #[command(flatten)]
+    pub options: RefactorExecuteOptions,
+}
+
+#[derive(Debug, Args)]
+pub struct RefactorExecuteOptions {
     /// Exact symbol to replace.
     #[arg(long)]
     pub from: SymbolName,
@@ -26,9 +51,6 @@ pub struct WorkspaceRefactorExecuteArgs {
     /// Refactoring intent used to choose execute verification invariants.
     #[arg(long, value_enum, default_value_t = RefactorOperation::Rename)]
     pub operation: RefactorOperation,
-    /// Rewrite strategy.
-    #[arg(long, value_enum, default_value_t = RefactorPreviewMode::Symbol)]
-    pub mode: RefactorPreviewMode,
     /// Maximum rewritten text bytes included per file in JSON/text output.
     #[arg(long, default_value_t = 160)]
     pub max_preview_bytes: usize,

@@ -69,55 +69,7 @@ pub fn heads_with(view: &ExpressionView, name: &str) -> bool {
 pub fn is_symbol(view: &ExpressionView, name: &str) -> bool {
     scheme_atom(view) == Some(name)
 }
-
-/// The reader state at a node: inside a hard quote, or how deep in
-/// quasiquotation.
-///
-/// `hard` never clears, because `'` has no escape. `quasi` is a count so that
-/// `` ``(a ,,(f)) `` reaches code again at the right level rather than at the
-/// first comma.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct QuoteState {
-    hard: bool,
-    quasi: u32,
-}
-
-impl QuoteState {
-    const EVALUATED: Self = Self {
-        hard: false,
-        quasi: 0,
-    };
-
-    const fn is_data(self) -> bool {
-        self.hard || self.quasi > 0
-    }
-
-    /// The state inside a node, given the state outside it and the node's own
-    /// reader prefixes.
-    ///
-    /// `HashLiteral` is data-entering here and nowhere else in this workspace:
-    /// a Scheme vector constant is self-evaluating (R7RS 4.1.2), so its
-    /// elements are never code. `#'` and `#.` stay neutral — neither turns
-    /// code into data.
-    fn after_prefixes(mut self, view: &ExpressionView) -> Self {
-        for prefix in &view.reader_prefixes {
-            match prefix {
-                ReaderPrefix::Quote | ReaderPrefix::HashLiteral => self.hard = true,
-                ReaderPrefix::Quasiquote => self.quasi += 1,
-                ReaderPrefix::Unquote | ReaderPrefix::UnquoteSplicing => {
-                    self.quasi = self.quasi.saturating_sub(1);
-                }
-                _ => {}
-            }
-        }
-        self
-    }
-
-    const fn quoted(mut self) -> Self {
-        self.hard = true;
-        self
-    }
-}
+use paredit_core_lint_engine::view_eval::QuoteState;
 
 /// The long-hand `(quote …)`/`(quasiquote …)`, which hand-written Scheme and
 /// macro output both spell out.
@@ -137,9 +89,7 @@ enum QuoteKind {
     Unquote,
 }
 
-const fn span_contains(outer: ByteSpan, inner: ByteSpan) -> bool {
-    outer.start().get() <= inner.start().get() && inner.end().get() <= outer.end().get()
-}
+use paredit_core_lint_engine::view_eval::span_contains;
 
 /// The operators whose operands are macro *templates* rather than code.
 ///
@@ -255,7 +205,7 @@ fn enclosing_top_level_form(tree: &SyntaxTree, target: ByteSpan) -> Option<Expre
 fn context_within(form: &ExpressionView, target: ByteSpan) -> NodeContext {
     // The starting form's own prefixes count: `'(a (begin x))` is quoted by a
     // prefix on the top-level form itself, which no descent step would see.
-    let mut state = QuoteState::EVALUATED.after_prefixes(form);
+    let mut state = QuoteState::EVALUATED.after_prefixes_with_hash_literal(form);
     let mut parent_head = None;
     let mut in_macro_template = false;
     let mut view = form;
@@ -264,7 +214,7 @@ fn context_within(form: &ExpressionView, target: ByteSpan) -> NodeContext {
         if view.span == target {
             return NodeContext {
                 unevaluated: state.is_data(),
-                quasi_depth: state.quasi,
+                quasi_depth: state.quasi_depth(),
                 parent_head,
                 in_macro_template,
             };
@@ -280,28 +230,22 @@ fn context_within(form: &ExpressionView, target: ByteSpan) -> NodeContext {
         else {
             return NodeContext {
                 unevaluated: state.is_data(),
-                quasi_depth: state.quasi,
+                quasi_depth: state.quasi_depth(),
                 parent_head,
                 in_macro_template,
             };
         };
-        state = state.after_prefixes(child);
         // The head of `(quote x)` is `quote` itself, which is not data; only
         // the operands are. Skipping position 0 keeps `(quote …)` from
         // declaring its own operator quoted.
         let is_operand = position != 0;
         state = match quoting {
             Some(QuoteKind::Hard) if is_operand => state.quoted(),
-            Some(QuoteKind::Quasi) if is_operand => QuoteState {
-                quasi: state.quasi + 1,
-                ..state
-            },
-            Some(QuoteKind::Unquote) if is_operand => QuoteState {
-                quasi: state.quasi.saturating_sub(1),
-                ..state
-            },
+            Some(QuoteKind::Quasi) if is_operand => state.quasiquoted(),
+            Some(QuoteKind::Unquote) if is_operand => state.unquoted(),
             _ => state,
-        };
+        }
+        .after_prefixes_with_hash_literal(child);
         let head = scheme_head(view);
         if head.is_some_and(|head| MACRO_DEFINITION_HEADS.contains(&head)) {
             in_macro_template = true;
@@ -453,6 +397,12 @@ mod tests {
     fn a_nested_form_under_a_quote_prefix_is_data() {
         let tree = tree("'(a (begin x))");
         assert!(is_unevaluated_at(&tree, first_form(&tree, "begin")));
+    }
+
+    #[test]
+    fn unquote_escapes_quote_inside_a_longhand_template() {
+        let tree = tree("(quasiquote (quote (unquote (begin x))))");
+        assert!(!is_unevaluated_at(&tree, first_form(&tree, "begin")));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use crate::impact_report::usecase::ImpactRiskLevel as ApplicationImpactRiskLevel;
+use crate::impact_report::domain::ImpactRiskLevel as ApplicationImpactRiskLevel;
 use clap::Args;
 use clap::ValueEnum;
 use paredit_core_cli::args::DialectArg;

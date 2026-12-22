@@ -9,7 +9,7 @@ use super::*;
 /// with `downcast`.
 pub(super) fn dispatch(command: Command) -> CommandResult {
     match command {
-        Command::Inspect { command } => match command {
+        Command::Inspect { command, .. } => match command {
             command::InspectCommand::Check(args) => analysis_report::workflow::check(args)?,
             command::InspectCommand::Dialect(args) => analysis_report::workflow::dialect(args)?,
             command::InspectCommand::Stats(args) => analysis_report::workflow::stats(args)?,
@@ -1111,7 +1111,7 @@ pub(super) fn dispatch(command: Command) -> CommandResult {
                 basic_edit::workflow::unescape_string(args)?;
             }
         },
-        Command::Refactor { command } => match command {
+        Command::Refactor { command, .. } => match command {
             command::RefactorCommand::Plan(args) => refactor::workflow::refactor_plan(args)?,
             command::RefactorCommand::Verify(args) => refactor::workflow::verify_refactor(args)?,
             command::RefactorCommand::Preview(args) => refactor::workflow::refactor_preview(args)?,
@@ -1149,6 +1149,9 @@ pub(super) fn dispatch(command: Command) -> CommandResult {
             }
             command::RefactorCommand::WorkspaceExecute(args) => {
                 refactor::workflow::workspace_refactor_execute(args)?;
+            }
+            command::RefactorCommand::Execute(args) => {
+                refactor::workflow::refactor_execute(args)?;
             }
             command::RefactorCommand::RemoveDefinition(args) => {
                 definition_removal::remove_definition::remove_definition(args)?;

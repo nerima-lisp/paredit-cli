@@ -2,7 +2,7 @@ use paredit_core_cli::CliResult;
 use paredit_core_cli::safe_text;
 use serde_json::json;
 
-use crate::duplicate_method_report::usecase::{DuplicateMethodPolicy, DuplicateMethodSummary};
+use crate::duplicate_method_report::domain::{DuplicateMethodPolicy, DuplicateMethodSummary};
 use paredit_core_cli::args::OutputFormat;
 
 pub fn print_duplicate_method_report(
@@ -32,7 +32,7 @@ pub fn print_duplicate_method_report(
         OutputFormat::Json => {
             println!(
                 "{}",
-                serde_json::to_string_pretty(&json!({
+                paredit_core_cli::runtime::report_json(&json!({
                     "schema_version": 1,
                     "declared_count": summary.declared_count,
                     "duplicate_count": summary.duplicates.len(),

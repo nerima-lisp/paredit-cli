@@ -407,12 +407,27 @@ mod tests {
     fn iterative_local_traversal_handles_thirty_thousand_levels_with_one_path_copy() {
         const DEPTH: usize = 30_000;
 
-        let input = format!(
-            "(flet ((target (x) x)) {}target{})",
-            "(".repeat(DEPTH),
-            ")".repeat(DEPTH)
-        );
-        let tree = SyntaxTree::parse(&input).expect("parse deep tree");
+        let mut b = paredit_core_syntax::sexpr::test_support::TreeBuilder::new();
+        b.open();
+        b.atom("flet");
+        b.open();
+        b.open();
+        b.atom("target");
+        b.open();
+        b.atom("x");
+        b.close();
+        b.atom("x");
+        b.close();
+        b.close();
+        for _ in 0..DEPTH {
+            b.open();
+        }
+        b.atom("target");
+        for _ in 0..DEPTH {
+            b.close();
+        }
+        b.close();
+        let tree = b.finish();
         let enclosing_form_span = tree
             .select_path(&Path::root_child(0))
             .expect("select enclosing form")

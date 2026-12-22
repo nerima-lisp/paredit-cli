@@ -65,8 +65,8 @@ fn cli_writes_emacs_lisp_function_rename_without_touching_value_references() {
 }
 
 #[test]
-fn cli_writes_function_rename_skipping_labels_local_calls() {
-    assert_write_case(WriteCase {
+fn cli_refuses_function_rename_skipping_labels_local_calls() {
+    assert_refused_write_case(WriteCase {
         fixture_name: "rename-function-labels-shadowing",
         dialect: None,
         from: "helper",
@@ -85,8 +85,8 @@ fn cli_writes_function_rename_skipping_labels_local_calls() {
 }
 
 #[test]
-fn cli_writes_function_rename_inside_flet_binding_bodies_only() {
-    assert_write_case(WriteCase {
+fn cli_refuses_function_rename_inside_flet_binding_bodies_only() {
+    assert_refused_write_case(WriteCase {
         fixture_name: "rename-function-flet-shadowing",
         dialect: None,
         from: "helper",

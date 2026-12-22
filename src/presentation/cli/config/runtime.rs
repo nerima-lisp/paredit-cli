@@ -47,6 +47,9 @@ pub fn resolve(settings: &Settings) -> RuntimeSettings {
             .integer("output.max-tokens")
             .and_then(|budget| usize::try_from(budget).ok())
             .unwrap_or(0),
+        compact_json: settings.boolean("output.compact-json").unwrap_or(false),
+        omit_rewritten: false,
+        changed_only: false,
         language: settings
             .text("output.language")
             .and_then(Language::from_label)

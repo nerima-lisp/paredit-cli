@@ -137,46 +137,7 @@ pub(crate) fn is_lambda_form(view: &ExpressionView) -> bool {
 /// clears; a comma inside `` `(…) `` escapes back to code, so `quasi` counts up
 /// and down. A single `i32` depth counter cannot express that and has shipped
 /// elsewhere in this workspace as a false-positive source.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct QuoteState {
-    hard: bool,
-    quasi: u32,
-}
-
-impl QuoteState {
-    const EVALUATED: Self = Self {
-        hard: false,
-        quasi: 0,
-    };
-
-    const fn is_data(self) -> bool {
-        self.hard || self.quasi > 0
-    }
-
-    /// The state inside a node, given the state outside it and the node's own
-    /// reader prefixes.
-    ///
-    /// `#'`, `#+`, metadata and the rest are deliberately neutral: none of
-    /// them turns code into data.
-    fn after_prefixes(mut self, view: &ExpressionView) -> Self {
-        for prefix in &view.reader_prefixes {
-            match prefix {
-                ReaderPrefix::Quote => self.hard = true,
-                ReaderPrefix::Quasiquote => self.quasi += 1,
-                ReaderPrefix::Unquote | ReaderPrefix::UnquoteSplicing => {
-                    self.quasi = self.quasi.saturating_sub(1);
-                }
-                _ => {}
-            }
-        }
-        self
-    }
-
-    const fn quoted(mut self) -> Self {
-        self.hard = true;
-        self
-    }
-}
+use paredit_core_lint_engine::view_eval::QuoteState;
 
 /// The long-hand `(quote …)`, which the reader also produces for `'…` but
 /// which hand-written code and macro output both spell out.
@@ -215,9 +176,9 @@ pub(crate) fn is_unevaluated_at(tree: &SyntaxTree, target: ByteSpan) -> bool {
         else {
             return state.is_data();
         };
-        state = state.after_prefixes(child);
+        state = state.after_prefixes_with_absolute_quote(child);
         if quoting {
-            state = state.quoted();
+            state = state.absolutely_quoted();
         }
         view = child;
         if view.span == target {

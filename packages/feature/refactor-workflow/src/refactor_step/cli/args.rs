@@ -10,6 +10,9 @@ pub struct RefactorStepArgs {
     /// `refactor preview --manifest-out`.
     #[arg(long, value_name = "FILE")]
     pub manifest: PathBuf,
+    /// Restrict source paths to this workspace root.
+    #[arg(long)]
+    pub root: Option<PathBuf>,
     /// Refuse to run unless the manifest still hashes to this value.
     ///
     /// `refactor preview` prints the hash, and every manifest names this flag

@@ -36,6 +36,9 @@ struct Stamp {
 #[derive(Debug, Clone)]
 struct Entry {
     stamp: Stamp,
+    identity: PathBuf,
+    project_signature: Option<Vec<crate::lint::pipeline::Stamp>>,
+    project_generation: Option<u64>,
     dialect: Dialect,
     /// `Err` holds the parse failure, which is as worth caching as a success:
     /// a caller polling a file that does not parse would otherwise re-read it
@@ -47,6 +50,27 @@ struct Entry {
 struct Analysis {
     outline: Vec<Value>,
     findings: Vec<Value>,
+}
+
+fn invalidation_identity(path: &Path) -> PathBuf {
+    if paredit_core_cli::shared::open_regular_input_file(path).is_ok() {
+        if let Ok(identity) = std::fs::canonicalize(path) {
+            return identity;
+        }
+    }
+    let Some(name) = path.file_name() else {
+        return path.to_path_buf();
+    };
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    if let Some(root) = &paredit_core_safety::authority::current().root_guard {
+        if root.open_directory(parent).is_err() {
+            return path.to_path_buf();
+        }
+    }
+    std::fs::canonicalize(parent).map_or_else(|_| path.to_path_buf(), |parent| parent.join(name))
 }
 
 #[derive(Debug, Default)]
@@ -66,31 +90,52 @@ pub(super) struct Counters {
 }
 
 impl Cache {
-    fn stamp(path: &Path) -> Option<Stamp> {
-        let metadata = std::fs::metadata(path).ok()?;
-        Some(Stamp {
-            modified: metadata.modified().ok(),
-            length: metadata.len(),
-        })
-    }
-
     /// The analysis of `path`, computed once per (mtime, length).
     fn entry(&mut self, path: &Path) -> Result<Entry, String> {
-        let stamp = Self::stamp(path).ok_or_else(|| format!("cannot read {}", path.display()))?;
+        let file = paredit_core_cli::shared::open_regular_input_file(path)
+            .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+        let identity = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let metadata = file.metadata().map_err(|error| error.to_string())?;
+        let project = crate::lint::pipeline::project(path)
+            .map_err(|error| format!("input.unparsable: lint configuration error: {error}"))?;
+        let project_signature = project.as_ref().map(|project| project.signature());
+        let project_generation = project.as_ref().map(|project| project.generation());
+        let limit = paredit_core_safety::limits::effective().max_input_bytes;
+        if metadata.len() > limit {
+            return Err(format!(
+                "input {} exceeds the {limit}-byte limit",
+                path.display()
+            ));
+        }
+        let stamp = Stamp {
+            modified: metadata.modified().ok(),
+            length: metadata.len(),
+        };
         if let Some(cached) = self.entries.get(path) {
-            if cached.stamp == stamp {
+            if cached.stamp == stamp
+                && cached.identity == identity
+                && cached.project_signature == project_signature
+                && cached.project_generation == project_generation
+            {
                 self.hits += 1;
                 return Ok(cached.clone());
             }
         }
         self.misses += 1;
 
-        let text = std::fs::read_to_string(path)
-            .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+        let text = paredit_core_cli::shared::read_text_with_limit(
+            file,
+            limit,
+            &path.display().to_string(),
+        )
+        .map_err(|error| error.to_string())?;
         let dialect = Dialect::detect_in_source(Some(path), None, &text);
-        let analysis = analyze(path, &text, dialect);
+        let analysis = analyze(path, &text, dialect, project.as_deref());
         let entry = Entry {
             stamp,
+            identity,
+            project_signature,
+            project_generation,
             dialect,
             analysis,
         };
@@ -99,8 +144,20 @@ impl Cache {
     }
 
     fn invalidate(&mut self, path: Option<&Path>) -> usize {
+        crate::lint::pipeline::invalidate_projects();
         match path {
-            Some(path) => usize::from(self.entries.remove(path).is_some()),
+            Some(path) => {
+                let key = invalidation_identity(path);
+                let previous_identity = self.entries.get(path).map(|entry| entry.identity.clone());
+                let before = self.entries.len();
+                self.entries.retain(|cached_path, entry| {
+                    cached_path != path
+                        && cached_path != &key
+                        && entry.identity != key
+                        && previous_identity.as_ref() != Some(&entry.identity)
+                });
+                before - self.entries.len()
+            }
             None => {
                 let count = self.entries.len();
                 self.entries.clear();
@@ -127,7 +184,12 @@ impl Cache {
     }
 }
 
-fn analyze(path: &Path, text: &str, dialect: Dialect) -> Result<Analysis, String> {
+fn analyze(
+    path: &Path,
+    text: &str,
+    dialect: Dialect,
+    project: Option<&crate::lint::pipeline::Project>,
+) -> Result<Analysis, String> {
     let tree = SyntaxTree::parse_with_dialect(text, dialect).map_err(|error| error.to_string())?;
     let outline = tree
         .outline(|head| dialect.is_definition_head(head))
@@ -145,26 +207,34 @@ fn analyze(path: &Path, text: &str, dialect: Dialect) -> Result<Analysis, String
         })
         .collect();
 
-    let active = resolve_active_rules(&RuleFilter::default(), &[]).unwrap_or_default();
+    let default_active = resolve_active_rules(&RuleFilter::default(), &[]).unwrap_or_default();
+    let active = project.map_or(default_active.as_slice(), |project| {
+        project.active.as_slice()
+    });
     let findings = run_lint_pass(
         path,
         dialect,
         &tree,
         text,
         LintPassRequest {
-            active: &active,
+            active,
+            selection: Some(active),
             settings: None,
             measure: false,
         },
     )
     .map_err(|error| error.to_string())?
-    .findings
+    .findings;
+    let empty = crate::lint::custom::CustomRules::default();
+    let custom = project.map_or(&empty, |project| &project.custom);
+    let findings = crate::lint::pipeline::merge_custom(findings, custom, path, dialect, &tree);
+    let findings = crate::lint::pipeline::retain_unsuppressed(findings, text, &tree)
     .into_iter()
     .filter(|finding| active.contains(&finding.rule))
     .map(|finding| {
         json!({
             "rule": finding.rule,
-            "severity": rule_severity(finding.rule).as_str(),
+            "severity": project.map_or_else(|| rule_severity(finding.rule), |project| project.severity(finding.rule)).as_str(),
             "message": finding.message,
             "span": {
                 "start": finding.span.start().get(),

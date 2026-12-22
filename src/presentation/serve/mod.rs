@@ -37,7 +37,6 @@ mod service;
 use std::io::BufReader;
 use std::net::{IpAddr, TcpListener, TcpStream};
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
@@ -49,6 +48,8 @@ use paredit_core_jsonrpc::{ResponseError, error_codes};
 
 #[derive(Debug, Args)]
 pub(crate) struct ServeArgs {
+    #[arg(long, value_name = "DIR")]
+    pub(crate) root: Option<std::path::PathBuf>,
     /// Address to listen on. Port 0 asks the operating system for a free one,
     /// which is then printed.
     #[arg(long, default_value = "127.0.0.1:0")]
@@ -102,7 +103,8 @@ fn run(args: ServeArgs) -> Result<(), String> {
             return Err("--token must not be empty; an empty token authorizes everyone".to_owned());
         }
         Some(token) => token,
-        None => mint_token(&local.to_string()),
+        None => mint_token(&local.to_string())
+            .map_err(|error| format!("cannot obtain secure randomness: {error}"))?,
     };
 
     // The address and token go to stderr, so a caller can capture the JSON that
@@ -138,54 +140,27 @@ const fn is_loopback(address: IpAddr) -> bool {
 
 /// A session token.
 ///
-/// Read from the operating system's random device, because the alternatives
-/// are not good enough for something that authorizes reading files. A token
-/// derived from the clock and the process id is guessable by anyone who knows
-/// roughly when the server started — a search of about a billion, which is
-/// minutes of local brute force — and a heap address is not random enough
-/// either: two allocations in one process routinely land on the same address.
-///
-/// The clock-and-pid derivation survives only as the fallback for a platform
-/// with no random device. A process-local sequence prevents two fallback
-/// calls in the same clock tick from minting the same token.
-fn mint_token(address: &str) -> String {
-    mint_token_with(
-        address,
-        |bytes| {
-            // `read_exact`, never `fs::read`. `/dev/urandom` is a character
-            // device with no end, so a read-to-EOF never returns — it fills
-            // memory until the process dies.
-            std::fs::File::open("/dev/urandom")
-                .and_then(|mut device| std::io::Read::read_exact(&mut device, bytes))
-        },
-        || {
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |since| since.as_nanos())
-        },
-    )
+fn mint_token(address: &str) -> std::io::Result<String> {
+    mint_token_with(address, |bytes| {
+        // `read_exact`, never `fs::read`. `/dev/urandom` is a character
+        // device with no end, so a read-to-EOF never returns — it fills
+        // memory until the process dies.
+        std::fs::File::open("/dev/urandom")
+            .and_then(|mut device| std::io::Read::read_exact(&mut device, bytes))
+    })
 }
 
 fn mint_token_with(
     address: &str,
     read_random: impl FnOnce(&mut [u8; 32]) -> std::io::Result<()>,
-    fallback_nanos: impl FnOnce() -> u128,
-) -> String {
+) -> std::io::Result<String> {
     let mut hasher = blake3::Hasher::new();
     let mut bytes = [0_u8; 32];
-    match read_random(&mut bytes) {
-        Ok(()) => hasher.update(&bytes),
-        Err(_) => {
-            let nanos = fallback_nanos();
-            static FALLBACK_SEQUENCE: AtomicU64 = AtomicU64::new(0);
-            let sequence = FALLBACK_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-            hasher.update(&nanos.to_le_bytes());
-            hasher.update(&sequence.to_le_bytes())
-        }
-    };
+    read_random(&mut bytes)?;
+    hasher.update(&bytes);
     hasher.update(address.as_bytes());
     hasher.update(&std::process::id().to_le_bytes());
-    hasher.finalize().to_hex()[..32].to_owned()
+    Ok(hasher.finalize().to_hex()[..32].to_owned())
 }
 
 fn handle(
@@ -195,14 +170,37 @@ fn handle(
     token: &str,
 ) {
     let started = Instant::now();
-    let mut reader = BufReader::new(stream);
-    let request = match http::Request::read(&mut reader) {
+    if stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .is_err()
+        || stream
+            .set_write_timeout(Some(std::time::Duration::from_secs(5)))
+            .is_err()
+    {
+        return;
+    }
+    let mut reader = BufReader::with_capacity(1, stream);
+    let request = match http::Request::read(&mut reader, token) {
         Ok(request) => request,
         // Not a request, so not a request to count: a health checker that opens
         // and closes a socket would otherwise drag the latency total down.
         Err(http::RequestError::Closed) => return,
+        Err(http::RequestError::Unauthorized) => {
+            let _ = stream.shutdown(std::net::Shutdown::Read);
+            let _ = write_json(
+                stream,
+                401,
+                "Unauthorized",
+                &json!({ "error": "an Authorization: Bearer <token> header is required" }),
+            );
+            let _ = stream.shutdown(std::net::Shutdown::Write);
+            lock_metrics(metrics).record(started.elapsed());
+            return;
+        }
         Err(error) => {
+            let _ = stream.shutdown(std::net::Shutdown::Read);
             let _ = write(stream, 400, "Bad Request", &format!("{error}\n"));
+            let _ = stream.shutdown(std::net::Shutdown::Write);
             lock_metrics(metrics).record(started.elapsed());
             return;
         }
@@ -570,7 +568,9 @@ mod tests {
     /// have already seen — or hardcode outright.
     #[test]
     fn a_minted_token_is_hex_and_never_repeats() {
-        let tokens: Vec<String> = (0..8).map(|_| mint_token("127.0.0.1:9000")).collect();
+        let tokens: Vec<String> = (0..8)
+            .map(|_| mint_token("127.0.0.1:9000").unwrap())
+            .collect();
         for token in &tokens {
             assert_eq!(token.len(), 32);
             assert!(token.chars().all(|c| c.is_ascii_hexdigit()), "{token}");
@@ -587,33 +587,24 @@ mod tests {
 
     #[test]
     fn a_minted_token_uses_os_randomness_when_available() {
-        let token = mint_token_with(
-            "127.0.0.1:9000",
-            |bytes| {
-                bytes.fill(0xa5);
-                Ok(())
-            },
-            || panic!("the fallback clock must not be consulted"),
-        );
+        let token = mint_token_with("127.0.0.1:9000", |bytes| {
+            bytes.fill(0xa5);
+            Ok(())
+        })
+        .unwrap();
 
         assert_eq!(token.len(), 32);
         assert!(token.chars().all(|character| character.is_ascii_hexdigit()));
     }
 
     #[test]
-    fn a_failed_os_random_read_never_reuses_a_token_in_the_same_clock_tick() {
-        let first = mint_token_with(
-            "127.0.0.1:9000",
-            |_| Err(std::io::Error::other("unavailable")),
-            || 42,
+    fn a_failed_os_random_read_refuses_to_mint_a_token() {
+        assert!(
+            mint_token_with("127.0.0.1:9000", |_| Err(std::io::Error::other(
+                "unavailable"
+            )))
+            .is_err()
         );
-        let second = mint_token_with(
-            "127.0.0.1:9000",
-            |_| Err(std::io::Error::other("unavailable")),
-            || 42,
-        );
-
-        assert_ne!(first, second, "fallback tokens must include unique entropy");
     }
 
     #[test]

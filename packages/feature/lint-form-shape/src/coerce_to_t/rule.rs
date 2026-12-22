@@ -50,7 +50,7 @@ const HEADS: [NormalizedHead; 1] = [NormalizedHead::new("coerce")];
 /// The text key is kept rather than switched to the enum: both are correct
 /// now, and matching the two spellings the *replacement* can start with is the
 /// more direct statement of what this guard is for. It also stays right if a
-/// caller hands us synthesised text — `ReaderPrefix::as_source()` spells
+/// caller hands us synthesised text — `ReaderPrefix::as_source_for_dialect()` spells
 /// `UnquoteSplicing` as `,@`, so the enum no longer distinguishes the author's
 /// two spellings at all.
 fn is_spliced_operand(operand: &str) -> bool {

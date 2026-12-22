@@ -5,14 +5,16 @@ use crate::duplicate_let_bindings::cli::render::print_duplicate_let_binding_repo
 use crate::duplicate_let_bindings::usecase::{
     build_duplicate_let_binding_report, evaluate_fail_on_duplicate_policy,
 };
-use paredit_core_cli::shared::read_input_dialect_and_tree;
+use paredit_core_cli::report::analyze_files_ordered;
 
 pub fn duplicate_let_binding_report(args: DuplicateLetBindingReportArgs) -> CommandResult {
-    let mut reports = Vec::with_capacity(args.files.len());
-    for file in &args.files {
-        let (_, dialect, tree) = read_input_dialect_and_tree(Some(file.clone()), args.dialect)?;
-        reports.push(build_duplicate_let_binding_report(file, dialect, &tree)?);
-    }
+    let reports: Vec<_> =
+        analyze_files_ordered(&args.files, args.dialect, |file, dialect, tree, _| {
+            build_duplicate_let_binding_report(file, dialect, tree)
+                .map_err(paredit_core_cli::CommandFailure::from)
+        })
+        .into_iter()
+        .collect::<Result<_, _>>()?;
 
     let policy = evaluate_fail_on_duplicate_policy(args.fail_on_duplicate, &reports);
     let passed = policy.passed;

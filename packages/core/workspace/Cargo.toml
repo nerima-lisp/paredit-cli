@@ -10,12 +10,15 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+paredit-core-safety = { path = "../safety" }
 paredit-core-syntax = { path = "../syntax" }
 thiserror.workspace = true
 blake3.workspace = true
 serde_json.workspace = true
+serde = { version = "1.0", features = ["derive"] }
 cap-std.workspace = true
 libc.workspace = true
+tempfile = "3"
 
 [dev-dependencies]
 proptest.workspace = true

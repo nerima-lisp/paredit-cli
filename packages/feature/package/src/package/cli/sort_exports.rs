@@ -2,7 +2,7 @@ use paredit_core_cli::CliResult;
 
 use crate::error::PackageCommandError;
 
-use crate::package::usecase as package_usecase;
+use crate::package::domain as package_usecase;
 
 use super::{
     render::print_sort_package_exports_plan,

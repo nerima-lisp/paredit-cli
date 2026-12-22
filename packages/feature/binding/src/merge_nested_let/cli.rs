@@ -60,7 +60,7 @@ fn print_plan(plan: &MergeNestedLetPlan, written: bool, output: OutputFormat) ->
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "dialect": plan.dialect.label(), "path": plan.path.to_string(),
                 "form_span": { "start": plan.form_span.start().get(), "end": plan.form_span.end().get() },
                 "outer_binding_count": plan.outer_binding_count, "inner_binding_count": plan.inner_binding_count,

@@ -5,6 +5,7 @@ use paredit_core_syntax::sexpr::{Path, SymbolName, SyntaxTree};
 mod inference;
 mod pbt;
 mod planning;
+mod sensitivity;
 
 fn infer_at(input: &str, path: &[usize], explicit: &[&str]) -> Vec<String> {
     infer_at_dialect(Dialect::CommonLisp, input, path, explicit)

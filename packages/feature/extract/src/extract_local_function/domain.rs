@@ -899,7 +899,7 @@ fn common_lisp_control_tag_eq(
     }
 }
 
-fn reject_non_local_control_transfer(view: &ExpressionView) -> ExtractionResult<()> {
+pub(crate) fn reject_non_local_control_transfer(view: &ExpressionView) -> ExtractionResult<()> {
     let mut stack = vec![(
         view,
         0,
@@ -1560,41 +1560,57 @@ mod tests {
         .expect("lambda-list syntax is not a call");
     }
 
+    fn deep_capture_tree(function: bool) -> SyntaxTree {
+        let mut b = paredit_core_syntax::sexpr::test_support::TreeBuilder::new();
+        b.open();
+        b.atom("progn");
+        b.open();
+        b.atom("+");
+        b.atom("1");
+        b.atom("2");
+        b.close();
+        for _ in 0..30_000 {
+            b.open();
+        }
+        if function {
+            b.function_atom("compute");
+        } else {
+            b.atom("x");
+        }
+        for _ in 0..30_000 {
+            b.close();
+        }
+        b.close();
+        b.finish()
+    }
+
     #[test]
     fn deep_enclosing_form_does_not_overflow_the_stack() {
-        const DEPTH: usize = 30_000;
-        let mut input = String::from("(progn (+ 1 2) ");
-        input.push_str(&"(".repeat(DEPTH));
-        input.push('x');
-        input.push_str(&")".repeat(DEPTH));
-        input.push(')');
-
-        let result = plan(
-            &input,
-            &Path::from_indexes(vec![0, 1]),
-            &Path::from_indexes(vec![0]),
-            false,
-        )
-        .expect("deep extraction plan");
-        SyntaxTree::parse(&result.rewritten).expect("rewritten tree");
+        let tree = deep_capture_tree(false);
+        let selected = tree
+            .select_path(&Path::from_indexes(vec![0, 1]))
+            .expect("selected")
+            .span();
+        let view = tree
+            .select_path(&Path::root_child(0))
+            .expect("enclosing")
+            .view();
+        reject_existing_call_capture(&view, "compute", selected).expect("deep traversal");
     }
 
     #[test]
     fn deep_function_designator_is_rejected_without_overflowing_the_stack() {
-        const DEPTH: usize = 30_000;
-        let mut input = String::from("(progn (+ 1 2) ");
-        input.push_str(&"(".repeat(DEPTH));
-        input.push_str("#'compute");
-        input.push_str(&")".repeat(DEPTH));
-        input.push(')');
-
-        let error = plan(
-            &input,
-            &Path::from_indexes(vec![0, 1]),
-            &Path::from_indexes(vec![0]),
-            false,
-        )
-        .expect_err("deep function designator must be rejected");
+        let tree = deep_capture_tree(true);
+        let selected = tree
+            .select_path(&Path::from_indexes(vec![0, 1]))
+            .expect("selected")
+            .span();
+        let view = tree
+            .select_path(&Path::root_child(0))
+            .expect("enclosing")
+            .view();
+        let error = reject_existing_call_capture(&view, "compute", selected)
+            .expect_err("deep function designator must be rejected");
         assert!(error.to_string().contains("function designator"));
     }
 

@@ -20,13 +20,13 @@
 
 use std::path::PathBuf;
 
-use paredit_core_cli::report::line_of;
 use paredit_core_semantics::semantics::NodeKey;
 use paredit_core_semantics::semantics::binding::BindingTable;
 use paredit_core_semantics::semantics::typing::Ty;
 use paredit_core_semantics::semantics::typing::policy::narrowed_by_predicate;
 use paredit_core_syntax::common_lisp::common_lisp_operator_head_eq;
 use paredit_core_syntax::dialect::Dialect;
+use paredit_core_syntax::report_types::line_of;
 use paredit_core_syntax::sexpr::reader::atom_symbol_text;
 use paredit_core_syntax::sexpr::{ByteSpan, ExpressionKind, ExpressionView};
 use paredit_core_syntax::view_query::{is_paren_list, list_head};

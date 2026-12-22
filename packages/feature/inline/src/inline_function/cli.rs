@@ -1,5 +1,5 @@
 use crate::error::CallBindingError;
-use crate::inline_function::usecase::{
+use crate::inline_function::domain::{
     InlineCallSelection, InlineFunctionPlan, InlineFunctionRequest, plan_inline_function,
 };
 use clap::Args;
@@ -128,7 +128,7 @@ fn print_inline_function_plan(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "dialect": plan.dialect.label(),
                 "definition_path": plan.definition_path.to_string(),

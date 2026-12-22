@@ -21,6 +21,7 @@ use paredit_core_syntax::view_query::list_head;
 
 use crate::semantics::NodeKey;
 use crate::semantics::binding::BindingTable;
+use crate::semantics::value::service::{ConstantCache, evaluate_constant_cached};
 use crate::semantics::value::{LiteralValue, ValueTable, evaluate_constant};
 
 use super::super::model::{Ty, Type, TypeTable, TypeTableBuilder, meet};
@@ -34,6 +35,7 @@ pub(super) struct Ctx<'a> {
     pub(super) dialect: Dialect,
     pub(super) bindings: &'a BindingTable,
     pub(super) values: &'a ValueTable,
+    constants: ConstantCache,
     /// The file's own `(declaim (ftype (function (…) RETURN) name…))`
     /// declarations, keyed by lowercased function name. Consulted by
     /// [`calls`] the same way it consults the standard-function table.
@@ -48,6 +50,7 @@ pub fn build_type_table(
     tree: &SyntaxTree,
     bindings: &BindingTable,
     values: &ValueTable,
+    document: Option<&ExpressionView>,
 ) -> TypeTable {
     let mut builder = TypeTableBuilder::new();
     if !supports_type_inference(dialect) {
@@ -73,12 +76,20 @@ pub fn build_type_table(
         dialect,
         bindings,
         values,
+        constants: ConstantCache::default(),
         declared_returns: &declared_returns,
     };
     let narrowing = Narrowing::default();
 
-    for root in root_forms(tree) {
-        infer_view(&ctx, &narrowing, &root, &mut builder);
+    let owned;
+    let roots = if let Some(document) = document {
+        &document.children
+    } else {
+        owned = root_forms(tree);
+        &owned
+    };
+    for root in roots {
+        infer_view(&ctx, &narrowing, root, &mut builder);
     }
 
     builder.finish()
@@ -145,9 +156,10 @@ fn infer_atom(
     view: &ExpressionView,
     builder: &mut TypeTableBuilder,
 ) -> Type {
-    let literal_ty = evaluate_constant(ctx.dialect, view, ctx.bindings, ctx.values)
-        .as_known()
-        .map(ty_of_literal);
+    let literal_ty =
+        evaluate_constant_cached(ctx.dialect, view, ctx.bindings, ctx.values, &ctx.constants)
+            .as_known()
+            .map(ty_of_literal);
 
     let reference_ty = atom_symbol_span(view)
         .and_then(|span| ctx.bindings.resolve(NodeKey::atom(span)))
@@ -170,9 +182,10 @@ fn infer_list(
     // Covers folded arithmetic and decided `if`/`when`/`unless`/`and`/`or`:
     // whatever the value layer already proved a constant, this layer can
     // report the type of directly, on top of whatever else is found below.
-    let folded = evaluate_constant(ctx.dialect, view, ctx.bindings, ctx.values)
-        .as_known()
-        .map(ty_of_literal);
+    let folded =
+        evaluate_constant_cached(ctx.dialect, view, ctx.bindings, ctx.values, &ctx.constants)
+            .as_known()
+            .map(ty_of_literal);
 
     let Some(head) = list_head(view) else {
         return record(builder, view, folded);
@@ -295,9 +308,9 @@ mod tests {
 
     fn analyze_as(input: &str, dialect: Dialect) -> Analysis {
         let tree = SyntaxTree::parse_with_dialect(input, dialect).expect("parse");
-        let bindings = build_binding_table(dialect, &tree, input);
-        let values = build_value_table(dialect, &tree, &bindings);
-        let types = build_type_table(dialect, &tree, &bindings, &values);
+        let bindings = build_binding_table(dialect, &tree.root_view(), input);
+        let values = build_value_table(dialect, &tree, &bindings, None);
+        let types = build_type_table(dialect, &tree, &bindings, &values, None);
         Analysis {
             tree,
             source: input.to_owned(),
@@ -353,9 +366,9 @@ mod tests {
     fn a_dialect_without_type_inference_gets_an_empty_table() {
         let input = "(let [x 1] x)";
         let tree = SyntaxTree::parse_with_dialect(input, Dialect::Clojure).expect("parse");
-        let bindings = build_binding_table(Dialect::Clojure, &tree, input);
-        let values = build_value_table(Dialect::Clojure, &tree, &bindings);
-        let types = build_type_table(Dialect::Clojure, &tree, &bindings, &values);
+        let bindings = build_binding_table(Dialect::Clojure, &tree.root_view(), input);
+        let values = build_value_table(Dialect::Clojure, &tree, &bindings, None);
+        let types = build_type_table(Dialect::Clojure, &tree, &bindings, &values, None);
         assert_eq!(types.binding_count(), 0);
         assert_eq!(types.expression_count(), 0);
     }

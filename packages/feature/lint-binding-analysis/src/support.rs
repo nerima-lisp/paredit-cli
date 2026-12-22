@@ -365,65 +365,7 @@ pub fn looks_dynamically_bound(name: &str) -> bool {
     let bytes = unqualified(name).as_bytes();
     bytes.len() >= 3 && bytes[0] == b'*' && bytes[bytes.len() - 1] == b'*'
 }
-
-/// Whether the text at a point is code or data.
-///
-/// Two counters, not one depth: `'` is absorbing (nothing inside a hard quote
-/// is ever evaluated, and a `,` inside it does not undo it) while `` ` `` is
-/// a counter that `,` decrements. A single `i32` conflates them and reads
-/// ``  `(a ,b) `` and `'(a ,b)` the same way, which is wrong for the second.
-///
-/// Mirrors `paredit-feature-lint-condition-system`'s `QuoteState`; restated
-/// rather than shared because that one is private to its package and making it
-/// `pub` would create a feature-to-feature dependency.
-#[derive(Debug, Clone, Copy)]
-pub struct QuoteState {
-    hard: bool,
-    quasi: u32,
-}
-
-impl QuoteState {
-    pub const EVALUATED: Self = Self {
-        hard: false,
-        quasi: 0,
-    };
-
-    #[must_use]
-    pub const fn is_data(self) -> bool {
-        self.hard || self.quasi > 0
-    }
-
-    /// The state inside a node, given the state outside it and its own reader
-    /// prefixes. `#'`, `#.`, `#+` and metadata are neutral: none of them turns
-    /// code into data.
-    #[must_use]
-    pub fn after_prefixes(mut self, view: &ExpressionView) -> Self {
-        for prefix in &view.reader_prefixes {
-            match prefix {
-                ReaderPrefix::Quote => self.hard = true,
-                ReaderPrefix::Quasiquote => self.quasi += 1,
-                ReaderPrefix::Unquote | ReaderPrefix::UnquoteSplicing => {
-                    self.quasi = self.quasi.saturating_sub(1);
-                }
-                _ => {}
-            }
-        }
-        self
-    }
-
-    /// The state inside a long-hand `(quote …)`, which macro output spells out.
-    #[must_use]
-    pub const fn inside(self, view_is_quote_form: bool) -> Self {
-        if view_is_quote_form {
-            Self {
-                hard: true,
-                quasi: self.quasi,
-            }
-        } else {
-            self
-        }
-    }
-}
+pub use paredit_core_lint_engine::view_eval::QuoteState;
 
 /// The long-hand `(quote …)`.
 #[must_use]

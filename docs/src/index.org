@@ -21,7 +21,7 @@ The CLI has six source-facing namespaces:
 
 The first three split by what a change costs to undo; the last three by what you are trying to do, over a file set rather than one form.
 
-There are no legacy top-level command aliases. Beside the six there are =paredit config= and =paredit generate=, the =lsp= / =mcp= / =serve= / =tui= servers, and =paredit completions <shell>=. Forms are addressed with tree paths or byte offsets — see [[file:reference/selectors.org][Selecting forms]]. Automation and AI coding agents should start with the [[file:guide/agents.org][agent interface]], including =paredit inspect capabilities= for one-call discovery of the whole command surface.
+There are no legacy top-level command aliases. Other namespaces include =paredit config=, =paredit generate=, and =paredit schema=. The =lsp=, =mcp=, and =serve= commands provide integrations. =tui= and =editor= run interactive terminal interfaces, and =paredit completions <shell>= prints shell completions. Forms are addressed with tree paths or byte offsets; see [[file:reference/selectors.org][Selecting forms]]. Automation and AI coding agents should start with the [[file:guide/agents.org][agent interface]], including =paredit inspect capabilities= for one-call discovery of the whole command surface.
 
 * Install
 #+begin_src sh

@@ -4,7 +4,7 @@ use paredit_core_cli::CliResult;
 use paredit_core_cli::args::OutputFormat;
 use paredit_core_cli::report::next_command;
 use paredit_core_cli::safe_text;
-use paredit_feature_project_analysis::impact_report::usecase::summarize_impact_reports;
+use paredit_feature_project_analysis::impact_report::domain::summarize_impact_reports;
 use serde_json::json;
 
 pub fn print_refactor_plan(plan: &RefactorPlan, output: OutputFormat) -> CliResult<()> {
@@ -224,6 +224,8 @@ pub fn print_refactor_plan(plan: &RefactorPlan, output: OutputFormat) -> CliResu
                 "files": plan
                     .files
                     .iter()
+                    .filter(|report| !paredit_core_cli::runtime::current().changed_only
+                        || !report.definitions.is_empty() || !report.references.is_empty())
                     .map(|report| json!({
                         "path": report.path.display().to_string(),
                         "dialect": report.dialect.label(),
@@ -240,7 +242,7 @@ pub fn print_refactor_plan(plan: &RefactorPlan, output: OutputFormat) -> CliResu
             if let Some(commands) = next_commands_json {
                 payload["next_commands"] = commands;
             }
-            println!("{}", serde_json::to_string_pretty(&payload)?);
+            println!("{}", paredit_core_cli::runtime::report_json(&payload)?);
         }
     }
 

@@ -1,9 +1,14 @@
 use super::super::super::types::preview::RefactorPreview;
 use crate::refactor::usecase::execute::RefactorWriteRefusal;
 use paredit_core_cli::CliResult;
-use paredit_core_cli::shared::write_files_with_rollback;
+use paredit_core_cli::shared::{
+    ExpectedWriteTarget, write_files_with_rollback, write_files_with_rollback_expected,
+};
 
-pub fn write_refactor_preview(preview: &mut RefactorPreview) -> CliResult<()> {
+pub fn write_refactor_preview(
+    preview: &mut RefactorPreview,
+    expected: Option<&[ExpectedWriteTarget]>,
+) -> CliResult<()> {
     let write_plan = preview.write_plan();
 
     if !write_plan.write_requested() {
@@ -20,12 +25,39 @@ pub fn write_refactor_preview(preview: &mut RefactorPreview) -> CliResult<()> {
         }
     }
 
-    let mut written_files = Vec::with_capacity(write_plan.writable_indexes().len());
-    for index in write_plan.writable_indexes().iter().copied() {
-        let file = &preview.files[index];
-        written_files.push((file.path.clone(), file.rewritten.clone(), file.dialect));
+    if let Some(expected) = expected {
+        if expected.len() != preview.files.len() {
+            return Err(paredit_core_cli::error::FeatureRefusal::message(
+                paredit_core_cli::diagnosis::ErrorCode::GateFailed,
+                "refactor snapshot does not match preview",
+            )
+            .into());
+        }
+        let written_files = write_plan
+            .writable_indexes()
+            .iter()
+            .map(|&index| {
+                let file = &preview.files[index];
+                (
+                    file.path.clone(),
+                    file.rewritten.clone(),
+                    expected[index],
+                    file.dialect,
+                )
+            })
+            .collect::<Vec<_>>();
+        write_files_with_rollback_expected(written_files)?;
+    } else {
+        let written_files = write_plan
+            .writable_indexes()
+            .iter()
+            .map(|&index| {
+                let file = &preview.files[index];
+                (file.path.clone(), file.rewritten.clone(), file.dialect)
+            })
+            .collect::<Vec<_>>();
+        write_files_with_rollback(written_files)?;
     }
-    write_files_with_rollback(written_files)?;
 
     for index in write_plan.writable_indexes().iter().copied() {
         if let Some(file) = preview.files.get_mut(index) {

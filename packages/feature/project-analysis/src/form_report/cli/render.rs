@@ -47,7 +47,7 @@ pub fn print_form_report(report: &FormReport, output: OutputFormat) -> CliResult
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "dialect": report.dialect.label(),
                 "path": report.path.as_ref().map(ToString::to_string),

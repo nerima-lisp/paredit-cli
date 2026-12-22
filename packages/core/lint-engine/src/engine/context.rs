@@ -10,7 +10,7 @@ use paredit_core_semantics::semantics::typing::TypeTable;
 use paredit_core_semantics::semantics::typing::service::build_type_table;
 use paredit_core_semantics::semantics::value::{ValueTable, build_value_table};
 use paredit_core_syntax::dialect::Dialect;
-use paredit_core_syntax::sexpr::{ByteSpan, SyntaxTree};
+use paredit_core_syntax::sexpr::{ByteSpan, ExpressionView, SyntaxTree};
 
 use crate::model::{RuleSetting, RuleSettings};
 
@@ -36,6 +36,7 @@ pub struct RuleContext<'a> {
     tree: &'a SyntaxTree,
     source: &'a str,
     settings: &'a RuleSettings,
+    document: OnceCell<ExpressionView>,
     bindings: OnceCell<BindingTable>,
     values: OnceCell<ValueTable>,
     types: OnceCell<TypeTable>,
@@ -82,6 +83,7 @@ impl<'a> RuleContext<'a> {
             tree,
             source,
             settings: &NO_SETTINGS,
+            document: OnceCell::new(),
             bindings: OnceCell::new(),
             values: OnceCell::new(),
             types: OnceCell::new(),
@@ -112,13 +114,23 @@ impl<'a> RuleContext<'a> {
     /// the node it is checking at the same time.
     pub fn binding_table(&self) -> &BindingTable {
         self.bindings
-            .get_or_init(|| build_binding_table(self.dialect, self.tree, self.source))
+            .get_or_init(|| build_binding_table(self.dialect, self.document(), self.source))
+    }
+
+    fn document(&self) -> &ExpressionView {
+        self.document.get_or_init(|| self.tree.root_view())
     }
 
     /// What each binding in this file provably evaluates to.
     pub fn value_table(&self) -> &ValueTable {
-        self.values
-            .get_or_init(|| build_value_table(self.dialect, self.tree, self.binding_table()))
+        self.values.get_or_init(|| {
+            build_value_table(
+                self.dialect,
+                self.tree,
+                self.binding_table(),
+                Some(self.document()),
+            )
+        })
     }
 
     /// What each expression in this file is provably of type.
@@ -132,6 +144,7 @@ impl<'a> RuleContext<'a> {
                 self.tree,
                 self.binding_table(),
                 self.value_table(),
+                Some(self.document()),
             )
         })
     }

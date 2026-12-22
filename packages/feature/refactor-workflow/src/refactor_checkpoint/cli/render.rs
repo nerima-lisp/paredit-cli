@@ -23,7 +23,7 @@ pub fn print_create_checkpoint_result(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "report": "refactor create-checkpoint",
                 "name": result.name,
@@ -65,7 +65,7 @@ pub fn print_list_checkpoints_result(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "report": "refactor list-checkpoints",
                 "checkpoints_dir": result.checkpoints_dir.display().to_string(),
@@ -123,7 +123,7 @@ pub fn print_restore_checkpoint_result(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "report": "refactor restore-checkpoint",
                 "name": result.name,
@@ -189,7 +189,7 @@ pub fn print_delete_checkpoint_result(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "report": "refactor delete-checkpoint",
                 "name": result.name,

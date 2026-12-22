@@ -326,20 +326,10 @@ impl Formatter {
         let mut groups = Vec::new();
         let mut start = 0usize;
 
-        for (position, child) in children.iter().enumerate() {
-            let carries_metadata = tree
-                .node(*child)
-                .reader_prefixes()
-                .iter()
-                .any(|prefix| matches!(prefix, ReaderPrefix::Metadata));
-            if !carries_metadata {
-                groups.push(&children[start..=position]);
-                start = position + 1;
-            }
-        }
-        if start < children.len() {
-            // A trailing descriptor with nothing left to decorate.
-            groups.push(&children[start..]);
+        while start < children.len() {
+            let end = Self::logical_group_end(tree, children, start);
+            groups.push(&children[start..end]);
+            start = end;
         }
 
         groups

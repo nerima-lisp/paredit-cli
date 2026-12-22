@@ -312,7 +312,7 @@ fn print_json<F: Finding>(
 /// render", and an impossible case is a bad reason to introduce a panic into
 /// the one function every report in the workspace prints through.
 fn render_json(command: &'static str, document: &Value) -> CliResult<String> {
-    serde_json::to_string_pretty(document).map_err(|source| CliError::Json {
+    crate::runtime::report_json(document).map_err(|source| CliError::Json {
         context: format!("failed to render the {command} report"),
         source,
     })

@@ -26,6 +26,7 @@ use value_like::{
     let_binding_rename_parts, value_binding_rename_parts,
 };
 
+pub(super) use destructure::binding_pattern_name_spans;
 pub use forms::parameter_form_binds;
 pub use lambda_like::collect_enclosing_lambda_list_references;
 pub use scope::collect_symbol_atom_spans_unshadowed;

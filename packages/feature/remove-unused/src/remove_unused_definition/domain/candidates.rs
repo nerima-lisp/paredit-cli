@@ -4,11 +4,11 @@ use crate::remove_unused_definition::domain::types::{
     RemoveUnusedDefinitionInputFile, UnusedDefinitionDefinition,
 };
 use paredit_core_semantics::definition_reference::{
-    collect_package_form_spans, collect_reference_needles, collect_symbol_references,
+    CallableReferenceIndex, QuotedReferenceIndex, ValueReferenceIndex, ValueReferenceTargets,
+    WorkspaceReferenceIndex, collect_package_form_spans,
 };
-use paredit_core_syntax::common_lisp::common_lisp_symbol_reference_needle;
 use paredit_core_syntax::dialect::Dialect;
-use paredit_core_syntax::sexpr::{ByteSpan, ExpressionView, SymbolName, SyntaxTree};
+use paredit_core_syntax::sexpr::SymbolName;
 
 #[derive(Debug)]
 pub struct UnusedDefinitionItem {
@@ -36,36 +36,40 @@ pub fn collect_unused_definition_candidates(
         }
     }
 
-    let parsed_files = files
+    let symbols: Vec<SymbolName> = files
         .iter()
-        .map(|file| -> RemoveUnusedResult<_> {
-            let tree =
-                SyntaxTree::parse_with_dialect(&file.text, file.dialect).map_err(|source| {
-                    RemoveUnusedError::ParseFailed {
-                        path: file.path.display().to_string(),
-                        source,
-                    }
-                })?;
-            Ok((file, tree.root_view()))
-        })
-        .collect::<RemoveUnusedResult<Vec<_>>>()?;
-
-    let package_form_spans: Vec<Vec<ByteSpan>> = parsed_files
-        .iter()
-        .map(|(file, view)| {
-            let mut spans = Vec::new();
-            collect_package_form_spans(file.dialect, view, &mut spans);
-            spans
-        })
+        .flat_map(|file| &file.definitions)
+        .filter_map(|definition| definition.name.as_ref())
+        .filter_map(|name| SymbolName::new(name.clone()).ok())
         .collect();
-    let atom_needles: Vec<std::collections::HashSet<String>> = parsed_files
-        .iter()
-        .map(|(_, view)| {
-            let mut needles = std::collections::HashSet::new();
-            collect_reference_needles(view, &mut needles);
-            needles
-        })
-        .collect();
+    let targets =
+        ValueReferenceTargets::for_dialects(files.iter().map(|file| file.dialect), &symbols);
+    let mut references = WorkspaceReferenceIndex::default();
+    for (index, file) in files.iter().enumerate() {
+        if !file.parsed.matches(&file.text, file.dialect) {
+            return Err(RemoveUnusedError::SnapshotMismatch {
+                path: file.path.display().to_string(),
+            });
+        }
+        let tree = file
+            .parsed
+            .tree()
+            .map_err(|source| RemoveUnusedError::ParseFailed {
+                path: file.path.display().to_string(),
+                source: source.clone(),
+            })?;
+        let view = tree.root_view();
+        let mut package_form_spans = Vec::new();
+        collect_package_form_spans(file.dialect, &view, &mut package_form_spans);
+        let targets = targets
+            .iter()
+            .find(|targets| targets.dialect() == file.dialect)
+            .expect("targets exist for every input dialect");
+        let values = ValueReferenceIndex::new(&view, &file.text, targets);
+        let callable = CallableReferenceIndex::new(file.dialect, &view);
+        let quoted = QuotedReferenceIndex::new(file.dialect, &view);
+        references.add_file(index, &values, &callable, &quoted, &package_form_spans);
+    }
 
     // `--jobs` governs this fan-out.
     let worker_count = paredit_core_safety::limits::effective_jobs_or_available()
@@ -74,9 +78,7 @@ pub fn collect_unused_definition_candidates(
     let mut ordered: Vec<Option<RemoveUnusedResult<UnusedDefinitionFile>>> =
         (0..files.len()).map(|_| None).collect();
     std::thread::scope(|scope| -> RemoveUnusedResult<()> {
-        let parsed_files = &parsed_files;
-        let package_form_spans = &package_form_spans;
-        let atom_needles = &atom_needles;
+        let references = &references;
         let handles: Vec<_> = (0..worker_count)
             .map(|worker| {
                 scope.spawn(move || {
@@ -88,14 +90,7 @@ pub fn collect_unused_definition_candidates(
                         .map(|(file_index, file)| {
                             (
                                 file_index,
-                                file_unused_definition_candidates(
-                                    files,
-                                    parsed_files,
-                                    package_form_spans,
-                                    atom_needles,
-                                    file_index,
-                                    file,
-                                ),
+                                file_unused_definition_candidates(references, file_index, file),
                             )
                         })
                         .collect::<Vec<_>>()
@@ -116,10 +111,7 @@ pub fn collect_unused_definition_candidates(
 }
 
 fn file_unused_definition_candidates(
-    files: &[RemoveUnusedDefinitionInputFile],
-    parsed_files: &[(&RemoveUnusedDefinitionInputFile, ExpressionView)],
-    package_form_spans: &[Vec<ByteSpan>],
-    atom_needles: &[std::collections::HashSet<String>],
+    references: &WorkspaceReferenceIndex,
     file_index: usize,
     file: &RemoveUnusedDefinitionInputFile,
 ) -> RemoveUnusedResult<UnusedDefinitionFile> {
@@ -145,35 +137,13 @@ fn file_unused_definition_candidates(
     let definitions = named_definitions
         .into_iter()
         .map(|(definition, symbol)| {
-            let needle = common_lisp_symbol_reference_needle(symbol.as_str());
-            let references = files
-                .iter()
-                .enumerate()
-                .flat_map(|(other_index, other)| {
-                    let (_, other_view) = &parsed_files[other_index];
-                    let mut spans = Vec::new();
-                    if atom_needles[other_index].contains(&needle) {
-                        collect_symbol_references(
-                            other.dialect,
-                            other_view,
-                            &symbol,
-                            &other.text,
-                            &mut spans,
-                        );
-                        let package_spans = &package_form_spans[other_index];
-                        spans.retain(|span| {
-                            !package_spans
-                                .iter()
-                                .any(|package| package.contains_span(*span))
-                        });
-                    }
-                    spans
-                        .into_iter()
-                        .filter(move |span| {
-                            !(other_index == file_index && definition.span.contains_span(*span))
-                        })
-                        .map(|_span| DefinitionReference)
+            let references = references
+                .references(&symbol)
+                .filter(|reference| {
+                    !(reference.file_index == file_index
+                        && definition.span.contains_span(reference.span))
                 })
+                .map(|_| DefinitionReference)
                 .collect();
 
             UnusedDefinitionItem {

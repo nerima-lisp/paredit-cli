@@ -1,4 +1,4 @@
-use crate::naming_report::usecase::{NamingReportFile, NamingReportPolicy};
+use crate::naming_report::domain::{NamingReportFile, NamingReportPolicy};
 use paredit_core_cli::CliResult;
 use paredit_core_cli::args::OutputFormat;
 

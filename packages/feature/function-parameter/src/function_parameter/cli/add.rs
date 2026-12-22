@@ -1,6 +1,6 @@
 use paredit_core_cli::CliResult;
 
-use crate::function_parameter::usecase::{
+use crate::function_parameter::domain::{
     AddFunctionParameterRequest, FunctionParameterInsert, plan_add_function_parameter,
 };
 use paredit_core_cli::shared::read_input_and_dialect;

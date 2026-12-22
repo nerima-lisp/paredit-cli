@@ -3,7 +3,7 @@ use paredit_core_cli::CommandResult;
 use super::args::RenameAtArgs;
 use super::render::at::print_rename_at_plan;
 use super::shared::ensure_rename_changed;
-use crate::rename::usecase::{RenameAtRequest, plan_rename_at};
+use crate::rename::domain::{RenameAtRequest, plan_rename_at};
 use paredit_core_cli::shared::{read_input_and_dialect, write_file_with_rollback};
 use paredit_core_syntax::sexpr::ByteOffset;
 

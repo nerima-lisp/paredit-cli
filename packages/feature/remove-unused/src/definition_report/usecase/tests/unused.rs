@@ -8,7 +8,7 @@ fn unused_candidates_ignore_self_references_and_count_external_references() {
     let input = "(defun used () :ok)\n\
              (defun caller () (used))\n\
              (defun recursive-unused () (recursive-unused))\n";
-    let tree = SyntaxTree::parse(input).expect("parse input");
+    let tree = SyntaxTree::parse_with_dialect(input, Dialect::CommonLisp).expect("parse input");
     let parsed = build_parsed_definition_file(
         PathBuf::from("core.lisp"),
         Dialect::CommonLisp,
@@ -39,7 +39,7 @@ fn unused_candidates_ignore_self_references_and_count_external_references() {
 fn unused_candidates_count_unqualified_references_to_package_qualified_common_lisp_definition() {
     let input = "(defun cl-user:used () :ok)\n\
              (defun caller () (used))\n";
-    let tree = SyntaxTree::parse(input).expect("parse input");
+    let tree = SyntaxTree::parse_with_dialect(input, Dialect::CommonLisp).expect("parse input");
     let parsed = build_parsed_definition_file(
         PathBuf::from("core.lisp"),
         Dialect::CommonLisp,
@@ -72,7 +72,7 @@ fn unused_candidates_count_function_quote_and_quoted_dispatch_table_references()
                  (defun dispatch-target () 2)\n\
                  (defparameter *routes* (list (cons :get #'handler)))\n\
                  (defparameter *table* '((:dispatch 'dispatch-target)))\n";
-    let tree = SyntaxTree::parse(input).expect("parse input");
+    let tree = SyntaxTree::parse_with_dialect(input, Dialect::CommonLisp).expect("parse input");
     let parsed = build_parsed_definition_file(
         PathBuf::from("core.lisp"),
         Dialect::CommonLisp,
@@ -101,7 +101,7 @@ fn unused_candidates_count_function_quote_and_quoted_dispatch_table_references()
 #[test]
 fn policy_reports_fail_on_unused_and_required_minimum() {
     let input = "(defun stale () :stale)\n";
-    let tree = SyntaxTree::parse(input).expect("parse input");
+    let tree = SyntaxTree::parse_with_dialect(input, Dialect::CommonLisp).expect("parse input");
     let parsed = build_parsed_definition_file(
         PathBuf::from("core.lisp"),
         Dialect::CommonLisp,
@@ -132,7 +132,7 @@ fn policy_ignores_protected_category_candidates_for_fail_on_unused() {
     // should.
     let input = "(deftest stale-test () (is t))\n\
                  (defun stale-helper () 1)\n";
-    let tree = SyntaxTree::parse(input).expect("parse input");
+    let tree = SyntaxTree::parse_with_dialect(input, Dialect::CommonLisp).expect("parse input");
     let parsed = build_parsed_definition_file(
         PathBuf::from("core.lisp"),
         Dialect::CommonLisp,
@@ -161,7 +161,7 @@ fn policy_ignores_protected_category_candidates_for_fail_on_unused() {
 #[test]
 fn policy_passes_fail_on_unused_when_only_protected_category_is_unreferenced() {
     let input = "(deftest stale-test () (is t))\n";
-    let tree = SyntaxTree::parse(input).expect("parse input");
+    let tree = SyntaxTree::parse_with_dialect(input, Dialect::CommonLisp).expect("parse input");
     let parsed = build_parsed_definition_file(
         PathBuf::from("core.lisp"),
         Dialect::CommonLisp,

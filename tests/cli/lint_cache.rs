@@ -54,6 +54,23 @@ fn a_cached_run_reports_exactly_what_an_uncached_one_does() {
     assert_eq!(warm, uncached, "the warm run must match an uncached one");
 }
 
+#[test]
+fn warm_cache_still_checks_the_read_deadline() {
+    let dir = workspace("cache-deadline");
+    let cache = fresh_temp_dir("cache-deadline-store");
+    lint(&dir, Some(&cache));
+    paredit()
+        .args(["inspect", "lint"])
+        .arg(&dir)
+        .arg("--cache-dir")
+        .arg(&cache)
+        .args(["--timeout-ms", "0"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("exceeded the 0ms budget"))
+        .stderr(predicate::str::contains(".lisp"));
+}
+
 /// The bug a 1065-file corpus surfaced. The key is the file's *content*, so two
 /// files with identical bytes share one entry — which is correct, and is what
 /// makes a renamed or copied file hit. Storing the path in the cached value

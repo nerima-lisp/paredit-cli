@@ -165,14 +165,16 @@ fn rewrite_file_without_unused_definitions(
         rewritten = replace_span(&rewritten, expanded, "");
     }
 
-    SyntaxTree::parse_with_dialect(&rewritten, file.dialect).map_err(|source| {
-        RemoveUnusedError::WouldBecomeInvalid {
-            stage: "after",
-            what: "unused definitions",
-            path: file.path.display().to_string(),
-            source,
-        }
-    })?;
+    if rewritten != file.text {
+        SyntaxTree::parse_with_dialect(&rewritten, file.dialect).map_err(|source| {
+            RemoveUnusedError::WouldBecomeInvalid {
+                stage: "after",
+                what: "unused definitions",
+                path: file.path.display().to_string(),
+                source,
+            }
+        })?;
+    }
 
     Ok(rewritten)
 }

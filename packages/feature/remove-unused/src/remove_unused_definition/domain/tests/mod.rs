@@ -14,6 +14,35 @@ mod property;
 mod shadowing;
 mod validation;
 
+#[test]
+fn candidate_construction_reuses_parsed_trees() {
+    let (result, calls) = paredit_core_syntax::sexpr::measure_parse_calls(|| {
+        let files: Vec<_> = (0..8)
+            .map(|index| {
+                file_with_text(
+                    PathBuf::from(format!("{index}.lisp")),
+                    "(defun f () nil)",
+                    Vec::new(),
+                )
+            })
+            .collect();
+        super::candidates::collect_unused_definition_candidates(&files)
+    });
+    result.expect("candidates");
+    let (_, broken_calls) = paredit_core_syntax::sexpr::measure_parse_calls(|| {
+        for _ in 0..8 {
+            for _ in 0..2 {
+                SyntaxTree::parse_with_dialect("(defun f () nil)", Dialect::CommonLisp)
+                    .expect("parse fixture");
+            }
+        }
+    });
+    let once_per_file = |count| count == 8;
+    assert!(once_per_file(calls));
+    assert!(!once_per_file(broken_calls));
+    assert_eq!(broken_calls, 16);
+}
+
 fn file_with_definitions(
     text: &str,
     definitions: Vec<UnusedDefinitionDefinition>,
@@ -42,8 +71,8 @@ fn file_with_dialect(
         dialect,
         package: package.map(str::to_owned),
         definitions,
-        atoms: tree.atom_occurrences(),
         text: text.to_owned(),
+        parsed: paredit_core_syntax::sexpr::ParsedSnapshot::from_tree(tree),
     }
 }
 

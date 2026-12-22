@@ -2,7 +2,7 @@ use paredit_core_cli::CliResult;
 use paredit_core_cli::safe_text;
 use serde_json::json;
 
-use crate::function_parameter::usecase::MoveFunctionParameterPlan;
+use crate::function_parameter::domain::MoveFunctionParameterPlan;
 use paredit_core_cli::args::OutputFormat;
 
 pub fn print_move_function_parameter_plan(
@@ -48,7 +48,7 @@ pub fn print_move_function_parameter_plan(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "dialect": plan.dialect.label(),
                 "definition_path": plan.definition_path.to_string(),

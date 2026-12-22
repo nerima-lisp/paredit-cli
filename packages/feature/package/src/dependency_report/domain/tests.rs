@@ -24,7 +24,7 @@ fn system_edges(input: &str) -> Vec<(String, String)> {
 }
 
 #[test]
-fn collects_defsystem_depends_on_edges_with_the_declaring_system_as_source() {
+fn collects_defsystem_depends_on_edges_from_the_declaring_system() {
     let edges =
         system_edges(r#"(asdf:defsystem "my-system" :depends-on ("alexandria" "cl-ppcre"))"#);
     assert_eq!(

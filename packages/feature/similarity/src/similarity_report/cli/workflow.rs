@@ -58,7 +58,23 @@ pub fn similarity_report(args: SimilarityReportArgs) -> CommandResult {
         loaded: HashMap::new(),
     };
 
-    let (plan, cache_outcome) = match args.input.cache_dir.as_deref() {
+    let cache_dir = if paredit_core_safety::authority::current()
+        .check(
+            paredit_core_safety::authority::CommandEffect::CacheMutate,
+            None,
+        )
+        .is_err()
+    {
+        if args.input.clear_cache {
+            paredit_core_cli::runtime::check_effect(
+                paredit_core_safety::authority::CommandEffect::CacheMutate,
+            )?;
+        }
+        None
+    } else {
+        args.input.cache_dir.as_deref()
+    };
+    let (plan, cache_outcome) = match cache_dir {
         None => (build_similarity_report(&mut source, request)?, None),
         Some(directory) => {
             let cache = SimilarityResultCache::open(directory, args.input.clear_cache)?;

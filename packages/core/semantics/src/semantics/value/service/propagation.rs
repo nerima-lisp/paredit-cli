@@ -40,8 +40,9 @@ pub fn build_value_table(
     dialect: Dialect,
     tree: &SyntaxTree,
     bindings: &BindingTable,
+    document: Option<&ExpressionView>,
 ) -> ValueTable {
-    build_value_table_in_project(dialect, tree, bindings, None)
+    build_value_table_in_project(dialect, tree, bindings, None, document)
 }
 
 /// The same, with a project context to fall back on for constants this file
@@ -60,15 +61,22 @@ pub fn build_value_table_in_project(
     tree: &SyntaxTree,
     bindings: &BindingTable,
     project: Option<&ProjectConstants<'_>>,
+    document: Option<&ExpressionView>,
 ) -> ValueTable {
     let mut builder = ValueTableBuilder::new();
     if !supports_value_propagation(dialect) {
         return builder.finish();
     }
 
-    let roots = root_forms(tree);
+    let owned;
+    let roots = if let Some(document) = document {
+        &document.children
+    } else {
+        owned = root_forms(tree);
+        &owned
+    };
     // File-level constants first: a binding's initial form may reference one.
-    collect_constants(dialect, &roots, bindings, &mut builder);
+    collect_constants(dialect, roots, bindings, &mut builder);
 
     // Then the project's, and only into the gaps. The file's own answer is
     // the more local and more certain one, and a project constant that
@@ -95,7 +103,7 @@ pub fn build_value_table_in_project(
         }
         let before = builder.snapshot();
         let mut learned = 0;
-        for root in &roots {
+        for root in roots {
             learned += propagate_in(dialect, root, &targets, bindings, &before, &mut builder);
         }
         if learned == 0 {
@@ -292,8 +300,8 @@ mod tests {
 
     fn analyze_as(input: &str, dialect: Dialect) -> Analysis {
         let tree = SyntaxTree::parse_with_dialect(input, dialect).expect("parse");
-        let bindings = build_binding_table(dialect, &tree, input);
-        let values = build_value_table(dialect, &tree, &bindings);
+        let bindings = build_binding_table(dialect, &tree.root_view(), input);
+        let values = build_value_table(dialect, &tree, &bindings, None);
         Analysis {
             tree,
             bindings,
@@ -528,7 +536,7 @@ mod tests {
         let bindings: Vec<_> = trees
             .iter()
             .zip(sources)
-            .map(|(tree, text)| build_binding_table(Dialect::CommonLisp, tree, text))
+            .map(|(tree, text)| build_binding_table(Dialect::CommonLisp, &tree.root_view(), text))
             .collect();
         let packages: Vec<_> = trees
             .iter()
@@ -537,7 +545,7 @@ mod tests {
         let values: Vec<_> = trees
             .iter()
             .zip(&bindings)
-            .map(|(tree, binding)| build_value_table(Dialect::CommonLisp, tree, binding))
+            .map(|(tree, binding)| build_value_table(Dialect::CommonLisp, tree, binding, None))
             .collect();
 
         let files: Vec<ProjectFile<'_>> = (0..trees.len())
@@ -551,12 +559,17 @@ mod tests {
             &trees[index],
             &bindings[index],
             Some(&project),
+            None,
         );
 
         Analysis {
             tree: SyntaxTree::parse_with_dialect(sources[index], Dialect::CommonLisp)
                 .expect("parse"),
-            bindings: build_binding_table(Dialect::CommonLisp, &trees[index], sources[index]),
+            bindings: build_binding_table(
+                Dialect::CommonLisp,
+                &trees[index].root_view(),
+                sources[index],
+            ),
             values: table,
             source: sources[index].to_owned(),
         }
@@ -635,8 +648,8 @@ mod tests {
     fn a_non_common_lisp_file_gets_an_empty_table() {
         let input = "(let [x 1] x)";
         let tree = SyntaxTree::parse_with_dialect(input, Dialect::Clojure).expect("parse");
-        let bindings = build_binding_table(Dialect::Clojure, &tree, input);
-        let values = build_value_table(Dialect::Clojure, &tree, &bindings);
+        let bindings = build_binding_table(Dialect::Clojure, &tree.root_view(), input);
+        let values = build_value_table(Dialect::Clojure, &tree, &bindings, None);
         assert_eq!(values.binding_count(), 0);
         assert_eq!(values.constant_count(), 0);
     }

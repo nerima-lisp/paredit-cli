@@ -112,6 +112,10 @@ impl DialectReaderPolicy {
         Self { dialect }
     }
 
+    pub(super) const fn dialect(self) -> Dialect {
+        self.dialect
+    }
+
     pub(super) const fn additional_discarded_forms_for_prefix(self, prefix: ReaderPrefix) -> usize {
         if matches!(
             (self.dialect, prefix),
@@ -465,6 +469,7 @@ impl DialectReaderPolicy {
         bytes.get(pos).is_none_or(|byte| {
             self.is_whitespace(*byte)
                 || self.is_token_delimiter(*byte)
+                || matches!((self.dialect, *byte), (Dialect::Hy, b'~') | (Dialect::Carp, b'%'))
                 // Dialect first: `self.dialect` is loop-invariant across the
                 // per-byte calls this makes for every atom in the document, so
                 // for the nine dialects without long strings the test folds
@@ -945,34 +950,6 @@ impl DialectReaderPolicy {
     /// keep the shared reading: they are Hy's tuple and set literals, which
     /// really do contain forms.
     ///
-    /// ### Why `~` is *not* a prefix here yet
-    ///
-    /// `~` is Hy's unquote and `~@` its unquote-splice (`@reader_for("~")`
-    /// returns `(unquote ...)`, or `(unquote-splice ...)` when an `@`
-    /// follows), so a Hy `~foo` coming out as the bare atom `~foo` is wrong:
-    /// `QuoteState`'s quasiquote counter never comes back down, and every form
-    /// inside a Hy `` ` `` is treated as data. It suppresses findings rather
-    /// than inventing them.
-    ///
-    /// Adding the two arms is a three-line change and it *was* implemented and
-    /// measured. It is left out because it is not safe to ship on its own:
-    /// several formatter paths open a child list by pushing `delimiter.open()`
-    /// directly, without first writing that child's reader prefixes, so a
-    /// prefixed list reaching one of them is emitted with its prefix deleted.
-    /// `format_body_clause` and `format_sequence_list` are two; there are more.
-    ///
-    /// That bug is already live — `#(...)` in a Hy `cond` loses its `#` today,
-    /// turning a tuple into a call — but it is rare, because `#(` in clause
-    /// position is rare. Making `~` a prefix would aim it straight at the
-    /// single most common construct in Hy macro code. Measured over the 2825
-    /// file corpus with Hy's reader as the oracle, `edit format` newly changed
-    /// the *meaning* of 14 files that it had previously formatted correctly,
-    /// every one of them a dropped `~`/`~@`.
-    ///
-    /// So this waits on a formatter fix. It is a bug family across five files
-    /// in `sexpr::formatter`, it affects every dialect, and it needs its own
-    /// golden review — not a rider on a reader change.
-    ///
     /// ### `,` is not a reader macro in Hy
     ///
     /// Hy's `@reader_for` table has no `,` entry, and `NON_IDENT` — the
@@ -1013,6 +990,8 @@ impl DialectReaderPolicy {
         match (byte, next) {
             (b'#', Some(b'[')) => None,
             (b',', _) => None,
+            (b'~', Some(b'@')) => prefix(ReaderPrefix::UnquoteSplicing, 2),
+            (b'~', _) => prefix(ReaderPrefix::Unquote, 1),
             _ => self.classify_legacy(byte, next, third),
         }
     }
@@ -1051,17 +1030,6 @@ impl DialectReaderPolicy {
     /// each one an extra sibling that inflated its enclosing call's arity, so
     /// no argument-counting analysis was sound for Carp.
     ///
-    /// Two upstream forms are deliberately still not implemented here:
-    ///
-    /// * `%` / `%@` (unquote, unquote-splicing). Recognizing them would make
-    ///   the interior of every `` ` `` template read as code rather than data,
-    ///   which *adds* lint findings on macro bodies. That direction needs a
-    ///   per-dialect false-positive audit of its own, and leaving it reads
-    ///   templates as inert data -- the suppressing, safe direction.
-    /// * `{...}` dictionaries desugar to `(Map.from-array [(Pair.init k v)…])`
-    ///   in upstream's reader. Structurally they are already a brace list here,
-    ///   which is the right shape for a structural tool; the desugaring is a
-    ///   semantic concern.
     const fn classify_carp(byte: u8, next: Option<u8>) -> Option<ReaderMacro> {
         match byte {
             // A trailing `\` is a truncated character literal, not a symbol.
@@ -1076,6 +1044,8 @@ impl DialectReaderPolicy {
             b'&' => prefix(ReaderPrefix::Ref, 1),
             b'@' => prefix(ReaderPrefix::Copy, 1),
             b'~' => prefix(ReaderPrefix::Deref, 1),
+            b'%' if matches!(next, Some(b'@')) => prefix(ReaderPrefix::UnquoteSplicing, 2),
+            b'%' => prefix(ReaderPrefix::Unquote, 1),
             b'\'' => prefix(ReaderPrefix::Quote, 1),
             b'`' => prefix(ReaderPrefix::Quasiquote, 1),
             // `staticArray` matches the two-byte string `$[`; a `$` anywhere
@@ -1667,7 +1637,7 @@ impl DialectReaderPolicy {
             b'`' => prefix(ReaderPrefix::Quasiquote, 1),
             b'~' if next == Some(b'@') => prefix(ReaderPrefix::UnquoteSplicing, 2),
             b'~' => prefix(ReaderPrefix::Unquote, 1),
-            b'@' => prefix(ReaderPrefix::Function, 1),
+            b'@' => prefix(ReaderPrefix::Deref, 1),
             b'^' => prefix(ReaderPrefix::Metadata, 1),
             b'#' if next == Some(b'_') => Some(ReaderMacro::Discard { width: 2 }),
             b'#' if next == Some(b'?') && third == Some(b'@') && fourth == Some(b'(') => {

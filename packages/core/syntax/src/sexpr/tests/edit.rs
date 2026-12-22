@@ -1,4 +1,24 @@
 use super::*;
+
+#[test]
+fn splice_refuses_a_prefixed_list() {
+    let input = "(a '(b c))";
+    let tree = SyntaxTree::parse(input).unwrap();
+    let selection = tree.select_path(&parse_path("0.1")).unwrap();
+    assert!(matches!(
+        Edit::splice(input, &tree, selection),
+        Err(SexprError::Structure(StructureError::SpliceReaderPrefix))
+    ));
+}
+
+#[test]
+fn splice_preserves_adjacent_tokens() {
+    for (input, expected) in [("(a(b)c)", "(a b c)"), ("(a()b)", "(a b)")] {
+        let tree = SyntaxTree::parse(input).unwrap();
+        let selection = tree.select_path(&parse_path("0.1")).unwrap();
+        assert_eq!(Edit::splice(input, &tree, selection).unwrap(), expected);
+    }
+}
 use crate::dialect::Dialect;
 
 #[test]
@@ -125,6 +145,38 @@ fn transposes_expression_backward_while_keeping_trivia_in_place() {
     let result = Edit::transpose_backward(input, &tree, selection).unwrap();
     assert_eq!(result, "(beta  ;; slot comment\n alpha gamma)");
     SyntaxTree::parse(&result).expect("result stays balanced");
+}
+
+#[test]
+fn transpose_clojure_treats_consecutive_metadata_as_one_form() {
+    let input = "(root ^:private ^{:tag String} (build a) next)";
+    let expected = "(root next ^:private ^{:tag String} (build a))";
+    let tree = SyntaxTree::parse_with_dialect(input, crate::dialect::Dialect::Clojure).unwrap();
+    for path in ["0.1", "0.2", "0.3"] {
+        let selected = tree.select_path(&parse_path(path)).unwrap();
+        assert_eq!(
+            Edit::transpose_forward(input, &tree, selected).unwrap(),
+            expected
+        );
+    }
+    let next = tree.select_path(&parse_path("0.4")).unwrap();
+    assert_eq!(
+        Edit::transpose_backward(input, &tree, next).unwrap(),
+        expected
+    );
+    SyntaxTree::parse_with_dialect(expected, crate::dialect::Dialect::Clojure).unwrap();
+
+    let input = "(^:private ; metadata\n ^{:tag String} (build a) ; gap\n next)";
+    let tree = SyntaxTree::parse_with_dialect(input, crate::dialect::Dialect::Clojure).unwrap();
+    let selected = tree.select_path(&parse_path("0.0")).unwrap();
+    assert_eq!(
+        Edit::transpose_forward(input, &tree, selected).unwrap(),
+        "(next ; gap\n ^:private ; metadata\n ^{:tag String} (build a))"
+    );
+    let first = tree.select_path(&parse_path("0.0")).unwrap();
+    let last = tree.select_path(&parse_path("0.3")).unwrap();
+    assert!(Edit::transpose_backward(input, &tree, first).is_err());
+    assert!(Edit::transpose_forward(input, &tree, last).is_err());
 }
 
 #[test]

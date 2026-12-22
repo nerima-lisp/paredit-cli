@@ -3,7 +3,7 @@ use paredit_core_cli::CliResult;
 use serde_json::json;
 use std::path::PathBuf;
 
-use crate::rename_control::usecase::{
+use crate::rename_control::domain::{
     RenameControlPlan, RenameControlRequest, plan_rename_block, plan_rename_tag,
 };
 use paredit_core_cli::args::DialectArg;
@@ -88,7 +88,7 @@ fn print_plan(plan: &RenameControlPlan, written: bool, output: OutputFormat) -> 
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "dialect": plan.dialect.label(), "path": plan.path.to_string(),
                 "form_span": { "start": plan.form_span.start().get(), "end": plan.form_span.end().get() },
                 "reference_count": plan.reference_count, "changed": plan.changed,

@@ -2,7 +2,7 @@ use paredit_core_cli::CommandResult;
 
 use crate::undefined_package_report::cli::args::UndefinedPackageReportArgs;
 use crate::undefined_package_report::cli::render::print_undefined_package_report;
-use crate::undefined_package_report::usecase::{
+use crate::undefined_package_report::domain::{
     UndefinedPackagePolicyOptions, analyze_undefined_packages, collect_declared_package_names,
     collect_in_package_references, evaluate_undefined_package_policy,
 };

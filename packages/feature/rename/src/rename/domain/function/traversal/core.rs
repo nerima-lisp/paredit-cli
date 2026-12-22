@@ -172,6 +172,9 @@ pub fn collect_function_call_head_renames(
         );
     }
 
+    if dialect == Dialect::CommonLisp {
+        renames.retain(|occurrence| !occurrence.span.slice(tree.source()).starts_with("#:"));
+    }
     Ok(renames)
 }
 
@@ -269,6 +272,29 @@ fn collect_function_call_head_renames_from_frame<'a>(
             }
             if let Some(shape) = shape {
                 definition_body_range = Some(shape.body_range());
+                if context.dialect == Dialect::CommonLisp
+                    && paredit_core_syntax::common_lisp::normalize_common_lisp_operator_head(head)
+                        .eq_ignore_ascii_case("defstruct")
+                {
+                    if let Some(name_and_options) = view.children.get(1) {
+                        for (index, option) in
+                            name_and_options.children.iter().enumerate().skip(1).rev()
+                        {
+                            if list_head(option).is_some_and(|head| {
+                                head.eq_ignore_ascii_case(":print-function")
+                                    || head.eq_ignore_ascii_case(":print-object")
+                            }) {
+                                if let Some(expression) = option.children.get(1) {
+                                    let path = paths.descendant(state.path, [1, index, 1]);
+                                    stack.push(TraversalFrame {
+                                        view: expression,
+                                        state: state.with_quasiquote_depth(0).with_path(path),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
                 if is_macro_expander_definition(context.dialect, head) {
                     macro_expander_body_range = definition_body_range;
                 }

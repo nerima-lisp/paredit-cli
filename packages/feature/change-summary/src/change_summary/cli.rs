@@ -78,7 +78,7 @@ pub fn change_summary(args: ChangeSummaryArgs) -> CommandResult {
                 "draft": prose::draft(&summary),
                 "changes": summary.changes.iter().map(change_json).collect::<Vec<_>>(),
             });
-            println!("{}", serde_json::to_string_pretty(&report)?);
+            println!("{}", paredit_core_cli::runtime::report_json(&report)?);
         }
     }
 

@@ -9,7 +9,7 @@ use paredit_feature_project_inventory::test_map_report::usecase::build_test_map_
 
 use crate::generate_tests::cli::args::GenerateTestsArgs;
 use crate::generate_tests::cli::render::print_test_stub_plan;
-use crate::generate_tests::usecase::build_test_stubs;
+use crate::generate_tests::domain::build_test_stubs;
 
 pub fn generate_tests(args: GenerateTestsArgs) -> CliResult<()> {
     let files = expand_input_files(&args.files, args.dialect)?;

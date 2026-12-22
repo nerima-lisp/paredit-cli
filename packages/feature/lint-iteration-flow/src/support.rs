@@ -12,26 +12,6 @@ use paredit_core_syntax::sexpr::reader::atom_symbol_text;
 use paredit_core_syntax::sexpr::{ExpressionView, ReaderPrefix};
 use paredit_core_syntax::view_query::{is_paren_list, list_head, unqualified};
 
-/// Reader prefixes that make the form beneath them unevaluated data — a
-/// literal, or a macro template whose contents are not this call's code.
-///
-/// `Quasiquote` is included even though an unquote can re-introduce
-/// evaluation: descending into a template and reporting on it is how a lint
-/// rule warns about the *expansion* it never saw.
-fn is_unevaluated(view: &ExpressionView) -> bool {
-    view.reader_prefixes.iter().any(|prefix| {
-        matches!(
-            prefix,
-            ReaderPrefix::Quote
-                | ReaderPrefix::Quasiquote
-                | ReaderPrefix::Function
-                | ReaderPrefix::ReadEval
-                | ReaderPrefix::ReaderConditional
-                | ReaderPrefix::ReaderConditionalSplicing
-        )
-    })
-}
-
 /// The symbol a view names, if it reads as a plain variable name.
 ///
 /// Rejects anything that cannot be a variable a body assigns or reads: a
@@ -76,23 +56,28 @@ fn atom_names(view: &ExpressionView, name: &str) -> bool {
 }
 
 /// Calls `visit` on `root` and every descendant that is actually evaluated,
-/// pre-order, never descending beneath a quote or quasiquote.
+/// in pre-order, including escapes from quasiquoted templates.
 ///
 /// This is the walk every rule in this package uses instead of
 /// [`paredit_core_syntax::view_query::for_each_subview`], whose whole-tree
 /// recursion cannot tell a `(setq n 0)` that runs from one inside `'(setq n
 /// 0)` that does not.
 pub fn for_each_evaluated_subview(root: &ExpressionView, mut visit: impl FnMut(&ExpressionView)) {
-    fn recurse(view: &ExpressionView, visit: &mut impl FnMut(&ExpressionView)) {
-        if is_unevaluated(view) {
-            return;
-        }
-        visit(view);
-        for child in &view.children {
-            recurse(child, visit);
-        }
-    }
-    recurse(root, &mut visit);
+    paredit_core_lint_engine::view_eval::for_each_evaluated_subview_pruning(
+        root,
+        |view| {
+            view.reader_prefixes.iter().any(|prefix| {
+                matches!(
+                    prefix,
+                    ReaderPrefix::Function
+                        | ReaderPrefix::ReadEval
+                        | ReaderPrefix::ReaderConditional
+                        | ReaderPrefix::ReaderConditionalSplicing
+                )
+            })
+        },
+        &mut visit,
+    );
 }
 
 /// Binding operators whose binding specification is their second element.
@@ -183,21 +168,36 @@ pub fn may_rebind(root: &ExpressionView, name: &str) -> bool {
 /// variable read, and does not count. Quoted sub-forms do not count either.
 #[must_use]
 pub fn references_variable(root: &ExpressionView, name: &str) -> bool {
-    fn recurse(view: &ExpressionView, name: &str) -> bool {
-        if is_unevaluated(view) {
+    use paredit_core_lint_engine::view_eval::QuoteState;
+
+    fn recurse(view: &ExpressionView, name: &str, outer: QuoteState) -> bool {
+        if view.reader_prefixes.iter().any(|prefix| {
+            matches!(
+                prefix,
+                ReaderPrefix::Function
+                    | ReaderPrefix::ReadEval
+                    | ReaderPrefix::ReaderConditional
+                    | ReaderPrefix::ReaderConditionalSplicing
+            )
+        }) {
             return false;
         }
-        if atom_names(view, name) {
+        let state = outer.after_prefixes(view);
+        if state.is_unescapably_quoted() {
+            return false;
+        }
+        if !state.is_data() && atom_names(view, name) {
             return true;
         }
         // Skip child 0 of a `(...)` call: it is the operator being applied.
-        let skip_operator = usize::from(is_paren_list(view) && list_head(view).is_some());
+        let skip_operator =
+            usize::from(!state.is_data() && is_paren_list(view) && list_head(view).is_some());
         view.children
             .iter()
             .skip(skip_operator)
-            .any(|child| recurse(child, name))
+            .any(|child| recurse(child, name, state.for_child(view, child)))
     }
-    recurse(root, name)
+    recurse(root, name, QuoteState::EVALUATED)
 }
 
 #[cfg(test)]
@@ -271,6 +271,16 @@ mod tests {
     }
 
     #[test]
+    fn a_reference_escaped_from_a_template_is_a_variable_read() {
+        for source in ["(quasiquote ((unquote x)))", "`(,(identity x))"] {
+            assert!(
+                with_form(source, |view| references_variable(view, "x")),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
     fn a_string_containing_the_name_is_not_a_variable_read() {
         assert!(!with_form("(print \"total\")", |view| references_variable(
             view, "total"
@@ -314,5 +324,20 @@ mod tests {
             });
         });
         assert_eq!(heads, vec!["progn", "a", "c"]);
+    }
+
+    #[test]
+    fn unquote_in_a_template_is_evaluated() {
+        for source in ["`(a ,(setq n 1))", "(quasiquote (a (unquote (setq n 1))))"] {
+            let mut heads = Vec::new();
+            with_form(source, |view| {
+                for_each_evaluated_subview(view, |subview| {
+                    if let Some(head) = list_head(subview) {
+                        heads.push(head.to_owned());
+                    }
+                });
+            });
+            assert!(heads.contains(&"setq".to_owned()), "{source}: {heads:?}");
+        }
     }
 }

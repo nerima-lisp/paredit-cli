@@ -113,7 +113,7 @@ pub fn print_refactor_preview(preview: &RefactorPreview, output: OutputFormat) -
         OutputFormat::Json => {
             println!(
                 "{}",
-                serde_json::to_string_pretty(&refactor_preview_manifest_json(preview))?
+                paredit_core_cli::runtime::report_json(&refactor_preview_manifest_json(preview))?
             );
         }
     }

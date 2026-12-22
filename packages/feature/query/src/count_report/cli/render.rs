@@ -68,7 +68,7 @@ pub fn print_count_report(
                         .collect::<Vec<_>>()
                 );
             }
-            println!("{}", serde_json::to_string_pretty(&payload)?);
+            println!("{}", paredit_core_cli::runtime::report_json(&payload)?);
         }
     }
     Ok(())

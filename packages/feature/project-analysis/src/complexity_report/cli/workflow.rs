@@ -1,4 +1,4 @@
-use paredit_core_cli::shared::read_input_dialect_and_tree;
+use paredit_core_cli::shared::analyze_files_ordered_bounded;
 use paredit_core_cli::{CliResult, CommandResult};
 use std::collections::BTreeSet;
 use std::fs;
@@ -6,20 +6,22 @@ use std::path::PathBuf;
 
 use super::args::ComplexityReportArgs;
 use super::render::print_complexity_report;
-use crate::complexity_report::usecase::{
+use crate::complexity_report::domain::{
     ComplexityReportPolicyOptions, build_complexity_report, evaluate_complexity_report_policy,
 };
 use paredit_core_workspace::workspace::{WorkspaceDiscoveryOptions, discover_workspace_files};
 
 pub fn complexity_report(args: ComplexityReportArgs) -> CommandResult {
     let files = expand_complexity_report_inputs(&args.files, args.dialect)?;
-    let mut reports = Vec::with_capacity(files.len());
-
-    for file in &files {
-        let (_input, dialect, tree) =
-            read_input_dialect_and_tree(Some(file.clone()), args.dialect)?;
-        reports.push(build_complexity_report(file.clone(), dialect, &tree)?);
-    }
+    let reports = analyze_files_ordered_bounded(&files, args.dialect, |file, dialect, tree, _| {
+        Ok::<_, paredit_core_cli::CliError>(build_complexity_report(
+            file.to_path_buf(),
+            dialect,
+            tree,
+        )?)
+    })
+    .into_iter()
+    .collect::<CliResult<Vec<_>>>()?;
 
     let policy = evaluate_complexity_report_policy(
         ComplexityReportPolicyOptions::new(args.fail_on_max_depth),

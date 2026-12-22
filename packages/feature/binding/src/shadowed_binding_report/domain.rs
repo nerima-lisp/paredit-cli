@@ -7,7 +7,7 @@
 //! Scope, by design: this report only tracks two binding sources — a
 //! definition's own lambda-list parameters, and `let`/`let*`-family bindings
 //! at any nesting depth (reusing
-//! [`crate::let_report::usecase::build_let_report`] verbatim, so its notion of
+//! [`crate::let_report::domain::build_let_report`] verbatim, so its notion of
 //! a "binding" never drifts from the existing `inspect lets` report).
 //! Bindings introduced by `flet`/`labels`/inline `lambda` parameter lists are
 //! not tracked as scopes here, so shadowing relative to *those* binders is
@@ -21,7 +21,7 @@ use std::path::PathBuf;
 
 use paredit_core_cli::CliResult;
 
-use crate::let_report::usecase::build_let_report;
+use crate::let_report::domain::build_let_report;
 use paredit_core_syntax::common_lisp::CommonLispPackageDeclarationForm;
 use paredit_core_syntax::definition::definition_shape;
 use paredit_core_syntax::dialect::Dialect;

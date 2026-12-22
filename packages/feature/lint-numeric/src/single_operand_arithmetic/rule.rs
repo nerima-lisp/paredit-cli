@@ -38,12 +38,20 @@ impl LintRule for Rule {
         view: &ExpressionView,
         sink: &mut RuleSink<'_, '_>,
     ) -> LintResult<()> {
-        let context_slice = |span| context.slice(span).to_owned();
         let mut arithmetic_form_count = 0;
         let mut items = Vec::new();
         examine_arithmetic(view, &mut arithmetic_form_count, &mut items);
         for item in items {
             let span = item.span;
+            let message = format!(
+                "{} has a single operand; ({} X) is just X",
+                item.operator, item.operator
+            );
+            if !view.reader_prefixes.is_empty() && context.tree().has_comment_in(view.content_span)
+            {
+                sink.report(span, message);
+                continue;
+            }
             let fix = {
                 // Replace the wrapper with its sole operand, copied verbatim.
 
@@ -55,19 +63,17 @@ impl LintRule for Rule {
                 // prefix, which is almost all code, so nothing else moves.
                 RuleFix::single(
                     view.content_span,
-                    context_slice(item.inner_span),
+                    paredit_core_lint_engine::support::unwrap_form_replacement(
+                        context,
+                        view,
+                        Some(item.inner_span),
+                        "",
+                    ),
                     format!("Unwrap the single-operand {}", item.operator),
                 )
             };
 
-            sink.report_fixed(
-                span,
-                format!(
-                    "{} has a single operand; ({} X) is just X",
-                    item.operator, item.operator
-                ),
-                fix,
-            );
+            sink.report_fixed(span, message, fix);
         }
         Ok(())
     }
@@ -108,6 +114,11 @@ mod tests {
             fixed("(defmacro m (x) `(+ ,x))\n"),
             vec!["(defmacro m (x) `,x)\n".to_owned()]
         );
+    }
+
+    #[test]
+    fn prefixed_sum_with_comment_has_no_destructive_fix() {
+        assert_eq!(fixed("(,(+ ; note\n a))\n"), vec!["(,(+ ; note\n a))\n"]);
     }
 
     #[test]

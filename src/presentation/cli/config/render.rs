@@ -35,7 +35,7 @@ pub fn print_check(loaded: &Loaded, output: OutputFormat) -> CliResult<()> {
                     .map(diagnostic_json)
                     .collect::<Vec<_>>(),
             });
-            println!("{}", serde_json::to_string_pretty(&report)?);
+            println!("{}", paredit_core_cli::runtime::report_json(&report)?);
         }
         OutputFormat::Text => {
             println!("status\t{}", if errors == 0 { "ok" } else { "error" });
@@ -99,7 +99,7 @@ pub fn print_show(
                     injections.iter().map(injection_json).collect::<Vec<_>>()
                 }),
             });
-            println!("{}", serde_json::to_string_pretty(&report)?);
+            println!("{}", paredit_core_cli::runtime::report_json(&report)?);
         }
         OutputFormat::Text => {
             for source in &loaded.sources {
@@ -158,7 +158,7 @@ pub fn print_schema(output: OutputFormat) -> CliResult<()> {
                 "layers": ["default", "user", "repository", "directory", "explicit", "environment", "flag"],
                 "keys": schema::SCHEMA.iter().map(key_json).collect::<Vec<_>>(),
             });
-            println!("{}", serde_json::to_string_pretty(&report)?);
+            println!("{}", paredit_core_cli::runtime::report_json(&report)?);
         }
         OutputFormat::Text => {
             for entry in &schema::SCHEMA {
@@ -186,7 +186,7 @@ pub fn print_init(path: &Path, contents: &str, output: OutputFormat) -> CliResul
                 "bytes": contents.len(),
                 "key_count": schema::KEY_COUNT,
             });
-            println!("{}", serde_json::to_string_pretty(&report)?);
+            println!("{}", paredit_core_cli::runtime::report_json(&report)?);
         }
         OutputFormat::Text => {
             println!(

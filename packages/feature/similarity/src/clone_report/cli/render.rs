@@ -27,7 +27,7 @@ pub fn print_clone_classes(
     match output {
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "class_count": report.classes.len(),
                 "summary": {
@@ -109,7 +109,7 @@ pub fn print_clone_sequences(
     match output {
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "group_count": report.groups.len(),
                 "summary": {
@@ -208,7 +208,7 @@ pub fn print_clone_external(
     match output {
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "match_count": report.matches.len(),
                 "summary": {
@@ -281,7 +281,7 @@ pub fn print_clone_threshold(
     match output {
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "recommended_threshold": report.recommended.threshold,
                 "recommendation": {
@@ -365,7 +365,7 @@ pub fn print_clone_genealogy(
     match output {
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "genealogy_count": report.genealogies.len(),
                 "summary": {

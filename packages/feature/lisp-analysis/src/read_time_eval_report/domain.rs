@@ -36,7 +36,7 @@ use paredit_core_syntax::sexpr::{ByteSpan, ExpressionKind, ExpressionView, Synta
 use paredit_core_syntax::view_query::{atom_text, for_each_subview, is_paren_list};
 use serde_json::{Value, json};
 
-use paredit_core_cli::report::{FileFindings, Finding};
+use paredit_core_syntax::report_types::{FileFindings, Finding};
 
 /// How much of the evaluated form the finding quotes.
 const FORM_LIMIT: usize = 64;

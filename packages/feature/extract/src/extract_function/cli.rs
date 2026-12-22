@@ -1,4 +1,4 @@
-use crate::extract_function::usecase::{
+use crate::extract_function::domain::{
     ExtractFunctionInsert, ExtractFunctionPlan, ExtractFunctionRequest, plan_extract_function,
 };
 use clap::Args;
@@ -131,7 +131,7 @@ fn print_extract_function_plan(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "dialect": plan.dialect.label(),
                 "path": plan.path.as_ref().map(ToString::to_string),

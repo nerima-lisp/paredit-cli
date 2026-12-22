@@ -980,6 +980,8 @@ pub(super) enum RefactorCommand {
     WorkspacePreview(refactor::args::WorkspaceRefactorPreviewArgs),
     /// Execute a workspace refactor with preview gates and post-write verification.
     WorkspaceExecute(refactor::args::WorkspaceRefactorExecuteArgs),
+    /// Execute a refactor on explicit files with verification.
+    Execute(refactor::args::RefactorExecuteArgs),
     /// Plan or remove a top-level definition from one file.
     RemoveDefinition(definition_removal::args::RemoveDefinitionArgs),
     /// Plan or remove unused top-level definitions across explicit files.
@@ -1133,7 +1135,7 @@ pub(super) enum RefactorCommand {
 /// definition. Common Lisp only.
 #[derive(Debug, Subcommand)]
 #[command(
-    after_help = "Examples:\n  paredit generate defpackage --file src/app.lisp\n  paredit generate defsystem . --write\n  paredit generate tests src/app.lisp --into tests/app-tests.lisp --write\n  paredit generate accessors --file src/point.lisp --name point --write\n  paredit generate defgeneric --file src/app.lisp --write\n  paredit generate docstring --file src/app.lisp --name render --write"
+    after_help = "Examples:\n  paredit generate defpackage --file src/app.lisp\n  paredit generate defsystem . --write\n  paredit generate tests src/app.lisp --into tests/app-tests.lisp --write\n  paredit generate accessors --file src/point.lisp --select name:point --write\n  paredit generate defgeneric --file src/app.lisp --write\n  paredit generate docstring --file src/app.lisp --select name:render --write"
 )]
 pub(super) enum GenerateCommand {
     /// Generate a `defpackage` form from a file's own definitions and
@@ -1185,6 +1187,9 @@ pub(super) enum QueryCommand {
 pub(super) enum Command {
     /// Read-only inventory, validation, and analysis.
     Inspect {
+        /// Omit files with no results from supported multi-file JSON reports.
+        #[arg(long, global = true)]
+        changed_only: bool,
         #[command(subcommand)]
         command: InspectCommand,
     },
@@ -1195,6 +1200,12 @@ pub(super) enum Command {
     },
     /// Semantic refactors, including planning, previews, verification, and apply flows.
     Refactor {
+        /// Omit rewritten source from JSON output.
+        #[arg(long, global = true)]
+        omit_rewritten: bool,
+        /// Omit unchanged files from supported multi-file JSON reports.
+        #[arg(long, global = true)]
+        changed_only: bool,
         #[command(subcommand)]
         command: RefactorCommand,
     },

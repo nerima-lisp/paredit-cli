@@ -35,8 +35,8 @@ fn cli_writes_function_references_inside_reader_quoted_lambda_bodies_only() {
 }
 
 #[test]
-fn cli_writes_package_qualified_function_references_inside_symbol_macrolet_bodies() {
-    assert_write_case(WriteCase {
+fn cli_refuses_package_qualified_function_references_inside_symbol_macrolet_bodies() {
+    assert_refused_write_case(WriteCase {
         fixture_name: "rename-function-qualified-callable-references-symbol-macrolet",
         dialect: None,
         from: "helper",

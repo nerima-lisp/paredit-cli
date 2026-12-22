@@ -13,9 +13,9 @@
 
 use std::path::PathBuf;
 
-use paredit_core_cli::report::line_of;
 use paredit_core_semantics::semantics::binding::{Binding, BindingKind};
 use paredit_core_syntax::dialect::Dialect;
+use paredit_core_syntax::report_types::line_of;
 use paredit_core_syntax::sexpr::ByteSpan;
 
 use crate::constant_report::domain::literal_text;

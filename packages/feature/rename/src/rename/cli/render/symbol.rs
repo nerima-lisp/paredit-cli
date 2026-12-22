@@ -32,7 +32,7 @@ pub fn print_rename_plan(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "dialect": dialect.label(),
                 "from": from.as_str(),

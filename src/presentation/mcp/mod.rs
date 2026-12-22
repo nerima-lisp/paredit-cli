@@ -18,18 +18,21 @@ use paredit_core_jsonrpc::{Framing, serve_stdio};
 
 #[derive(Debug, Args)]
 pub(crate) struct McpArgs {
+    #[arg(long, value_name = "DIR")]
+    pub(crate) root: Option<std::path::PathBuf>,
     /// Refuse every command that would modify a file, whichever tool asks.
     ///
     /// For an agent pointed at a repository it should analyse and not edit. The
     /// refusal happens before the command runs, so it is a promise about the
     /// filesystem rather than a report about it.
     #[arg(long)]
-    read_only: bool,
+    pub(crate) read_only: bool,
 }
 
 pub(crate) fn mcp(args: McpArgs) -> ExitCode {
     let mut server = server::Server {
-        read_only: args.read_only,
+        read_only: args.read_only || paredit_core_safety::authority::current().read_only,
+        initialized: false,
     };
     // Line framing, not the language server's length-prefixed headers: MCP's
     // stdio transport specifies one JSON object per line.

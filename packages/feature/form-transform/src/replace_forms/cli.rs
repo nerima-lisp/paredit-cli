@@ -10,7 +10,7 @@ use paredit_core_syntax::sexpr::Path;
 use serde_json::json;
 use std::path::PathBuf;
 
-use crate::replace_forms::usecase::{ReplaceFormsPlan, ReplaceFormsRequest, plan_replace_forms};
+use crate::replace_forms::domain::{ReplaceFormsPlan, ReplaceFormsRequest, plan_replace_forms};
 use paredit_core_syntax::form_shape::FormShape;
 
 #[derive(Debug, Args)]
@@ -123,7 +123,7 @@ fn print_replace_forms_plan(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "file": path.map(|path| path.display().to_string()),
                 "dialect": dialect.label(),

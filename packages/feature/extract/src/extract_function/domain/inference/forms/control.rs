@@ -10,7 +10,7 @@ pub fn collect_inferred_extract_function_do(
     view: &ExpressionView,
     explicit_params: &[String],
     bound_params: &[String],
-    params: &mut Vec<String>,
+    params: &mut crate::extract_function::domain::inference::InferenceOutput,
     sequential_scope: bool,
 ) -> bool {
     let Some(binding_form) = view.children.get(1) else {
@@ -66,7 +66,7 @@ pub fn collect_inferred_extract_function_prog(
     view: &ExpressionView,
     explicit_params: &[String],
     bound_params: &[String],
-    params: &mut Vec<String>,
+    params: &mut crate::extract_function::domain::inference::InferenceOutput,
     sequential_scope: bool,
 ) -> bool {
     let Some(binding_form) = view.children.get(1) else {
@@ -109,7 +109,7 @@ fn collect_sequential_do_inits(
     binding_form: &ExpressionView,
     explicit_params: &[String],
     bound_params: &[String],
-    params: &mut Vec<String>,
+    params: &mut crate::extract_function::domain::inference::InferenceOutput,
 ) -> Vec<String> {
     let mut body_bound_params = bound_params.to_vec();
     for spec in &binding_form.children {
@@ -135,7 +135,7 @@ fn collect_parallel_do_inits(
     binding_form: &ExpressionView,
     explicit_params: &[String],
     bound_params: &[String],
-    params: &mut Vec<String>,
+    params: &mut crate::extract_function::domain::inference::InferenceOutput,
 ) -> Vec<String> {
     for spec in &binding_form.children {
         if let Some(init_form) = iteration_spec_init_form(spec) {

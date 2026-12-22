@@ -3,20 +3,19 @@
 use std::collections::HashSet;
 
 use crate::lexical_scope::BoundName;
+use crate::semantics::NodeKey;
 use paredit_core_syntax::common_lisp::{
     common_lisp_dynamic_binding_is_declared, common_lisp_reader_conditional_kind,
     common_lisp_reader_label_kind, is_common_lisp_declaration_form,
 };
 use paredit_core_syntax::dialect::Dialect;
 use paredit_core_syntax::emacs_lisp::EmacsLispOperator;
-use paredit_core_syntax::sexpr::reader::apply_reader_prefix_context;
-use paredit_core_syntax::sexpr::{
-    ByteSpan, ExpressionKind, ExpressionView, SymbolName, SyntaxTree,
-};
+use paredit_core_syntax::sexpr::reader::{apply_reader_prefix_context, atom_symbol_span};
+use paredit_core_syntax::sexpr::{ByteSpan, ExpressionKind, ExpressionView, SymbolName};
 
 use super::super::model::{
     BindingDraft, BindingId, BindingKind, BindingTable, BindingTableBuilder, OpacityCause,
-    OpacityCauseKind, ScopeId, SpecialBinding,
+    OpacityCauseKind, ReferenceClassification, ScopeId, SpecialBinding,
 };
 use super::emacs_lisp::EmacsLispDynamicScope;
 use super::opacity::head_has_registered_semantics;
@@ -24,12 +23,6 @@ use super::scope_stack::{Namespace, ScopeStack, SymbolIdentity};
 use super::special_names::SpecialNameIndex;
 
 /// Builds the binding table for one parsed file.
-///
-/// Common Lisp, Emacs Lisp, Scheme and Racket are analysed; every other
-/// dialect gets an empty table rather than a guessed one. The binding forms
-/// differ enough that a shared traversal would have to assume, and this layer
-/// records only what it can prove. An empty table reads as "nothing is
-/// statically known", which every consumer already has to handle.
 ///
 /// None of the three is a special case of the Common Lisp walk. Scheme is a
 /// Lisp-1 with case-sensitive identifiers and no `declare`/`special`
@@ -51,16 +44,12 @@ use super::special_names::SpecialNameIndex;
 /// the assertion below — pinning that the spans the table records index into
 /// the string the caller will slice with.
 #[must_use]
-pub fn build_binding_table(dialect: Dialect, tree: &SyntaxTree, input: &str) -> BindingTable {
+pub fn build_binding_table(
+    dialect: Dialect,
+    document: &ExpressionView,
+    input: &str,
+) -> BindingTable {
     let builder = BindingTableBuilder::new();
-    if !matches!(
-        dialect,
-        Dialect::CommonLisp | Dialect::EmacsLisp | Dialect::Scheme | Dialect::Racket
-    ) {
-        return builder.finish();
-    }
-
-    let document = tree.root_view();
     debug_assert!(
         document.span.end().get() <= input.len(),
         "the tree must have been parsed from `input`, since every span the \
@@ -72,17 +61,20 @@ pub fn build_binding_table(dialect: Dialect, tree: &SyntaxTree, input: &str) -> 
         // Only Common Lisp has a way to declare a binding special, so the
         // scan is skipped entirely elsewhere rather than run to find nothing.
         specials: if dialect == Dialect::CommonLisp {
-            SpecialNameIndex::scan(&document)
+            SpecialNameIndex::scan(document)
         } else {
             SpecialNameIndex::empty()
         },
         // Emacs Lisp answers the same question a different way, from the file
         // header and the `defvar`s in the file.
-        dynamic_scope: EmacsLispDynamicScope::of(dialect, tree, input),
-        document: &document,
+        dynamic_scope: EmacsLispDynamicScope::of(dialect, document, input),
+        document,
         builder,
         stack: ScopeStack::new(dialect),
         definitions: HashSet::new(),
+        classification_only: false,
+        case_keys: HashSet::new(),
+        case_key_depth: 0,
     };
 
     for child in &document.children {
@@ -116,6 +108,9 @@ pub(super) struct Walk<'a> {
     /// occurrence is not a reference to itself, and span identity is an exact
     /// test because `(span, kind)` pairs are unique across a tree.
     pub(super) definitions: HashSet<ByteSpan>,
+    pub(super) classification_only: bool,
+    case_keys: HashSet<ByteSpan>,
+    pub(super) case_key_depth: usize,
 }
 
 impl Walk<'_> {
@@ -126,6 +121,17 @@ impl Walk<'_> {
     /// table is that query turned inside out and a differential test pins the
     /// two together.
     pub(super) fn form(&mut self, view: &ExpressionView, scope: ScopeId, quasiquote_depth: usize) {
+        let key = self.case_keys.contains(&view.span);
+        self.case_key_depth += usize::from(key);
+        self.form_inner(view, scope, quasiquote_depth);
+        self.case_key_depth -= usize::from(key);
+    }
+
+    fn form_inner(&mut self, view: &ExpressionView, scope: ScopeId, quasiquote_depth: usize) {
+        if self.dialect == Dialect::Unknown {
+            self.classify_subtree(view, ReferenceClassification::Unknown);
+            return;
+        }
         let Some(quasiquote_depth) = apply_reader_prefix_context(view, quasiquote_depth) else {
             // Two unrelated refusals hide behind that `None`, and they deserve
             // different answers.
@@ -147,6 +153,8 @@ impl Walk<'_> {
                     OpacityCauseKind::QuotedOrReadTime,
                     view.span,
                 ));
+            } else {
+                self.classify_subtree(view, ReferenceClassification::NonEvaluated);
             }
             return;
         };
@@ -169,11 +177,78 @@ impl Walk<'_> {
             return;
         }
 
-        if self.binder(view, scope) {
+        if self.classification_only
+            && view
+                .children
+                .first()
+                .and_then(head_text)
+                .is_some_and(|head| {
+                    [
+                        "let",
+                        "let*",
+                        "lambda",
+                        "flet",
+                        "labels",
+                        "macrolet",
+                        "symbol-macrolet",
+                    ]
+                    .iter()
+                    .any(|binder| {
+                        paredit_core_syntax::common_lisp::common_lisp_operator_head_eq(head, binder)
+                    })
+                })
+        {
+            self.classify_subtree(view, ReferenceClassification::Unknown);
+            return;
+        }
+        if !self.classification_only && self.binder(view, scope) {
             return;
         }
 
+        if matches!(
+            self.dialect,
+            Dialect::Clojure | Dialect::Janet | Dialect::Fennel
+        ) && matches!(
+            view.delimiter,
+            Some(
+                paredit_core_syntax::sexpr::Delimiter::Bracket
+                    | paredit_core_syntax::sexpr::Delimiter::Brace
+            )
+        ) {
+            for child in &view.children {
+                self.form(child, scope, 0);
+            }
+            return;
+        }
+
+        if self.dialect == Dialect::CommonLisp
+            && view
+                .children
+                .first()
+                .and_then(head_text)
+                .is_some_and(|head| {
+                    [
+                        "case",
+                        "ecase",
+                        "ccase",
+                        "typecase",
+                        "etypecase",
+                        "ctypecase",
+                    ]
+                    .iter()
+                    .any(|name| {
+                        paredit_core_syntax::common_lisp::common_lisp_operator_head_eq(head, name)
+                    }) && self.stack.resolve(head, Namespace::Function).is_none()
+                })
+        {
+            for clause in view.children.iter().skip(2) {
+                if let Some(key) = clause.children.first() {
+                    self.case_keys.insert(key.span);
+                }
+            }
+        }
         self.call(view, scope);
+        self.record_special_declarations(view);
     }
 
     /// A form that binds nothing. It may still be a macro call that rebinds or
@@ -185,7 +260,14 @@ impl Walk<'_> {
         // A computed head (`((lambda ...) x)`) is as unreadable as an unknown
         // macro, so both land here. They are told apart in the cause: only an
         // unknown *name* is something a transparency table could ever fix.
-        if !head.is_some_and(|head| head_has_registered_semantics(self.dialect, head)) {
+        let unknown = !head.is_some_and(|head| {
+            head_has_registered_semantics(self.dialect, head)
+                && !(matches!(
+                    self.dialect,
+                    Dialect::Clojure | Dialect::Janet | Dialect::Fennel
+                ) && self.stack.resolve(head, Namespace::Function).is_some())
+        });
+        if unknown {
             let cause = match (head, first) {
                 (Some(_), Some(atom)) => {
                     OpacityCause::new(OpacityCauseKind::UnknownHead, atom.span)
@@ -195,7 +277,7 @@ impl Walk<'_> {
             self.mark_opaque(cause);
         }
 
-        if let Some(head) = head {
+        if let Some(head) = head.filter(|_| !self.classification_only) {
             self.record_assignments(view, head);
         }
 
@@ -203,6 +285,8 @@ impl Walk<'_> {
             // Head position reads the function namespace; every other
             // position reads the value namespace.
             if index == 0 && child.kind == ExpressionKind::Atom {
+                let key = self.case_keys.contains(&child.span);
+                self.case_key_depth += usize::from(key);
                 match apply_reader_prefix_context(child, 0) {
                     Some(depth) => self.atom_in(child, depth, Namespace::Function),
                     None => self.mark_opaque(OpacityCause::new(
@@ -210,9 +294,30 @@ impl Walk<'_> {
                         child.span,
                     )),
                 }
+                self.case_key_depth -= usize::from(key);
                 continue;
             }
             self.form(child, scope, 0);
+        }
+    }
+
+    pub(super) fn classify_subtree(
+        &mut self,
+        view: &ExpressionView,
+        classification: ReferenceClassification,
+    ) {
+        let classification = if self.case_key_depth > 0 {
+            ReferenceClassification::NonEvaluated
+        } else {
+            classification
+        };
+        let mut pending = vec![view];
+        while let Some(current) = pending.pop() {
+            if let Some(span) = atom_symbol_span(current) {
+                self.builder
+                    .classify_as(NodeKey::atom(span), classification);
+            }
+            pending.extend(&current.children);
         }
     }
 
@@ -223,6 +328,7 @@ impl Walk<'_> {
         let mut started = false;
         for form in forms {
             if !started && self.is_declaration_form(form) {
+                self.record_special_declarations(form);
                 continue;
             }
             started = true;
@@ -252,10 +358,56 @@ impl Walk<'_> {
         }
     }
 
+    pub(super) fn record_special_declarations(&mut self, view: &ExpressionView) {
+        if self.dialect != Dialect::CommonLisp {
+            return;
+        }
+        let Some(head) = view.children.first().and_then(head_text) else {
+            return;
+        };
+        if !["declare", "declaim", "proclaim"].iter().any(|expected| {
+            paredit_core_syntax::common_lisp::common_lisp_operator_head_eq(head, expected)
+        }) {
+            return;
+        }
+        for spec in &view.children[1..] {
+            if !spec
+                .children
+                .first()
+                .and_then(head_text)
+                .is_some_and(|head| {
+                    paredit_core_syntax::common_lisp::common_lisp_operator_head_eq(head, "special")
+                })
+            {
+                continue;
+            }
+            for name in &spec.children[1..] {
+                let (Some(text), Some(span)) = (
+                    paredit_core_syntax::sexpr::reader::atom_symbol_text(name),
+                    atom_symbol_span(name),
+                ) else {
+                    continue;
+                };
+                if let Some(binding) = self.stack.resolve(text, Namespace::Value) {
+                    self.builder.classify_as(
+                        NodeKey::atom(span),
+                        ReferenceClassification::Declaration {
+                            binding,
+                            namespace: super::super::model::ReferenceNamespace::Value,
+                        },
+                    );
+                }
+            }
+        }
+    }
+
     /// Records that every binding currently in scope encloses a region this
     /// layer cannot see through, and what that region was.
     pub(super) fn mark_opaque(&mut self, cause: OpacityCause) {
-        for id in self.stack.visible_ids() {
+        if self.classification_only {
+            return;
+        }
+        for id in self.stack.markable_ids() {
             self.builder.draft_mut(id).observe_opacity(cause);
         }
     }

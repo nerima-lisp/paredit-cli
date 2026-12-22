@@ -9,4 +9,6 @@ mod table;
 pub use binding::{Binding, BindingDraft};
 pub use facts::{BindingKind, OpacityCause, OpacityCauseKind, ScopeOpacity, SpecialBinding};
 pub use ids::{BindingId, ScopeId};
-pub use table::{BindingTable, BindingTableBuilder, Scope};
+pub use table::{
+    BindingTable, BindingTableBuilder, ReferenceClassification, ReferenceNamespace, Scope,
+};

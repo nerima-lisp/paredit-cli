@@ -231,8 +231,7 @@ impl Pattern {
             });
         };
 
-        let mut kinds = Vec::new();
-        convert(form, 0, &mut kinds)
+        Self::from_view(form)
     }
 
     /// Converts an already-parsed form into a pattern, without reading text.
@@ -244,8 +243,19 @@ impl Pattern {
     /// cheaper and simpler, and is exactly what [`Self::parse`] does after its
     /// own call to the reader.
     pub fn from_view(view: &ExpressionView) -> Result<Self, PatternError> {
+        Self::from_view_with_classifier(view, classify_atom, false)
+    }
+
+    /// Converts a form using a caller's atom classifier and ellipsis policy.
+    /// When `literal_non_trailing_rest` is true, a bare ellipsis before the
+    /// last list element is a literal rather than a rest marker.
+    pub fn from_view_with_classifier(
+        view: &ExpressionView,
+        classify: impl Fn(&str) -> Result<AtomToken, PatternError>,
+        literal_non_trailing_rest: bool,
+    ) -> Result<Self, PatternError> {
         let mut kinds = Vec::new();
-        convert(view, 0, &mut kinds)
+        convert(view, 0, &mut kinds, &classify, literal_non_trailing_rest)
     }
 
     /// Every literal atom this pattern requires, in no particular order.
@@ -403,6 +413,8 @@ fn convert(
     view: &ExpressionView,
     depth: usize,
     kinds: &mut Vec<(String, CaptureKind)>,
+    classify: &impl Fn(&str) -> Result<AtomToken, PatternError>,
+    literal_non_trailing_rest: bool,
 ) -> Result<Pattern, PatternError> {
     if depth > MAX_PATTERN_DEPTH {
         return Err(PatternError::TooDeep {
@@ -418,7 +430,7 @@ fn convert(
         ExpressionKind::Atom => {
             let text = view.text.as_deref().unwrap_or_default();
             let symbol = &text[view.symbol_offset.min(text.len())..];
-            match classify_atom(symbol)? {
+            match classify(symbol)? {
                 AtomToken::Wildcard { capture, kind } => {
                     if let Some(name) = &capture {
                         record_kind(kinds, name, kind)?;
@@ -446,15 +458,30 @@ fn convert(
             let mut rest = None;
             let mut ellipsis_count = 0usize;
 
-            for child in &view.children {
+            for (index, child) in view.children.iter().enumerate() {
                 let token = (child.kind == ExpressionKind::Atom
                     && child.reader_prefixes.is_empty())
                 .then(|| {
                     let text = child.text.as_deref().unwrap_or_default();
-                    classify_atom(&text[child.symbol_offset.min(text.len())..])
+                    classify(&text[child.symbol_offset.min(text.len())..])
                 })
                 .transpose()?;
                 if let Some(AtomToken::Rest(marker)) = token {
+                    if literal_non_trailing_rest
+                        && marker.capture.is_none()
+                        && index + 1 < view.children.len()
+                    {
+                        let literal = Pattern::Atom {
+                            text: "...".to_owned(),
+                            prefixes: Vec::new(),
+                        };
+                        if rest.is_some() {
+                            after.push(literal);
+                        } else {
+                            before.push(literal);
+                        }
+                        continue;
+                    }
                     ellipsis_count += 1;
                     if let Some(name) = &marker.capture {
                         record_kind(kinds, name, CaptureKind::Any)?;
@@ -462,7 +489,8 @@ fn convert(
                     rest = Some(marker);
                     continue;
                 }
-                let converted = convert(child, depth + 1, kinds)?;
+                let converted =
+                    convert(child, depth + 1, kinds, classify, literal_non_trailing_rest)?;
                 if rest.is_some() {
                     after.push(converted);
                 } else {

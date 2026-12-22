@@ -34,6 +34,8 @@ enum CapabilitiesSchemaVersion {
     V2,
     #[value(name = "3")]
     V3,
+    #[value(name = "4")]
+    V4,
 }
 
 impl CapabilitiesSchemaVersion {
@@ -42,6 +44,7 @@ impl CapabilitiesSchemaVersion {
             Self::V1 => 1,
             Self::V2 => 2,
             Self::V3 => 3,
+            Self::V4 => 4,
         }
     }
 
@@ -65,11 +68,26 @@ pub(super) struct CapabilitiesArgs {
     /// Honours --schema-version; ignores --output, since a schema is JSON.
     #[arg(long, value_enum, default_value_t = CapabilitiesEmit::Catalog)]
     emit: CapabilitiesEmit,
+    /// Limit the catalog to this namespace.
+    #[arg(long)]
+    namespace: Option<String>,
+    /// Limit the catalog to this command name or path.
+    #[arg(long)]
+    command: Option<String>,
+    /// Match command paths and descriptions containing this text.
+    #[arg(long)]
+    query: Option<String>,
+    /// Show command names without argument details.
+    #[arg(long)]
+    summary: bool,
+    /// Omit global arguments from command entries.
+    #[arg(long)]
+    exclude_global_args: bool,
 }
 
 pub(super) fn capabilities(args: CapabilitiesArgs) -> CliResult<()> {
     if matches!(args.emit, CapabilitiesEmit::Schema) {
-        return write_stdout(&serde_json::to_string_pretty(
+        return write_stdout(&paredit_core_cli::runtime::json_string(
             &schema::capabilities_schema(args.schema_version.number()),
         )?);
     }
@@ -80,6 +98,35 @@ pub(super) fn capabilities(args: CapabilitiesArgs) -> CliResult<()> {
     let mut root = super::Cli::command();
     root.build();
     let root = root;
+    let scope = if let Some(namespace) = &args.namespace {
+        root.get_subcommands()
+            .find(|command| command.get_name() == namespace)
+            .ok_or_else(|| paredit_core_cli::ArgumentError::FlagCombination {
+                message: format!("unknown namespace: {namespace}"),
+            })?
+    } else {
+        &root
+    };
+    if let Some(wanted) = &args.command {
+        fn contains(command: &ClapCommand, wanted: &str, path: &str) -> bool {
+            command.get_subcommands().any(|child| {
+                let name = child.get_name();
+                let full = if path.is_empty() {
+                    name.to_owned()
+                } else {
+                    format!("{path} {name}")
+                };
+                name == wanted || full == wanted || contains(child, wanted, &full)
+            })
+        }
+        let prefix = args.namespace.as_deref().unwrap_or("");
+        if !contains(scope, wanted, prefix) {
+            return Err(paredit_core_cli::ArgumentError::FlagCombination {
+                message: format!("unknown command: {wanted}"),
+            }
+            .into());
+        }
+    }
     match args.output {
         OutputFormat::Json => {
             let mut report = json!({
@@ -93,15 +140,111 @@ pub(super) fn capabilities(args: CapabilitiesArgs) -> CliResult<()> {
                 report["dialect_contract"] =
                     super::contract::dialect_contract_report(args.schema_version.number());
             }
-            write_stdout(&serde_json::to_string_pretty(&report)?)?;
+            let globals: std::collections::HashSet<&str> = root
+                .get_arguments()
+                .filter(|arg| arg.is_global_set())
+                .map(|arg| arg.get_id().as_str())
+                .collect();
+            if matches!(args.schema_version, CapabilitiesSchemaVersion::V4) {
+                let mut root_args = argument_reports(&root, args.schema_version);
+                root_args.retain(|arg| arg["id"].as_str().is_some_and(|id| globals.contains(id)));
+                for arg in &mut root_args {
+                    compact_argument(arg);
+                }
+                report["global_args"] = Value::Array(root_args);
+            }
+            let should_filter = args.namespace.is_some()
+                || args.command.is_some()
+                || args.query.is_some()
+                || args.summary
+                || args.exclude_global_args
+                || matches!(args.schema_version, CapabilitiesSchemaVersion::V4);
+            if let Some(commands) = report["commands"].as_array_mut().filter(|_| should_filter) {
+                if let Some(namespace) = &args.namespace {
+                    commands.retain(|command| command["name"] == namespace.as_str());
+                }
+                filter_commands(commands, &args, &globals, &mut Vec::new());
+            }
+            write_stdout(&paredit_core_cli::runtime::json_string(&report)?)?;
         }
         OutputFormat::Text => {
             let mut lines = Vec::new();
-            render_text(&root, &mut Vec::new(), &mut lines);
+            if !args.exclude_global_args && !args.summary {
+                for arg in root.get_arguments().filter(|arg| arg.is_global_set()) {
+                    lines.push(format!("  {}", render_arg(arg)));
+                }
+            }
+            render_text(&root, &mut Vec::new(), &mut lines, &args);
             write_stdout(&lines.join("\n"))?;
         }
     }
     Ok(())
+}
+
+fn compact_argument(argument: &mut Value) {
+    if let Some(object) = argument.as_object_mut() {
+        object.retain(|_, value| {
+            !value.is_null() && value != false && !value.as_array().is_some_and(Vec::is_empty)
+        });
+    }
+}
+
+fn filter_commands(
+    commands: &mut Vec<Value>,
+    args: &CapabilitiesArgs,
+    globals: &std::collections::HashSet<&str>,
+    path: &mut Vec<String>,
+) {
+    commands.retain_mut(|command| {
+        let name = command["name"].as_str().unwrap_or_default().to_owned();
+        path.push(name.clone());
+        let has_children = command.get("commands").is_some_and(Value::is_array);
+        if let Some(children) = command.get_mut("commands").and_then(Value::as_array_mut) {
+            filter_commands(children, args, globals, path);
+        }
+        let matches = if has_children {
+            command["commands"]
+                .as_array()
+                .is_some_and(|children| !children.is_empty())
+        } else {
+            args.command
+                .as_ref()
+                .is_none_or(|wanted| wanted == &name || wanted == &path.join(" "))
+                && args.query.as_ref().is_none_or(|query| {
+                    path.join(" ").contains(query)
+                        || command["about"]
+                            .as_str()
+                            .is_some_and(|about| about.contains(query))
+                })
+        };
+        if let Some(arguments) = command["args"].as_array_mut() {
+            if args.exclude_global_args
+                || matches!(args.schema_version, CapabilitiesSchemaVersion::V4)
+            {
+                arguments.retain(|arg| !arg["id"].as_str().is_some_and(|id| globals.contains(id)));
+            }
+            if matches!(args.schema_version, CapabilitiesSchemaVersion::V4) {
+                for argument in arguments {
+                    compact_argument(argument);
+                }
+            }
+        }
+        if args.summary {
+            if let Some(object) = command.as_object_mut() {
+                object.retain(|key, _| key == "name" || key == "commands");
+            }
+        }
+        if let Some(object) = command
+            .as_object_mut()
+            .filter(|_| matches!(args.schema_version, CapabilitiesSchemaVersion::V4))
+        {
+            object.retain(|_, value| {
+                !value.is_null() && !value.as_array().is_some_and(Vec::is_empty)
+            });
+        }
+        path.pop();
+        matches
+    });
 }
 
 fn write_stdout(text: &str) -> CliResult<()> {
@@ -149,6 +292,7 @@ fn subcommand_reports(
                 let writes = classify::writes(path, &args);
                 let category = super::contract::command_category(&path.join(" "));
                 report["writes"] = json!(writes);
+                report["auxiliary_effects"] = json!(classify::auxiliary_effects(path, &args));
                 report["possible_error_codes"] = json!(classify::possible_error_codes(
                     path, &args, category, writes,
                 ));
@@ -291,22 +435,59 @@ fn about_text(command: &ClapCommand) -> Option<String> {
     command.get_about().map(ToString::to_string)
 }
 
-fn render_text(command: &ClapCommand, prefix: &mut Vec<String>, lines: &mut Vec<String>) {
+fn render_text(
+    command: &ClapCommand,
+    prefix: &mut Vec<String>,
+    lines: &mut Vec<String>,
+    args: &CapabilitiesArgs,
+) {
     for subcommand in command.get_subcommands() {
         if subcommand.get_name() == "help" {
             continue;
         }
 
         prefix.push(subcommand.get_name().to_owned());
+        if prefix.len() == 1
+            && args
+                .namespace
+                .as_ref()
+                .is_some_and(|name| name != subcommand.get_name())
+        {
+            prefix.pop();
+            continue;
+        }
+        let mut children = Vec::new();
+        render_text(subcommand, prefix, &mut children, args);
+        let leaf = subcommand
+            .get_subcommands()
+            .all(|child| child.get_name() == "help");
         let about = about_text(subcommand).unwrap_or_default();
+        let matches = if leaf {
+            args.command
+                .as_ref()
+                .is_none_or(|name| name == subcommand.get_name() || name == &prefix.join(" "))
+                && args
+                    .query
+                    .as_ref()
+                    .is_none_or(|query| prefix.join(" ").contains(query) || about.contains(query))
+        } else {
+            !children.is_empty()
+        };
+        if !matches {
+            prefix.pop();
+            continue;
+        }
         lines.push(format!("paredit {}  {}", prefix.join(" "), about));
         for arg in subcommand.get_arguments() {
-            if matches!(arg.get_id().as_str(), "help" | "version") {
+            if args.summary
+                || arg.is_global_set()
+                || matches!(arg.get_id().as_str(), "help" | "version")
+            {
                 continue;
             }
             lines.push(format!("  {}", render_arg(arg)));
         }
-        render_text(subcommand, prefix, lines);
+        lines.extend(children);
         prefix.pop();
     }
 }

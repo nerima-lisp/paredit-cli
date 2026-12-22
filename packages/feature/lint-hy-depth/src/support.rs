@@ -24,42 +24,9 @@
 //!   symbol `1,` and `(,)` is a call to a symbol named `,`. Nothing here may
 //!   treat a comma as a separator.
 //!
-//! # Why the quote model cannot count down for Hy
-//!
-//! [`QuoteState`] uses the same two-counter model as
-//! `packages/feature/lint-condition-system/src/support.rs`: `hard: bool` plus
-//! `quasi: u32`. A single `i32` depth counter cannot represent both states and
-//! produces false positives.
-//!
-//! For Hy the model is **deliberately asymmetric**, and this is a reader
-//! limitation rather than a choice made here. Hy spells quasiquote `` ` `` and
-//! unquote `~`/`~@`. The reader recognizes the first as
-//! [`ReaderPrefix::Quasiquote`], so `quasi` counts *up*; it does **not**
-//! recognize `~` as [`ReaderPrefix::Unquote`], so `quasi` never counts *down*.
-//! Verified by parsing `` `(setv ~name 5) `` with this workspace's reader: the
-//! template is a `List` carrying `Quasiquote`, and `~name` arrives as a single
-//! `Atom` whose text is `"~name"` — not as an unquote prefix on `name`.
-//!
-//! `reader_policy.rs` (`classify_hy`) documents why: making `~` a prefix was
-//! implemented and measured, and is blocked on a formatter bug that drops a
-//! child list's reader prefixes, which would silently rewrite `~x` to `x`
-//! inside macro bodies.
-//!
-//! The consequence for every rule here is that **everything textually inside a
-//! Hy `` ` `` reads as data**, so no rule fires inside a macro template. That
-//! direction suppresses findings rather than inventing them, which is the side
-//! to be wrong on.
-//!
-//! One thing that does *not* follow, and which is worth stating because the
-//! sibling Carp package has the opposite problem: `~name` and `~@body` scan as
-//! single atoms, so a `~` does **not** appear as an extra sibling inflating its
-//! enclosing form's arity. Only `~` immediately before a delimiter — `~(f)` —
-//! produces a bare `~` atom, because `(` terminates the identifier. Arity
-//! counting inside a Hy template is therefore sound except across `~(`.
 
 use paredit_core_syntax::sexpr::{
-    ByteSpan, Delimiter, ExpressionKind, ExpressionView, Path as SexprPath, ReaderPrefix,
-    SyntaxTree,
+    ByteSpan, Delimiter, ExpressionKind, ExpressionView, Path as SexprPath, SyntaxTree,
 };
 
 /// An atom's text, exactly as the source spells it.
@@ -112,61 +79,7 @@ pub fn hy_head(view: &ExpressionView) -> Option<&str> {
 pub fn heads_with(view: &ExpressionView, name: &str) -> bool {
     hy_head(view) == Some(name)
 }
-
-/// How much of the surrounding reader syntax says "this is data".
-///
-/// Two independent counters, because `'` and `` ` `` are not the same thing.
-/// `hard` never clears, since `'` has no escape. `quasi` is a count so that a
-/// nested template reaches code again at the right level rather than at the
-/// first escape.
-///
-/// See this module's header for why `quasi` never comes back down for Hy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct QuoteState {
-    hard: bool,
-    quasi: u32,
-}
-
-impl QuoteState {
-    const EVALUATED: Self = Self {
-        hard: false,
-        quasi: 0,
-    };
-
-    const fn is_data(self) -> bool {
-        self.hard || self.quasi > 0
-    }
-
-    /// The state inside a node, given the state outside it and the node's own
-    /// reader prefixes.
-    ///
-    /// [`ReaderPrefix::HashLiteral`] enters data: Hy's `#(...)` tuple and
-    /// `#{...}` set are self-evaluating constants, so a `(try ...)` written
-    /// inside one is a value, not a statement.
-    ///
-    /// The `Unquote` arms are kept even though this workspace's Hy reader
-    /// never emits them. They cost nothing, and they are what makes this
-    /// module correct on the day `classify_hy` gains its two arms — at which
-    /// point the header's asymmetry note becomes obsolete rather than wrong.
-    fn after_prefixes(mut self, view: &ExpressionView) -> Self {
-        for prefix in &view.reader_prefixes {
-            match prefix {
-                ReaderPrefix::Quote | ReaderPrefix::HashLiteral => self.hard = true,
-                ReaderPrefix::Quasiquote => self.quasi += 1,
-                ReaderPrefix::Unquote | ReaderPrefix::UnquoteSplicing => {
-                    self.quasi = self.quasi.saturating_sub(1);
-                }
-                _ => {}
-            }
-        }
-        self
-    }
-
-    const fn quoted(mut self) -> Self {
-        self.hard = true;
-        self
-    }
-}
+use paredit_core_lint_engine::view_eval::QuoteState;
 
 /// The long-hand quoting forms, which macro output spells out even when the
 /// reader shorthand exists.
@@ -189,9 +102,7 @@ enum QuoteKind {
     Unquote,
 }
 
-const fn span_contains(outer: ByteSpan, inner: ByteSpan) -> bool {
-    outer.start().get() <= inner.start().get() && inner.end().get() <= outer.end().get()
-}
+use paredit_core_lint_engine::view_eval::span_contains;
 
 /// What a node's ancestors say about it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -238,24 +149,7 @@ pub fn node_context(tree: &SyntaxTree, target: ByteSpan) -> NodeContext {
 ///
 /// The root's children are disjoint and in source order, so the first one whose
 /// span ends after `target` begins is the only candidate.
-#[must_use]
-pub fn enclosing_top_level_index(tree: &SyntaxTree, target: ByteSpan) -> Option<usize> {
-    let count = tree.root_children().len();
-    let (mut low, mut high) = (0, count);
-    while low < high {
-        let middle = low + (high - low) / 2;
-        let span = tree.root_child_span(middle)?;
-        if span.end().get() <= target.start().get() {
-            low = middle + 1;
-        } else {
-            high = middle;
-        }
-    }
-    if low >= count {
-        return None;
-    }
-    span_contains(tree.root_child_span(low)?, target).then_some(low)
-}
+pub use paredit_core_lint_engine::view_eval::root_child_index_after_start as enclosing_top_level_index;
 
 fn enclosing_top_level_form(tree: &SyntaxTree, target: ByteSpan) -> Option<ExpressionView> {
     let index = enclosing_top_level_index(tree, target)?;
@@ -270,7 +164,7 @@ fn enclosing_top_level_form(tree: &SyntaxTree, target: ByteSpan) -> Option<Expre
 fn context_within(form: &ExpressionView, target: ByteSpan) -> NodeContext {
     // The starting form's own prefixes count: `'(a (try ...))` is quoted by a
     // prefix on the top-level form itself, which no descent step would see.
-    let mut state = QuoteState::EVALUATED.after_prefixes(form);
+    let mut state = QuoteState::EVALUATED.after_prefixes_with_hash_literal(form);
     let mut parent_head = None;
     let mut view = form;
 
@@ -295,22 +189,16 @@ fn context_within(form: &ExpressionView, target: ByteSpan) -> NodeContext {
                 parent_head,
             };
         };
-        state = state.after_prefixes(child);
         // The head of `(quote x)` is `quote` itself, which is not data; only
         // the operands are.
         let is_operand = position != 0;
         state = match quoting {
             Some(QuoteKind::Hard) if is_operand => state.quoted(),
-            Some(QuoteKind::Quasi) if is_operand => QuoteState {
-                quasi: state.quasi + 1,
-                ..state
-            },
-            Some(QuoteKind::Unquote) if is_operand => QuoteState {
-                quasi: state.quasi.saturating_sub(1),
-                ..state
-            },
+            Some(QuoteKind::Quasi) if is_operand => state.quasiquoted(),
+            Some(QuoteKind::Unquote) if is_operand => state.unquoted(),
             _ => state,
-        };
+        }
+        .after_prefixes_with_hash_literal(child);
         parent_head = hy_head(view).map(str::to_owned);
         view = child;
     }
@@ -414,6 +302,12 @@ mod tests {
     }
 
     #[test]
+    fn unquote_escapes_quote_inside_a_longhand_template() {
+        let tree = tree("(quasiquote (quote (unquote (try x))))");
+        assert!(!is_unevaluated_at(&tree, first_form(&tree, "try")));
+    }
+
+    #[test]
     fn a_long_hand_quote_form_makes_its_operand_data() {
         let tree = tree("(quote (try (f)))");
         assert!(is_unevaluated_at(&tree, first_form(&tree, "try")));
@@ -425,31 +319,21 @@ mod tests {
         assert!(is_unevaluated_at(&tree, first_form(&tree, "try")));
     }
 
-    /// The documented asymmetry, pinned as a test so that the day `classify_hy`
-    /// starts emitting `Unquote` this fails and the header note gets updated
-    /// rather than silently becoming a lie.
-    ///
-    /// `~(f)` is the one spelling that *does* produce a bare `~` atom, because
-    /// `(` terminates the identifier — but it still does not clear `quasi`,
-    /// because a bare atom is not a reader prefix.
     #[test]
-    fn a_hy_unquote_does_not_escape_its_template_yet() {
+    fn a_hy_unquote_escapes_its_template() {
         let tree = tree("(defmacro m [] `(do ~(try (f))))");
-        assert!(
-            is_unevaluated_at(&tree, first_form(&tree, "try")),
-            "if this now fails, `classify_hy` gained its `~` arms: update the module header"
-        );
+        assert!(!is_unevaluated_at(&tree, first_form(&tree, "try")));
     }
 
-    /// `~name` is a single atom, so it adds no sibling. This is what makes
-    /// arity counting inside a Hy template sound, and it is the fact the Carp
-    /// package could not rely on.
     #[test]
     fn a_tilde_symbol_is_one_atom_and_inflates_no_arity() {
         let tree = tree("`(setv ~name 5)");
         let template = &tree.root_view().children[0];
         assert_eq!(template.children.len(), 3);
-        assert_eq!(hy_atom(&template.children[1]), Some("~name"));
+        assert_eq!(
+            template.children[1].reader_prefixes,
+            vec![paredit_core_syntax::sexpr::ReaderPrefix::Unquote]
+        );
     }
 
     #[test]

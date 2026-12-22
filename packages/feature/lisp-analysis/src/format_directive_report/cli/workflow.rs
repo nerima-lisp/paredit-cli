@@ -1,6 +1,6 @@
 use paredit_core_cli::CommandResult;
 
-use paredit_core_cli::shared::{expand_input_files, read_input_dialect_and_tree};
+use paredit_core_cli::shared::{analyze_files_ordered_bounded, expand_input_files};
 
 use crate::format_directive_report::cli::args::FormatDirectiveReportArgs;
 use crate::format_directive_report::cli::render::print_mismatch_report;
@@ -11,11 +11,11 @@ use crate::format_directive_report::usecase::{
 pub fn format_directive_report(args: FormatDirectiveReportArgs) -> CommandResult {
     let files = expand_input_files(&args.files, args.dialect)?;
 
-    let mut reports = Vec::with_capacity(files.len());
-    for file in &files {
-        let (_, dialect, tree) = read_input_dialect_and_tree(Some(file.clone()), args.dialect)?;
-        reports.push(build_format_directive_report(file, dialect, &tree));
-    }
+    let reports = analyze_files_ordered_bounded(&files, args.dialect, |file, dialect, tree, _| {
+        paredit_core_cli::CliResult::Ok(build_format_directive_report(file, dialect, tree))
+    })
+    .into_iter()
+    .collect::<paredit_core_cli::CliResult<Vec<_>>>()?;
 
     let policy = evaluate_fail_on_mismatch_policy(args.fail_on_mismatch, &reports);
     let passed = policy.passed;

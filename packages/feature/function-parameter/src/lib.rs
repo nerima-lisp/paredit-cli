@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.org")]
 
+pub mod add_ignore_declaration;
 pub mod error;
 pub mod function_parameter;
 pub mod unused_parameter_report;

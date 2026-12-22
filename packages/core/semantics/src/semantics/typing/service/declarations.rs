@@ -239,7 +239,7 @@ mod tests {
     fn resolve_declared_name_finds_the_innermost_matching_scope() {
         let input = "(let ((x 1)) (let ((x 2)) (declare (type integer x))))";
         let tree = SyntaxTree::parse_with_dialect(input, Dialect::CommonLisp).expect("parse");
-        let bindings = build_binding_table(Dialect::CommonLisp, &tree, input);
+        let bindings = build_binding_table(Dialect::CommonLisp, &tree.root_view(), input);
         let declare_at = input.find("x))))").expect("declare's x");
         let span = ByteSpan::new(
             paredit_core_syntax::sexpr::ByteOffset::new(declare_at),

@@ -55,7 +55,7 @@ pub fn print_call_report(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "symbol": symbol.map(SymbolName::as_str),
                 "includeDefinitions": include_definitions,

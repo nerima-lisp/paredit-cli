@@ -3,7 +3,7 @@
 //! Two framings share a reader designed for streams that can end mid-message.
 //! An editor being killed mid-message is how most language-server sessions end.
 
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Read, Write};
 
 use serde_json::Value;
 
@@ -118,11 +118,22 @@ impl<R: BufRead> Reader<R> {
 
     fn read_line_framed(&mut self) -> Result<String, ReadError> {
         loop {
-            let mut line = String::new();
-            let read = self.input.read_line(&mut line).map_err(ReadError::Io)?;
+            let mut bytes = Vec::new();
+            let read = (&mut self.input)
+                .take((MAX_MESSAGE_BYTES + 1) as u64)
+                .read_until(b'\n', &mut bytes)
+                .map_err(ReadError::Io)?;
             if read == 0 {
                 return Err(ReadError::Eof);
             }
+            if read > MAX_MESSAGE_BYTES {
+                return Err(ReadError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "JSON-RPC line exceeds the message size limit",
+                )));
+            }
+            let line = String::from_utf8(bytes)
+                .map_err(|error| ReadError::Malformed(format!("body is not UTF-8: {error}")))?;
             let trimmed = line.trim();
             // A blank line between messages is not an error and not a message.
             if !trimmed.is_empty() {
@@ -368,6 +379,21 @@ mod tests {
         let output = run(input, Framing::Header);
         assert!(output.contains("-32700"), "{output}");
         assert!(output.contains("exceeds"), "{output}");
+    }
+
+    #[test]
+    fn oversized_line_terminates_the_connection() {
+        let input = vec![b' '; MAX_MESSAGE_BYTES + 1];
+        let mut output = Vec::new();
+        let error = serve(
+            &mut Echo,
+            Framing::Line,
+            std::io::BufReader::new(std::io::Cursor::new(input)),
+            &mut output,
+        )
+        .expect_err("oversized line must close the connection");
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert!(output.is_empty());
     }
 
     #[test]

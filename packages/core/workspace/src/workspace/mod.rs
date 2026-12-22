@@ -12,7 +12,9 @@ pub mod manifest;
 mod types;
 pub mod vcs;
 
-pub use archive::{ArchiveRefusal, ExtractedArchive, extract_tar, extract_tar_path};
+pub use archive::{
+    ArchiveRefusal, ExtractedArchive, extract_tar, extract_tar_path, parse_tar, write_archive_plan,
+};
 pub use cache::{CacheOutcome, CachedDiscovery, DiscoveryCache, skip_counter_names};
 pub use discovery::rehydrate_cached_discovery;
 pub use discovery::{

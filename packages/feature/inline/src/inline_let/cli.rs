@@ -1,4 +1,4 @@
-use crate::inline_let::usecase::{InlineLetPlan, InlineLetRequest, plan_inline_let};
+use crate::inline_let::domain::{InlineLetPlan, InlineLetRequest, plan_inline_let};
 use clap::Args;
 use paredit_core_cli::CliResult;
 use paredit_core_cli::args::CompactSelectorArgs;
@@ -79,7 +79,7 @@ fn print_inline_let_plan(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "dialect": plan.dialect.label(),
                 "path": plan.path.as_ref().map(ToString::to_string),

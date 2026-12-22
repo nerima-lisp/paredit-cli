@@ -11,15 +11,16 @@ use crate::refactor::usecase::execute::RefactorExecuteDecision;
 
 pub fn print_workspace_refactor_execute_json(
     execution: &WorkspaceRefactorExecute,
+    command: &str,
 ) -> CliResult<()> {
     let write_plan = execution.preview.write_plan();
     let writable_files = execution.preview.writable_paths_for_write_plan(&write_plan);
     let refused_files = execution.preview.refused_paths_for_write_plan(&write_plan);
     println!(
         "{}",
-        serde_json::to_string_pretty(&json!({
+        paredit_core_cli::runtime::report_json(&json!({
             "schema_version": 1,
-            "command": "refactor workspace-execute",
+            "command": command,
             "mode": execution.preview.mode.label(),
             "from": execution.preview.from.as_str(),
             "to": execution.preview.to.as_str(),

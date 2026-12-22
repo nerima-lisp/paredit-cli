@@ -7,6 +7,21 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[path = "cli/complexity_single_file_properties.rs"]
+mod complexity_single_file_properties;
+
+#[path = "cli/complexity_workspace_properties.rs"]
+mod complexity_workspace_properties;
+
+#[path = "cli/semantic_namespace_properties.rs"]
+mod semantic_namespace_properties;
+
+#[path = "cli/syntax_edit_corner_cases.rs"]
+mod syntax_edit_corner_cases;
+
+#[path = "cli/lint_pipeline_parity.rs"]
+mod lint_pipeline_parity;
+
 #[path = "cli/accessor_arity_report.rs"]
 mod accessor_arity_report;
 #[path = "cli/action_contract.rs"]
@@ -129,6 +144,8 @@ mod destructive_literal_report;
 mod determinism_contract;
 #[path = "cli/dialect_contract.rs"]
 mod dialect_contract;
+#[path = "cli/docs_examples_contract.rs"]
+mod docs_examples_contract;
 #[path = "cli/double_reverse_report.rs"]
 mod double_reverse_report;
 #[path = "cli/duplicate_boolean_operand_report.rs"]
@@ -279,6 +296,8 @@ mod lint_envelope_divergence_contract;
 mod lint_report;
 #[path = "cli/lint_report_golden.rs"]
 mod lint_report_golden;
+#[path = "cli/lint_support_dedup_contract.rs"]
+mod lint_support_dedup_contract;
 #[path = "cli/lint_vector_literal.rs"]
 mod lint_vector_literal;
 #[path = "cli/lisp_analysis_report.rs"]
@@ -495,6 +514,8 @@ mod round_trip_property;
 mod run_controls;
 #[path = "cli/schema_namespace.rs"]
 mod schema_namespace;
+#[path = "cli/security_authority_contract.rs"]
+mod security_authority_contract;
 #[path = "cli/selector.rs"]
 mod selector;
 #[path = "cli/self_assignment_report.rs"]
@@ -571,6 +592,12 @@ mod test_risk_report;
 mod the_arity_report;
 #[path = "cli/thread_expression/mod.rs"]
 mod thread_expression;
+#[path = "cli/token_efficiency_cli.rs"]
+mod token_efficiency_cli;
+#[path = "cli/token_efficiency_mcp.rs"]
+mod token_efficiency_mcp;
+#[path = "cli/trust_boundaries_security.rs"]
+mod trust_boundaries_security;
 #[path = "cli/typecase_nil_key_report.rs"]
 mod typecase_nil_key_report;
 #[path = "cli/typep_predicate_report.rs"]
@@ -617,7 +644,20 @@ mod write_scope;
 mod zero_divisor_report;
 
 fn paredit() -> Command {
-    Command::cargo_bin("paredit").expect("binary")
+    thread_local! {
+        static STATE: tempfile::TempDir = tempfile::tempdir().expect("temporary state directory");
+    }
+    let mut command = Command::cargo_bin("paredit").expect("binary");
+    STATE.with(|state| {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(state.path(), std::fs::Permissions::from_mode(0o700))
+                .expect("protect temporary state directory");
+        }
+        command.env("PAREDIT_STATE_DIR", state.path());
+    });
+    command
 }
 
 fn cli_proptest_config(cases: u32) -> ProptestConfig {
@@ -705,10 +745,40 @@ fn capability_map() -> std::collections::BTreeMap<String, std::collections::BTre
         serde_json::from_slice(&output).expect("capabilities emits valid JSON");
 
     let mut map = std::collections::BTreeMap::new();
+    let output = paredit()
+        .args([
+            "inspect",
+            "capabilities",
+            "--schema-version",
+            "4",
+            "--namespace",
+            "mcp",
+        ])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let globals: serde_json::Value = serde_json::from_slice(&output).expect("global capabilities");
+    let args = globals["global_args"].as_array().expect("global args");
+    for (key, options_only) in [("", false), ("\0values", true)] {
+        let flags = args
+            .iter()
+            .filter(|arg| !options_only || arg["kind"] == "option")
+            .filter_map(|arg| arg["long"].as_str().map(ToOwned::to_owned))
+            .collect();
+        map.insert(key.to_owned(), flags);
+    }
     for namespace in report["commands"].as_array().expect("commands") {
         let namespace_name = namespace["name"].as_str().expect("namespace name");
         let Some(subcommands) = namespace["commands"].as_array() else {
-            map.insert(namespace_name.to_owned(), std::collections::BTreeSet::new());
+            let flags = namespace["args"]
+                .as_array()
+                .expect("command args")
+                .iter()
+                .filter_map(|arg| arg["long"].as_str().map(ToOwned::to_owned))
+                .collect();
+            map.insert(namespace_name.to_owned(), flags);
             continue;
         };
         for command in subcommands {
@@ -734,21 +804,48 @@ fn validate_paredit_command_strings(
     let mut problems = Vec::new();
     for line in lines {
         let tokens = line.split_whitespace().collect::<Vec<_>>();
-        let (Some(namespace), Some(subcommand)) = (tokens.get(1), tokens.get(2)) else {
+        let mut index = 1;
+        while let Some(token) = tokens.get(index).and_then(|token| token.strip_prefix("--")) {
+            if matches!(token, "help" | "version") && index + 1 == tokens.len() {
+                index += 1;
+                break;
+            }
+            let (flag, inline_value) = token
+                .split_once('=')
+                .map_or((token, false), |(flag, _)| (flag, true));
+            if !capabilities[""].contains(flag) {
+                problems.push(format!("unknown global flag `--{flag}` in: {line}"));
+            }
+            index += 1;
+            if capabilities["\0values"].contains(flag) && !inline_value {
+                index += 1;
+            }
+        }
+        if index == tokens.len() && matches!(tokens.last(), Some(&"--help" | &"--version")) {
+            continue;
+        }
+        let Some(&namespace) = tokens.get(index) else {
+            problems.push(format!("unknown command in: {line}"));
             continue;
         };
-
-        let key = if *namespace == "completions" {
-            "completions".to_owned()
+        if tokens.get(index + 1) == Some(&"--help")
+            && capabilities
+                .keys()
+                .any(|key| key.starts_with(&format!("{namespace} ")))
+        {
+            continue;
+        }
+        let key = if capabilities.contains_key(namespace) {
+            namespace.to_owned()
         } else {
-            format!("{namespace} {subcommand}")
+            format!("{} {}", namespace, tokens.get(index + 1).unwrap_or(&""))
         };
         let Some(known_flags) = capabilities.get(&key) else {
             problems.push(format!("unknown command `{key}` in: {line}"));
             continue;
         };
 
-        for token in &tokens[2..] {
+        for token in &tokens[index..] {
             let Some(flag) = token.strip_prefix("--") else {
                 continue;
             };

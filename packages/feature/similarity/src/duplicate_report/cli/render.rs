@@ -1,4 +1,4 @@
-use crate::duplicate_report::usecase::{
+use crate::duplicate_report::domain::{
     DuplicateFormReport, DuplicateShapeReport, ReplacementPlanBatch,
 };
 use paredit_core_cli::CliResult;
@@ -41,7 +41,7 @@ pub fn print_duplicate_report(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "group_count": reports.len(),
                 "form_count": form_count,
@@ -126,7 +126,7 @@ pub fn print_replacement_plan(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "batch_count": batches.len(),
                 "form_count": form_count,

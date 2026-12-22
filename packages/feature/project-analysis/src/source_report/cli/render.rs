@@ -160,7 +160,7 @@ fn print_json(
                 .collect(),
         );
     }
-    println!("{}", serde_json::to_string_pretty(&report)?);
+    println!("{}", paredit_core_cli::runtime::report_json(&report)?);
     Ok(())
 }
 

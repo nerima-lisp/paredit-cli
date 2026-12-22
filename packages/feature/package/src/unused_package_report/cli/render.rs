@@ -3,7 +3,7 @@ use paredit_core_cli::args::OutputFormat;
 use paredit_core_cli::safe_text;
 use serde_json::json;
 
-use crate::unused_package_report::usecase::{UnusedPackagePolicy, UnusedPackageSummary};
+use crate::unused_package_report::domain::{UnusedPackagePolicy, UnusedPackageSummary};
 
 pub fn print_unused_package_report(
     summary: &UnusedPackageSummary,
@@ -29,7 +29,7 @@ pub fn print_unused_package_report(
         OutputFormat::Json => {
             println!(
                 "{}",
-                serde_json::to_string_pretty(&json!({
+                paredit_core_cli::runtime::report_json(&json!({
                     "schema_version": 1,
                     "declared_count": summary.declared_count,
                     "unused_count": summary.unused.len(),

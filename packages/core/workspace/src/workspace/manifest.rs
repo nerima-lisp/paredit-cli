@@ -21,6 +21,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 use paredit_core_syntax::dialect::Dialect;
@@ -239,6 +240,43 @@ pub fn parse_elisp_package(path: &Path) -> Result<Option<ManifestSource>, Worksp
 }
 
 fn read_manifest(path: &Path) -> Result<Option<String>, WorkspaceError> {
+    if let Some(root) = &paredit_core_safety::authority::current().root_guard {
+        let file = root.open(path).map_err(|source| WorkspaceError::Io {
+            context: format!("refusal.workspace: failed to open {}", path.display()),
+            source,
+        })?;
+        let metadata = file.metadata().map_err(|source| WorkspaceError::Io {
+            context: format!("failed to inspect {}", path.display()),
+            source,
+        })?;
+        if !metadata.is_file() {
+            return Ok(None);
+        }
+        if metadata.len() > MAX_MANIFEST_BYTES {
+            return Err(WorkspaceLimit::FileSize {
+                path: path.to_path_buf(),
+                actual: metadata.len(),
+                maximum: MAX_MANIFEST_BYTES,
+            }
+            .into());
+        }
+        let mut bytes = Vec::new();
+        file.take(MAX_MANIFEST_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|source| WorkspaceError::Io {
+                context: format!("failed to read {}", path.display()),
+                source,
+            })?;
+        if bytes.len() as u64 > MAX_MANIFEST_BYTES {
+            return Err(WorkspaceLimit::FileSize {
+                path: path.to_path_buf(),
+                actual: bytes.len() as u64,
+                maximum: MAX_MANIFEST_BYTES,
+            }
+            .into());
+        }
+        return Ok(String::from_utf8(bytes).ok());
+    }
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -734,7 +772,7 @@ fn parse_elisp_package_header(path: &Path, contents: &str) -> Option<ManifestSou
 pub fn elisp_package_manifests_in_directory(
     directory: &Path,
 ) -> Result<Vec<ManifestSource>, WorkspaceError> {
-    let entries = match fs::read_dir(directory) {
+    let entries = match list_directory_paths(directory) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(source) => {
@@ -747,11 +785,7 @@ pub fn elisp_package_manifests_in_directory(
 
     let mut candidates = BTreeSet::new();
     for entry in entries {
-        let entry = entry.map_err(|source| WorkspaceError::Io {
-            context: format!("failed to list {}", directory.display()),
-            source,
-        })?;
-        let path = entry.path();
+        let path = entry;
         let is_elisp = path
             .extension()
             .and_then(|extension| extension.to_str())
@@ -984,7 +1018,7 @@ fn lexically_normalize(path: &Path) -> PathBuf {
 /// find more of them would defeat the point: the whole reason to read one is to
 /// stop guessing which directories matter.
 pub fn manifests_in_directory(directory: &Path) -> Result<Vec<PathBuf>, WorkspaceError> {
-    let entries = match fs::read_dir(directory) {
+    let entries = match list_directory_paths(directory) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(source) => {
@@ -997,16 +1031,26 @@ pub fn manifests_in_directory(directory: &Path) -> Result<Vec<PathBuf>, Workspac
 
     let mut found = BTreeSet::new();
     for entry in entries {
-        let entry = entry.map_err(|source| WorkspaceError::Io {
-            context: format!("failed to list {}", directory.display()),
-            source,
-        })?;
-        let path = entry.path();
+        let path = entry;
         if ManifestKind::from_file_name(&path).is_some() && path.is_file() {
             found.insert(path);
         }
     }
     Ok(found.into_iter().collect())
+}
+
+fn list_directory_paths(directory: &Path) -> std::io::Result<Vec<PathBuf>> {
+    if let Some(root) = &paredit_core_safety::authority::current().root_guard {
+        let anchored = root.open_directory(directory)?;
+        anchored
+            .entries()?
+            .map(|entry| entry.map(|entry| directory.join(entry.file_name())))
+            .collect()
+    } else {
+        fs::read_dir(directory)?
+            .map(|entry| entry.map(|entry| entry.path()))
+            .collect()
+    }
 }
 
 #[cfg(test)]

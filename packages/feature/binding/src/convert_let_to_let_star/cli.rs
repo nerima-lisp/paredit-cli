@@ -61,7 +61,7 @@ fn print_plan(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "dialect": plan.dialect.label(), "path": plan.path.to_string(),
                 "form_span": { "start": plan.form_span.start().get(), "end": plan.form_span.end().get() },
                 "binding_names": plan.binding_names.iter().map(SymbolName::as_str).collect::<Vec<_>>(),

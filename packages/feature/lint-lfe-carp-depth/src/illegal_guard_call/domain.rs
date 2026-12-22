@@ -85,7 +85,7 @@
 use paredit_core_syntax::dialect::Dialect;
 use paredit_core_syntax::sexpr::{ByteSpan, ExpressionView, SyntaxTree};
 
-use crate::support::{QuoteState, atom_text, head_symbol, is_paren_list};
+use crate::support::{QuoteState, after_quoting_head, atom_text, head_symbol, is_paren_list};
 
 /// LFE only. Erlang's guard restriction is an LFE-specific inheritance;
 /// `mod:fun` is a keyword in Clojure, a symbol in Scheme, and `when` is an
@@ -410,7 +410,7 @@ pub fn collect_in_guard(dialect: Dialect, guard: &ExpressionView) -> Vec<Illegal
         })
         .collect();
     while let Some((view, state)) = stack.pop() {
-        if state.is_pruned() {
+        if state.is_unescapably_quoted() {
             continue;
         }
         if !state.is_data() && is_paren_list(view) {
@@ -418,7 +418,7 @@ pub fn collect_in_guard(dialect: Dialect, guard: &ExpressionView) -> Vec<Illegal
                 found.push(item);
             }
         }
-        let inner = state.after_quoting_head(view);
+        let inner = after_quoting_head(state, view);
         for child in &view.children {
             stack.push((child, inner.after_prefixes(child)));
         }
@@ -449,13 +449,13 @@ pub fn candidate_count_in_guard(dialect: Dialect, guard: &ExpressionView) -> usi
         })
         .collect();
     while let Some((view, state)) = stack.pop() {
-        if state.is_pruned() {
+        if state.is_unescapably_quoted() {
             continue;
         }
         if !state.is_data() && is_paren_list(view) && is_qualified_call(view) {
             count += 1;
         }
-        let inner = state.after_quoting_head(view);
+        let inner = after_quoting_head(state, view);
         for child in &view.children {
             stack.push((child, inner.after_prefixes(child)));
         }

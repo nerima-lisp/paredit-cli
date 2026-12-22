@@ -2,7 +2,7 @@ use paredit_core_cli::CommandResult;
 
 use crate::duplicate_method_report::cli::args::DuplicateMethodReportArgs;
 use crate::duplicate_method_report::cli::render::print_duplicate_method_report;
-use crate::duplicate_method_report::usecase::{
+use crate::duplicate_method_report::domain::{
     DuplicateMethodPolicyOptions, analyze_duplicate_methods, collect_declared_methods,
     evaluate_duplicate_method_policy,
 };

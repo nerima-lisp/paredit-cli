@@ -15,7 +15,7 @@ pub fn print_merge_package_options_plan(plan: &MergePackageOptionsPlan) -> CliRe
 
     println!(
         "{}",
-        serde_json::to_string_pretty(&json!({
+        paredit_core_cli::runtime::report_json(&json!({
             "schema_version": 1,
             "path": plan.path.display().to_string(),
             "dialect": plan.dialect.label(),
@@ -68,7 +68,7 @@ pub fn print_sort_package_options_plan(plan: &SortPackageOptionsPlan) -> CliResu
 
     println!(
         "{}",
-        serde_json::to_string_pretty(&json!({
+        paredit_core_cli::runtime::report_json(&json!({
             "schema_version": 1,
             "path": plan.path.display().to_string(),
             "dialect": plan.dialect.label(),
@@ -102,7 +102,7 @@ pub fn print_sort_package_exports_plan(plan: &SortPackageExportsPlan) -> CliResu
 
     println!(
         "{}",
-        serde_json::to_string_pretty(&json!({
+        paredit_core_cli::runtime::report_json(&json!({
             "schema_version": 1,
             "path": plan.path.display().to_string(),
             "dialect": plan.dialect.label(),
@@ -149,7 +149,7 @@ pub fn print_rename_package_plan(
 
     println!(
         "{}",
-        serde_json::to_string_pretty(&json!({
+        paredit_core_cli::runtime::report_json(&json!({
             "schema_version": 1,
             "from": from.as_str(),
             "to": to.as_str(),
@@ -189,7 +189,7 @@ pub fn print_add_export_plan(plan: &AddExportPlan) -> CliResult<()> {
 
     println!(
         "{}",
-        serde_json::to_string_pretty(&json!({
+        paredit_core_cli::runtime::report_json(&json!({
             "schema_version": 1,
             "path": plan.path.display().to_string(),
             "dialect": plan.dialect.label(),

@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use crate::shadowed_binding_report::usecase::{ShadowedBindingPolicy, ShadowedBindingReportFile};
+use crate::shadowed_binding_report::domain::{ShadowedBindingPolicy, ShadowedBindingReportFile};
 use paredit_core_cli::CliResult;
 use paredit_core_cli::args::OutputFormat;
 

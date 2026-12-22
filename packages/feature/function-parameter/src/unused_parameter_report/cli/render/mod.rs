@@ -1,6 +1,6 @@
 use serde_json::json;
 
-use crate::unused_parameter_report::usecase::{
+use crate::unused_parameter_report::domain::{
     UnusedParameterReportFile, UnusedParameterReportPolicy,
 };
 use paredit_core_cli::CliResult;

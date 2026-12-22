@@ -2,7 +2,7 @@ use paredit_core_cli::CommandResult;
 
 use crate::unused_export_report::cli::args::UnusedExportReportArgs;
 use crate::unused_export_report::cli::render::print_unused_export_report;
-use crate::unused_export_report::usecase::{
+use crate::unused_export_report::domain::{
     UnusedExportPolicyOptions, analyze_unused_exports, collect_declared_exports,
     collect_referenced_symbols, evaluate_unused_export_policy,
 };

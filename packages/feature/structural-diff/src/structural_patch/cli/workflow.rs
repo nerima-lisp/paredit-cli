@@ -9,7 +9,7 @@ use paredit_core_syntax::sexpr::SyntaxTree;
 use crate::structural_diff::usecase::diff_documents;
 use crate::structural_patch::cli::args::StructuralPatchArgs;
 use crate::structural_patch::cli::render::{PatchSubjects, print_patch_plan};
-use crate::structural_patch::usecase::{Outcome, plan_patch};
+use crate::structural_patch::domain::{Outcome, plan_patch};
 
 pub fn structural_patch(args: StructuralPatchArgs) -> CommandResult {
     let (from_input, _, from_tree) =
@@ -76,7 +76,7 @@ pub fn structural_patch(args: StructuralPatchArgs) -> CommandResult {
 /// success — the file was written, some sites are fixed — while leaving the
 /// rest of the change behind for nobody to notice.
 fn gate(
-    plan: &crate::structural_patch::usecase::PatchPlan,
+    plan: &crate::structural_patch::domain::PatchPlan,
     args: &StructuralPatchArgs,
 ) -> CommandResult {
     if !args.fail_on_unapplied {

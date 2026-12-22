@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use paredit_core_syntax::definition::DefinitionCategory;
 use paredit_core_syntax::dialect::Dialect;
-use paredit_core_syntax::sexpr::{AtomOccurrence, ByteSpan};
+use paredit_core_syntax::sexpr::{ByteSpan, ParsedSnapshot};
 use paredit_feature_package::package_report::domain::PackageDefinitionReport;
 
 #[derive(Debug, Clone)]
@@ -11,8 +11,8 @@ pub struct RemoveUnusedDefinitionInputFile {
     pub dialect: Dialect,
     pub package: Option<String>,
     pub definitions: Vec<UnusedDefinitionDefinition>,
-    pub atoms: Vec<AtomOccurrence>,
     pub text: String,
+    pub parsed: ParsedSnapshot,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

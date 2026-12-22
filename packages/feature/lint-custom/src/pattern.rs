@@ -52,10 +52,8 @@
 //! form — not because the old spelling stopped working.
 
 use paredit_core_syntax::selector::error::PatternError;
-use paredit_core_syntax::selector::pattern::{
-    AtomToken, CaptureKind, MAX_PATTERN_DEPTH, Rest, classify_atom, record_kind,
-};
-use paredit_core_syntax::sexpr::{Delimiter, ExpressionKind, ExpressionView};
+use paredit_core_syntax::selector::pattern::{AtomToken, CaptureKind, classify_atom};
+use paredit_core_syntax::sexpr::ExpressionView;
 
 /// Re-exported so callers that only need the pattern/template *types* do not
 /// also have to depend on `paredit_core_syntax::selector` directly.
@@ -67,8 +65,7 @@ pub use paredit_core_syntax::selector::rewrite::Template;
 /// See the module documentation for the two spellings this preserves rather
 /// than handing straight to [`Pattern::from_view`].
 pub fn from_view(view: &ExpressionView) -> Result<Pattern, PatternError> {
-    let mut kinds = Vec::new();
-    convert(view, 0, &mut kinds)
+    Pattern::from_view_with_classifier(view, atom_token, true)
 }
 
 /// Reads a parsed `:fix` clause as a [`Template`].
@@ -106,124 +103,11 @@ fn atom_token(text: &str) -> Result<AtomToken, PatternError> {
     }
 }
 
-/// [`paredit_core_syntax::selector::pattern`]'s own `convert`, with two
-/// changes: it calls [`atom_token`] rather than [`classify_atom`] directly,
-/// and a list's per-child loop treats a non-trailing bare `...` as the
-/// literal atom rather than a mid-list rest (see the module documentation).
-fn convert(
-    view: &ExpressionView,
-    depth: usize,
-    kinds: &mut Vec<(String, CaptureKind)>,
-) -> Result<Pattern, PatternError> {
-    if depth > MAX_PATTERN_DEPTH {
-        return Err(PatternError::TooDeep {
-            depth,
-            limit: MAX_PATTERN_DEPTH,
-        });
-    }
-
-    match view.kind {
-        ExpressionKind::Root => Err(PatternError::NotOneForm {
-            count: view.children.len(),
-        }),
-        ExpressionKind::Atom => {
-            let text = view.text.as_deref().unwrap_or_default();
-            let symbol = &text[view.symbol_offset.min(text.len())..];
-            match atom_token(symbol)? {
-                AtomToken::Wildcard { capture, kind } => {
-                    if let Some(name) = &capture {
-                        record_kind(kinds, name, kind)?;
-                    }
-                    Ok(Pattern::Wildcard {
-                        capture,
-                        kind,
-                        prefixes: view.reader_prefixes.clone(),
-                    })
-                }
-                AtomToken::Rest(_) if view.reader_prefixes.is_empty() => {
-                    Err(PatternError::TopLevelEllipsis)
-                }
-                AtomToken::Rest(_) | AtomToken::Literal => Ok(Pattern::Atom {
-                    text: symbol.to_owned(),
-                    prefixes: view.reader_prefixes.clone(),
-                }),
-            }
-        }
-        ExpressionKind::List => {
-            let mut before = Vec::new();
-            let mut after = Vec::new();
-            let mut rest = None;
-            let mut ellipsis_count = 0usize;
-            let last_index = view.children.len().checked_sub(1);
-
-            for (index, child) in view.children.iter().enumerate() {
-                let token = (child.kind == ExpressionKind::Atom
-                    && child.reader_prefixes.is_empty())
-                .then(|| {
-                    let text = child.text.as_deref().unwrap_or_default();
-                    atom_token(&text[child.symbol_offset.min(text.len())..])
-                })
-                .transpose()?;
-
-                if let Some(AtomToken::Rest(marker)) = token {
-                    let is_tail = last_index == Some(index);
-                    if marker.capture.is_none() && !is_tail {
-                        // The old grammar only ever special-cased a *trailing*
-                        // bare `...`; anywhere earlier it was the literal atom
-                        // `...`. Preserved so an existing rule keeps matching
-                        // exactly what it matched before.
-                        push(&mut before, &mut after, &rest, literal_dots());
-                        continue;
-                    }
-                    ellipsis_count += 1;
-                    if let Some(name) = &marker.capture {
-                        record_kind(kinds, name, CaptureKind::Any)?;
-                    }
-                    rest = Some(marker);
-                    continue;
-                }
-
-                let converted = convert(child, depth + 1, kinds)?;
-                push(&mut before, &mut after, &rest, converted);
-            }
-
-            if ellipsis_count > 1 {
-                return Err(PatternError::MultipleEllipses {
-                    count: ellipsis_count,
-                });
-            }
-
-            Ok(Pattern::List {
-                delimiter: view.delimiter.unwrap_or(Delimiter::Paren),
-                prefixes: view.reader_prefixes.clone(),
-                before,
-                rest,
-                after,
-            })
-        }
-    }
-}
-
-fn literal_dots() -> Pattern {
-    Pattern::Atom {
-        text: "...".to_owned(),
-        prefixes: Vec::new(),
-    }
-}
-
-fn push(before: &mut Vec<Pattern>, after: &mut Vec<Pattern>, rest: &Option<Rest>, item: Pattern) {
-    if rest.is_some() {
-        after.push(item);
-    } else {
-        before.push(item);
-    }
-}
-
 /// Whether a pattern still uses the narrower, non-trailing `...` spelling —
 /// [`paredit inspect check --paredit-config`]'s migration signal.
 ///
 /// Detected on the already-converted [`Pattern`] rather than re-walking the
-/// source view: [`convert`]'s literal-atom fallback for this exact case is
+/// source view: the shared converter's literal-atom fallback for this exact case is
 /// the only way a bare, unprefixed `Pattern::Atom` with the text `...` can
 /// appear in a pattern this module produced, so finding one *is* finding a
 /// rule still written in the old style.

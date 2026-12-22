@@ -2,11 +2,12 @@ use paredit_core_cli::CommandResult;
 
 use crate::leftover_break_call::cli::args::LeftoverBreakCallReportArgs;
 use crate::leftover_break_call::cli::render::print_leftover_break_call_report;
-use crate::leftover_break_call::usecase::{
+use crate::leftover_break_call::domain::{
     LeftoverBreakCallPolicyOptions, collect_leftover_break_call,
     evaluate_leftover_break_call_policy, summarize_leftover_break_call,
 };
-use paredit_core_cli::shared::{expand_input_files, read_input_dialect_and_tree};
+use paredit_core_cli::report::analyze_files_ordered;
+use paredit_core_cli::shared::expand_input_files;
 
 pub fn leftover_break_call_report(args: LeftoverBreakCallReportArgs) -> CommandResult {
     let files = expand_input_files(&args.files, args.dialect)?;
@@ -14,9 +15,12 @@ pub fn leftover_break_call_report(args: LeftoverBreakCallReportArgs) -> CommandR
     let mut scanned_form_count = 0;
     let mut violations = Vec::new();
 
-    for file in &files {
-        let (_, dialect, tree) = read_input_dialect_and_tree(Some(file.clone()), args.dialect)?;
-        let (file_form_count, file_violations) = collect_leftover_break_call(file, dialect, &tree)?;
+    let results = analyze_files_ordered(&files, args.dialect, |file, dialect, tree, _| {
+        collect_leftover_break_call(file, dialect, tree)
+            .map_err(paredit_core_cli::CommandFailure::from)
+    });
+    for result in results {
+        let (file_form_count, file_violations) = result?;
         scanned_form_count += file_form_count;
         violations.extend(file_violations);
     }

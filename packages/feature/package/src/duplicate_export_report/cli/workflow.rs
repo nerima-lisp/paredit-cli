@@ -2,7 +2,7 @@ use paredit_core_cli::CommandResult;
 
 use crate::duplicate_export_report::cli::args::DuplicateExportReportArgs;
 use crate::duplicate_export_report::cli::render::print_duplicate_export_report;
-use crate::duplicate_export_report::usecase::{
+use crate::duplicate_export_report::domain::{
     DuplicateExportPolicyOptions, collect_duplicate_exports, evaluate_duplicate_export_policy,
     summarize_duplicate_exports,
 };

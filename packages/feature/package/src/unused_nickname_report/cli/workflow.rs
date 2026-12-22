@@ -2,7 +2,7 @@ use paredit_core_cli::CommandResult;
 
 use crate::unused_nickname_report::cli::args::UnusedNicknameReportArgs;
 use crate::unused_nickname_report::cli::render::print_unused_nickname_report;
-use crate::unused_nickname_report::usecase::{
+use crate::unused_nickname_report::domain::{
     UnusedNicknamePolicyOptions, analyze_unused_nicknames, collect_declared_nicknames,
     collect_referenced_package_names, evaluate_unused_nickname_policy,
 };

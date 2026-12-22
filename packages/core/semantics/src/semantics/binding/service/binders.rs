@@ -13,11 +13,14 @@ use paredit_core_syntax::common_lisp::{CommonLispLocalCallableForm, CommonLispOp
 use paredit_core_syntax::definition::definition_shape;
 use paredit_core_syntax::dialect::Dialect;
 use paredit_core_syntax::sexpr::reader::atom_symbol_span;
-use paredit_core_syntax::sexpr::{Delimiter, ExpressionKind, ExpressionView};
+use paredit_core_syntax::sexpr::{Delimiter, ExpressionKind, ExpressionView, SymbolName};
 
-use super::super::model::{BindingKind, OpacityCause, OpacityCauseKind, ScopeId};
+use super::super::model::{
+    BindingKind, OpacityCause, OpacityCauseKind, ReferenceClassification, ScopeId,
+};
 use super::builder::{Walk, head_text};
 use super::lambda_lists::lambda_list_names;
+use super::scope_stack::Namespace;
 
 /// One entry of a `((name value) ...)` binding list.
 struct BindingGroup<'a> {
@@ -37,6 +40,18 @@ impl Walk<'_> {
             return self.emacs_lisp_binder(view, scope);
         }
 
+        if matches!(
+            self.dialect,
+            Dialect::Clojure
+                | Dialect::Hy
+                | Dialect::Carp
+                | Dialect::Janet
+                | Dialect::Fennel
+                | Dialect::Lfe
+        ) {
+            return self.simple_binder(view, scope);
+        }
+
         let Some(head) = head_text(&view.children[0]) else {
             return false;
         };
@@ -53,6 +68,9 @@ impl Walk<'_> {
         };
 
         match operator {
+            CommonLispOperator::Loop if self.stack.resolve(head, Namespace::Function).is_none() => {
+                self.loop_binding(view, scope, head)
+            }
             operator if operator.is_parallel_let_binding() => {
                 let kind = if operator == CommonLispOperator::SymbolMacrolet {
                     BindingKind::SymbolMacro
@@ -100,6 +118,9 @@ impl Walk<'_> {
             // `(locally (declare ...) body)`: no bindings, and the
             // declaration at index 1 is skipped rather than scanned.
             CommonLispOperator::Locally => {
+                if let Some(declaration) = view.children.get(1) {
+                    self.record_special_declarations(declaration);
+                }
                 self.body(&view.children[2..], scope);
                 true
             }
@@ -117,13 +138,68 @@ impl Walk<'_> {
         }
     }
 
+    fn loop_binding(&mut self, view: &ExpressionView, scope: ScopeId, head: &str) -> bool {
+        let children = &view.children;
+        if children.len() < 5 {
+            return false;
+        }
+        let Some(kind) = head_text(&children[1]) else {
+            return false;
+        };
+        let Some(preposition) = head_text(&children[3]) else {
+            return false;
+        };
+        let supported = ((kind.eq_ignore_ascii_case("for") || kind.eq_ignore_ascii_case("as"))
+            && ["in", "on", "across"]
+                .iter()
+                .any(|word| preposition.eq_ignore_ascii_case(word)))
+            || (kind.eq_ignore_ascii_case("with") && preposition == "=");
+        let clauses = &children[5..];
+        if !supported
+            || clauses.len() % 2 != 0
+            || !clauses.chunks_exact(2).all(|pair| {
+                head_text(&pair[0]).is_some_and(|word| {
+                    ["collect", "do", "finally", "return", "initially"]
+                        .iter()
+                        .any(|allowed| word.eq_ignore_ascii_case(allowed))
+                })
+            })
+        {
+            return false;
+        }
+        let Some(names) = common_lisp_loop_names(&children[2]) else {
+            return false;
+        };
+        self.classify_subtree(&children[1], ReferenceClassification::NonEvaluated);
+        self.classify_subtree(&children[3], ReferenceClassification::NonEvaluated);
+        self.form(&children[4], scope, 0);
+        let depth = self.stack.depth();
+        let inner = self.builder.open_scope(scope, view.span);
+        for name in &names {
+            self.declare(
+                view,
+                inner,
+                head,
+                name,
+                BindingKind::Variable,
+                Some(children[4].span),
+            );
+        }
+        for pair in clauses.chunks_exact(2) {
+            self.classify_subtree(&pair[0], ReferenceClassification::NonEvaluated);
+            self.form(&pair[1], inner, 0);
+        }
+        self.stack.rewind(depth);
+        true
+    }
+
     /// `let`, `let*`, and `symbol-macrolet`.
     ///
     /// The single distinction is `sequential`: `let*` makes each name visible
     /// to the *next* initial-value form, `let` makes none of them visible
     /// until the body. Everything else is shared, which is why they are one
     /// function.
-    fn let_binding(
+    pub(super) fn let_binding(
         &mut self,
         view: &ExpressionView,
         scope: ScopeId,
@@ -427,17 +503,23 @@ impl Walk<'_> {
             return false;
         };
 
-        // A setf expander's and a compiler macro's body is code the compiler
-        // runs, not code this file evaluates; `lexical_scope` skips both and
-        // so must this, or the two would disagree about the whole body.
-        let body_forms: &[ExpressionView] = if matches!(
+        if matches!(
             operator,
             CommonLispOperator::DefineSetfExpander | CommonLispOperator::DefineCompilerMacro
         ) {
-            &[]
-        } else {
-            shape.body_forms(view)
-        };
+            let Some(parameter_form) = shape.lambda_list(view) else {
+                return true;
+            };
+            let depth = self.stack.depth();
+            let inner = self.builder.open_scope(scope, view.span);
+            self.classification_only = true;
+            self.declare_lambda_list_from(parameter_form, inner, view, head, 0);
+            self.body(shape.body_forms(view), inner);
+            self.classification_only = false;
+            self.stack.rewind(depth);
+            return true;
+        }
+        let body_forms = shape.body_forms(view);
 
         match shape.lambda_list(view) {
             Some(parameter_form) => {
@@ -551,6 +633,48 @@ impl Walk<'_> {
         let init_form = variable_spec_child(spec, 1).map(|init| init.span);
         self.declare(view, scope, head, &bound, BindingKind::Variable, init_form);
     }
+}
+
+fn common_lisp_loop_names(pattern: &ExpressionView) -> Option<Vec<BoundName>> {
+    let mut names = Vec::new();
+    let mut pending = vec![pattern];
+    while let Some(item) = pending.pop() {
+        if !item.reader_prefixes.is_empty() {
+            return None;
+        }
+        if item.kind == ExpressionKind::List && item.delimiter == Some(Delimiter::Paren) {
+            pending.extend(item.children.iter().rev());
+            continue;
+        }
+        let name = head_text(item)?;
+        if name.eq_ignore_ascii_case("nil") {
+            continue;
+        }
+        if name.is_empty() {
+            return None;
+        }
+        let bytes = name.as_bytes();
+        let numeric_prefix = bytes[0].is_ascii_digit()
+            || (matches!(bytes[0], b'+' | b'-' | b'.')
+                && bytes.get(1).is_some_and(u8::is_ascii_digit))
+            || (matches!(bytes[0], b'+' | b'-')
+                && bytes.get(1) == Some(&b'.')
+                && bytes.get(2).is_some_and(u8::is_ascii_digit));
+        if name == "."
+            || name.eq_ignore_ascii_case("t")
+            || name.contains(':')
+            || name.starts_with('#')
+            || numeric_prefix
+        {
+            return None;
+        }
+        SymbolName::new(name.to_owned()).ok()?;
+        names.push(BoundName {
+            name: name.to_owned(),
+            span: atom_symbol_span(item)?,
+        });
+    }
+    (!names.is_empty()).then_some(names)
 }
 
 /// Splits a `((name value) ...)` binding list, mirroring

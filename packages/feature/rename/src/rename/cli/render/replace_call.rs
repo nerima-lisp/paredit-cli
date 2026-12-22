@@ -36,7 +36,7 @@ pub fn print_replace_function_calls_report(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "from": args.from.as_str(),
                 "to": args.to.as_str(),

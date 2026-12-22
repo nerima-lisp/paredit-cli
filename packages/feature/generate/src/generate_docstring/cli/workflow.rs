@@ -12,7 +12,7 @@ use paredit_core_syntax::sexpr::{ByteOffset, ByteSpan, SyntaxTree};
 
 use crate::generate_docstring::cli::args::GenerateDocstringArgs;
 use crate::generate_docstring::cli::render::print_docstring_plan;
-use crate::generate_docstring::usecase::{DocstringOutcome, plan_docstring};
+use crate::generate_docstring::domain::{DocstringOutcome, plan_docstring};
 
 pub fn generate_docstring(args: GenerateDocstringArgs) -> CliResult<()> {
     let (input, dialect, tree) = read_input_dialect_and_tree(args.file.clone(), args.dialect)?;

@@ -216,12 +216,9 @@ impl LintRule for ShippedLocalRule {
 /// reproducible: it consults the tree on every invocation instead of only once
 /// it has a finding.
 ///
-/// The original anchored on `sort`/`nconc`/… and recovered the parent by
-/// descending from `root_view()`. The shape that made it quadratic is the one
-/// reproduced here — a `root_view()` per invocation — and the reason it was not
-/// saved by a cheap pre-check is that the **correct** idiom
-/// `(setf xs (sort xs #'<))` passes any head-and-argument test there is. Only
-/// the parent distinguishes it, and reaching the parent is the expensive thing.
+/// The original ancestry lookup materialized the whole root. The shared lookup
+/// now materializes just the enclosing top-level form; this control measures
+/// the current implementation with the two checks in the wrong order.
 ///
 /// This is the number behind the ordering claim in `support::is_unevaluated_at`.
 #[derive(Debug)]
@@ -231,7 +228,7 @@ const WRONG_ORDER_META: RuleMeta = RuleMeta::new(
     "cost-control-wrong-order",
     RuleCategory::DeadCode,
     Severity::Warning,
-    "the rejected design: root_view() per invocation rather than per finding",
+    "the rejected design: ancestry lookup before the local check",
     Fixability::ReportOnly,
 );
 
@@ -253,8 +250,7 @@ impl LintRule for WrongOrderRule {
         _sink: &mut RuleSink<'_, '_>,
     ) -> LintResult {
         // Deliberately backwards: the tree is consulted before anything cheap
-        // has had a chance to reject the node. `root_view()` inside
-        // `is_unevaluated_at` materializes every node in the file.
+        // has had a chance to reject the node.
         let data = is_unevaluated_at(context.tree(), view.span);
         // …and only now the local work that would have decided it for free.
         let candidate = list_head(view)
@@ -609,12 +605,12 @@ fn cost_the_shipped_rule_is_local() {
     let shipped_control = nanos_of(&rows, "cost-control-shipped-local").max(1);
     let cost = nanos_of(&rows, "discarded-destructive-sequence-result");
     assert!(
-        cost / shipped_control < 100,
+        cost / shipped_control < 50,
         "the rule ({cost}ns) must stay near the shipped control ({shipped_control}ns)"
     );
     let wrong_order = nanos_of(&rows, "cost-control-wrong-order");
     assert!(
-        wrong_order / shipped_control >= 100,
+        wrong_order / shipped_control >= 50,
         "the wrong-order control ({wrong_order}ns) must fail locality against the shipped control ({shipped_control}ns)"
     );
     let noop = nanos_of(&rows, "cost-control-noop").max(1);

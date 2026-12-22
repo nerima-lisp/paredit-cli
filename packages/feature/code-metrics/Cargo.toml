@@ -12,6 +12,7 @@ repository.workspace = true
 [dependencies]
 paredit-core-syntax = { path = "../../core/syntax" }
 paredit-core-cli = { path = "../../core/cli" }
+paredit-core-workspace = { path = "../../core/workspace" }
 clap = { workspace = true }
 serde_json = { workspace = true }
 

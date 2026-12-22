@@ -97,7 +97,7 @@ pub fn print_refactor_diff_result(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "manifest": {
                     "path": result.manifest.path.display().to_string(),

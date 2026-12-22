@@ -14,6 +14,9 @@ mod reader_prefix_edit;
 mod reindent;
 mod string_edit;
 mod structural_edit;
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod test_support;
 
 pub(crate) use reader_policy::lang_directive_language as reader_policy_lang_directive;
 #[cfg(test)]
@@ -36,9 +39,12 @@ pub use reindent::body_form_distinguished;
 pub use structural_edit::Placement;
 pub use tree::AtomOccurrenceIndex;
 pub use tree::{
-    AtomOccurrence, ExpressionKind, ExpressionView, OutlineEntry, ReaderPrefix, Selection,
-    SourceComment, SyntaxTree,
+    AtomOccurrence, ExpressionKind, ExpressionView, OutlineEntry, ParsedSnapshot, ReaderPrefix,
+    Selection, SourceComment, SyntaxTree,
 };
+#[doc(hidden)]
+#[cfg(feature = "test-support")]
+pub use tree::{measure_matching_parse_calls, measure_parse_calls};
 pub use types::NonEmptyExpressionPath;
 pub use types::{
     ByteOffset, ByteSpan, ChildIndex, Delimiter, ExpressionPath, NodeId, Path, SymbolName,

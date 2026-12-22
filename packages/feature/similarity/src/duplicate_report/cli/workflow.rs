@@ -1,7 +1,7 @@
 use super::args::{DuplicateReportArgs, ReplacementPlanArgs};
 use super::render::{print_duplicate_report, print_replacement_plan};
 use super::workspace::discover_duplicate_report_files;
-use crate::duplicate_report::usecase::{
+use crate::duplicate_report::domain::{
     DuplicateCandidateAccumulator, DuplicateCandidateGroups, build_duplicate_shape_reports,
     collect_replacement_plan_batches,
 };

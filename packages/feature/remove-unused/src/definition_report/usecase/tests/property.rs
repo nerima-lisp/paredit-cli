@@ -31,7 +31,7 @@ proptest! {
             params.join(" "),
             args.join(" ")
         );
-        let tree = SyntaxTree::parse(&input).expect("parse generated input");
+        let tree = SyntaxTree::parse_with_dialect(&input, Dialect::CommonLisp).expect("parse generated input");
         let parsed = build_parsed_definition_file(
             PathBuf::from("generated.lisp"),
             Dialect::CommonLisp,

@@ -62,7 +62,7 @@ pub fn run(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(
+            paredit_core_cli::runtime::report_json(
                 &json!({ "dialect": plan.dialect.label(), "path": plan.path.to_string(), "form_span": { "start": plan.form_span.start().get(), "end": plan.form_span.end().get() }, "body_count": plan.body_count, "changed": plan.changed, "written": written, "rewritten": plan.rewritten })
             )?
         ),

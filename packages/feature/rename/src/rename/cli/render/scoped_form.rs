@@ -3,7 +3,7 @@ use paredit_core_cli::args::OutputFormat;
 use paredit_core_cli::safe_text;
 use serde_json::json;
 
-use crate::rename::usecase as rename_usecase;
+use crate::rename::domain as rename_usecase;
 
 pub fn print_rename_in_form_plan(
     plan: &rename_usecase::RenameInFormPlan,
@@ -32,7 +32,7 @@ pub fn print_rename_in_form_plan(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "dialect": plan.dialect.label(),
                 "path": plan.path.as_ref().map(ToString::to_string),

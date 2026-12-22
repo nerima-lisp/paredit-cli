@@ -239,7 +239,7 @@ struct ParsedSource {
 }
 
 pub fn build_impact_reports(
-    sources: Vec<ImpactReportSource>,
+    sources: &[ImpactReportSource],
     symbol: &SymbolName,
 ) -> ProjectAnalysisResult<Vec<ImpactReportFile>> {
     let mut parsed = Vec::with_capacity(sources.len());
@@ -307,7 +307,7 @@ pub fn build_impact_reports(
         }
 
         parsed.push(ParsedSource {
-            path: source.path,
+            path: source.path.clone(),
             dialect: source.dialect,
             package,
             definitions,
@@ -400,7 +400,7 @@ mod tests {
     }
 
     fn reports(sources: Vec<ImpactReportSource>, symbol: &str) -> Vec<ImpactReportFile> {
-        build_impact_reports(sources, &SymbolName::new(symbol).expect("symbol")).expect("report")
+        build_impact_reports(&sources, &SymbolName::new(symbol).expect("symbol")).expect("report")
     }
 
     #[test]

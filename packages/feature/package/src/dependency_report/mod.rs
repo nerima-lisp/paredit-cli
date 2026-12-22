@@ -4,4 +4,3 @@
 //! not been extracted yet, so the cli half stays in the root crate.
 
 pub mod domain;
-pub mod usecase;

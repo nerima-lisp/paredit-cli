@@ -1,5 +1,7 @@
 //! The bindings visible at the current point of the walk.
 
+use std::collections::HashMap;
+
 use paredit_core_syntax::common_lisp::common_lisp_symbol_reference_eq;
 use paredit_core_syntax::dialect::Dialect;
 
@@ -65,7 +67,7 @@ impl Namespace {
         // and `(letrec ((f (lambda ...))) f)` reads the same binding it calls.
         // Splitting the namespaces there would leave every local procedure's
         // call sites unresolved.
-        if matches!(dialect, Dialect::Scheme | Dialect::Racket) {
+        if !dialect.separates_function_namespace() {
             return true;
         }
 
@@ -89,6 +91,8 @@ impl Namespace {
 #[derive(Debug)]
 pub(super) struct ScopeStack {
     visible: Vec<VisibleBinding>,
+    new_dialect_index: Option<HashMap<String, [Vec<BindingId>; 2]>>,
+    unmarked: Vec<(usize, BindingId)>,
     /// Decides both name equality and whether the namespaces are separate.
     /// Common Lisp folds case and package qualification and keeps variables
     /// apart from functions; Scheme does neither.
@@ -96,9 +100,20 @@ pub(super) struct ScopeStack {
 }
 
 impl ScopeStack {
-    pub(super) const fn new(dialect: Dialect) -> Self {
+    pub(super) fn new(dialect: Dialect) -> Self {
         Self {
             visible: Vec::new(),
+            new_dialect_index: matches!(
+                dialect,
+                Dialect::Clojure
+                    | Dialect::Hy
+                    | Dialect::Carp
+                    | Dialect::Janet
+                    | Dialect::Fennel
+                    | Dialect::Lfe
+            )
+            .then(HashMap::new),
+            unmarked: Vec::new(),
             dialect,
         }
     }
@@ -108,10 +123,40 @@ impl ScopeStack {
     }
 
     pub(super) fn rewind(&mut self, depth: usize) {
+        if let Some(index) = &mut self.new_dialect_index {
+            while self
+                .unmarked
+                .last()
+                .is_some_and(|(position, _)| *position >= depth)
+            {
+                self.unmarked.pop();
+            }
+            while self.visible.len() > depth {
+                let binding = self.visible.pop().expect("binding above depth");
+                let ids = index.get_mut(&binding.name).expect("indexed binding");
+                let slot = usize::from(
+                    self.dialect.separates_function_namespace()
+                        && matches!(binding.kind, BindingKind::Function | BindingKind::Macro),
+                );
+                ids[slot].pop();
+                if ids.iter().all(Vec::is_empty) {
+                    index.remove(&binding.name);
+                }
+            }
+            return;
+        }
         self.visible.truncate(depth);
     }
 
     pub(super) fn push(&mut self, id: BindingId, name: &str, kind: BindingKind) {
+        if let Some(index) = &mut self.new_dialect_index {
+            let slot = usize::from(
+                self.dialect.separates_function_namespace()
+                    && matches!(kind, BindingKind::Function | BindingKind::Macro),
+            );
+            index.entry(name.to_owned()).or_default()[slot].push(id);
+            self.unmarked.push((self.visible.len(), id));
+        }
         self.visible.push(VisibleBinding {
             id,
             name: name.to_owned(),
@@ -124,6 +169,13 @@ impl ScopeStack {
     /// Searched from the top of the stack so the innermost binding wins, which
     /// is what makes `(let ((x 1)) (let ((x 2)) x))` resolve to the inner `x`.
     pub(super) fn resolve(&self, name: &str, namespace: Namespace) -> Option<BindingId> {
+        if let Some(index) = &self.new_dialect_index {
+            let slot = usize::from(
+                self.dialect.separates_function_namespace()
+                    && matches!(namespace, Namespace::Function),
+            );
+            return index.get(name).and_then(|ids| ids[slot].last()).copied();
+        }
         self.visible
             .iter()
             .rev()
@@ -142,14 +194,21 @@ impl ScopeStack {
     /// case-sensitive too and has no package syntax at all, so a colon there
     /// is an ordinary character in a symbol name.
     fn names_equal(&self, candidate: &str, name: &str) -> bool {
-        match self.dialect {
-            Dialect::Scheme | Dialect::Racket | Dialect::EmacsLisp => candidate == name,
-            _ => common_lisp_symbol_reference_eq(candidate, name),
-        }
+        SymbolIdentity::of(self.dialect).names_equal(candidate, name)
     }
 
     pub(super) fn visible_ids(&self) -> Vec<BindingId> {
         self.visible.iter().map(|binding| binding.id).collect()
+    }
+
+    pub(super) fn markable_ids(&mut self) -> Vec<BindingId> {
+        if self.new_dialect_index.is_some() {
+            return std::mem::take(&mut self.unmarked)
+                .into_iter()
+                .map(|(_, id)| id)
+                .collect();
+        }
+        self.visible_ids()
     }
 }
 

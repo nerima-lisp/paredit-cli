@@ -1,5 +1,5 @@
 #+TITLE: Configuration
-With 345 lint rules and 467 commands, passing every knob as a flag stopped scaling. =paredit.toml= is the answer: a small, strictly validated file that sets the defaults a repository wants, so a command line carries only what is unusual about /this/ invocation.
+With 342 lint rules and 489 leaf commands as of version 1.7.5, passing every knob as a flag stopped scaling. =paredit.toml= is a strictly validated file that sets repository defaults, so a command line carries only what is unusual about this invocation.
 
 A flag always wins over a file. Configuration sets defaults; it never takes an option away from the person or agent running the command.
 
@@ -12,7 +12,7 @@ A flag always wins over a file. Configuration sets defaults; it never takes an o
 | 2 | =user=        | =$PAREDIT_CONFIG_HOME=, else =$XDG_CONFIG_HOME/paredit/=, else =~/.config/paredit/=            |
 | 3 | =repository=  | Beside the nearest ancestor =.git=                                                             |
 | 4 | =directory=   | Every directory from below the repository root down to the working directory, shallowest first |
-| 5 | =environment= | =PAREDIT_<KEY>= for any key                                                                    |
+| 5 | =environment= | =PAREDIT_<KEY>= for each setting except =extends=                                                                    |
 
 Discovery stops at the repository root. Without a =.git= anywhere above it, only the working directory is consulted — walking to =/= would let a stray =/tmp/paredit.toml= configure an unrelated project.
 
@@ -48,7 +48,7 @@ indent = 2
 [lint]
 preset = "recommended"
 disable = ["one-armed-if"]
-deny = ["correctness"]
+deny = ["suspicious"]
 fail-on = "error"
 #+end_src
 
@@ -62,12 +62,12 @@ preset = "minimal"
 $ paredit config show --changed-only --output text
 source  repository  /repo/paredit.toml
 source  directory   /repo/tests/paredit.toml
-lint.preset "minimal"   directory   /repo/tests/paredit.toml:2
-lint.fail-on    "error" repository  /repo/paredit.toml:19
+lint.preset "minimal"   directory   /repo/tests/paredit.toml:3
+lint.fail-on    "error" repository  /repo/paredit.toml:18
 format.indent   2   repository  /repo/paredit.toml:12
 #+end_src
 
-Every row names the file and the line that won. That is the question a layered configuration creates, so it is the question =config show= is built to answer.
+The output above is an excerpt. Each setting row names the file and line that won.
 
 * Inheriting between files: =extends=
 #+begin_src toml
@@ -76,10 +76,10 @@ extends = ["../shared/paredit.toml", "./local-overrides.toml"]
 
 Paths resolve relative to the file that wrote them. Inherited files are applied /beneath/ the file that names them, left to right, so the extending file always wins. A cycle is an error rather than a hang, and chains deeper than 16 files are refused.
 
-=extends= is the only key that cannot be set from the environment. A CI run whose configuration depends on a variable nobody reading the file can see is not a configuration anyone can reason about.
+=extends= is read from configuration files, not the environment. The schema lists =PAREDIT_EXTENDS=, but the loader ignores that variable.
 
 * Environment overrides
-Every key has one, derived from its name — uppercase, with =.= and =-= becoming =_=:
+Each other key has an environment variable derived from its name in uppercase, with =.= and =-= becoming =_=:
 
 #+begin_src sh
 PAREDIT_LINT_FAIL_ON=error paredit inspect lint src/
@@ -135,7 +135,7 @@ Two rules keep the rewrite from ever being the reason a command fails. A configu
 | =--no-config-env= | =PAREDIT_NO_CONFIG_ENV= | Ignore the =PAREDIT_*= setting overrides                                |
 | =--from <DIR>=    | —                       | Resolve discovery from this directory instead of the working one        |
 
-The flags exist on the =config= namespace; the variables work everywhere, which is why they exist — 463 commands do not each need three more flags.
+The flags exist on =config check= and =config show=; the variables work everywhere.
 
 ~PAREDIT_NO_CONFIG=1 PAREDIT_NO_CONFIG_ENV=1~ is the reproducible-CI combination: it pins the run to the built-in defaults plus whatever the command line says.
 
@@ -151,7 +151,7 @@ Run =paredit config schema= for the authoritative list on your installed version
 | =[format]=        | Indent width, inline width, block-comment reindenting, trailing-comment alignment, blank-line normalization, per-symbol indent styles, per-style width profiles, reader-prefix printing, numeric-literal letter case, let-binding value alignment, and final-newline/trailing-whitespace toggles for =edit format= |
 | =[lint]=          | Preset, rule selection, severity overrides, baseline, gate                                                                                                                                                                                                                                                         |
 | =[macro-hygiene]= | Whether any macro hygiene risk fails =inspect macro-hygiene=                                                                                                                                                                                                                                                       |
-| =[output]=        | Default format, verbosity, token budget, message language                                                                                                                                                                                                                                                          |
+| =[output]=        | Default format, compact JSON, color, verbosity, token budget, message language                                                                                                                                                                                                                                                          |
 
 Despite its name, =[macro-hygiene]= settles one command rather than the subject. =macro-hygiene.fail-on-risk= arms =inspect macro-hygiene --fail-on-risk=, which is all-or-nothing: it exits 3 if /any/ of the five risks is reported — variable capture, multiple evaluation, parameter reordering, deep quasiquote nesting, or a missing Emacs Lisp editor declaration — and there is no way to gate on a subset. Per-risk enforcement is =inspect lint='s job instead: each of the five also ships as its own lint rule, so =lint.deny= and =lint.fail-on= can fail the build on =macro-variable-capture= alone while leaving the other four as warnings, and =lint.baseline= and inline =paredit:ignore= comments apply too.
 

@@ -124,6 +124,30 @@ fn assert_write_case(case: WriteCase) {
     assert_file_contents(&dir, case.expected_files);
 }
 
+fn assert_refused_write_case(case: WriteCase) {
+    let dir = fresh_temp_dir(case.fixture_name);
+    write_fixture_files(&dir, case.input_files);
+    let paths = collect_fixture_paths(&dir, case.input_files);
+    for write in [false, true] {
+        let output = run_rename_function(case.from, case.to, case.dialect, write, &paths);
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("refusal.target-changed"));
+        assert_file_contents(&dir, case.input_files);
+    }
+}
+
+fn assert_refused_plan_case(case: PlanCase) {
+    let dir = fresh_temp_dir(case.fixture_name);
+    write_fixture_files(&dir, case.input_files);
+    let paths = collect_fixture_paths(&dir, case.input_files);
+    for write in [false, true] {
+        let output = run_rename_function(case.from, case.to, None, write, &paths);
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("refusal.target-changed"));
+        assert_file_contents(&dir, case.input_files);
+    }
+}
+
 fn assert_plan_case(case: PlanCase) {
     assert_plan_case_with_dialect(case, None);
 }
@@ -190,6 +214,11 @@ proptest! {
     }
 }
 
+#[test]
+fn function_rename_allows_same_named_value_parameter() {
+    assert_cli_rename_function_property("x".to_owned(), "a".to_owned()).unwrap();
+}
+
 #[cfg(unix)]
 fn assert_rollback_on_write_failure() {
     let dir = fresh_temp_dir("rename-function-rollback");
@@ -234,7 +263,15 @@ fn assert_rollback_on_write_failure() {
     let staging_files = fs::read_dir(&dir)
         .expect("list fixture directory")
         .filter_map(Result::ok)
-        .filter(|entry| entry.file_name().to_string_lossy().contains(".paredit-"))
+        .filter(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if cfg!(unix) && name == ".core.lisp.paredit-lock" {
+                assert!(entry.file_type().expect("lock file type").is_file());
+                return false;
+            }
+            name.contains(".paredit-")
+        })
         .collect::<Vec<_>>();
     assert!(
         staging_files.is_empty(),

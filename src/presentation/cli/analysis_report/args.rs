@@ -14,7 +14,7 @@ pub enum VerbosityArg {
     Quiet,
     /// Metrics, the outline, and every atom occurrence. The default.
     Normal,
-    /// Adds per-definition structure and the document digest.
+    /// Adds the document digest and distinct atom count.
     Detailed,
 }
 

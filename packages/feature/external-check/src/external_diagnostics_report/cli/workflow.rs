@@ -18,6 +18,9 @@ use crate::external_diagnostics_report::domain::{
 use crate::external_diagnostics_report::usecase::{Baseline, compile_and_read, scratch_directory};
 
 pub fn external_diagnostics_report(args: ExternalDiagnosticsReportArgs) -> CommandResult {
+    paredit_core_cli::runtime::check_effect(
+        paredit_core_safety::authority::CommandEffect::ExternalExec,
+    )?;
     let files = expand_input_files(&args.files, args.dialect)?;
     let implementation = Implementation::from(args.implementation);
     let program = args
@@ -28,10 +31,7 @@ pub fn external_diagnostics_report(args: ExternalDiagnosticsReportArgs) -> Comma
 
     let baseline = match args.baseline.as_deref() {
         Some(path) => {
-            let text = fs::read_to_string(path).map_err(CliError::io(format!(
-                "failed to read baseline {}",
-                path.display()
-            )))?;
+            let text = paredit_core_cli::shared::read_text_file_with_limit(path, u64::MAX - 1)?;
             let value: serde_json::Value =
                 serde_json::from_str(&text).map_err(|source| CliError::Json {
                     context: format!("baseline {} is not JSON", path.display()),
@@ -68,16 +68,41 @@ pub fn external_diagnostics_report(args: ExternalDiagnosticsReportArgs) -> Comma
             continue;
         }
 
-        let scratch = scratch_directory(index);
-        fs::create_dir_all(&scratch).map_err(CliError::io(format!(
-            "failed to create scratch directory {}",
-            scratch.display()
-        )))?;
+        let scratch_name = scratch_directory(index);
+        let guard = paredit_core_safety::authority::current()
+            .root_guard
+            .as_ref();
+        let scratch = if let Some(root) = guard {
+            let name = scratch_name
+                .file_name()
+                .ok_or_else(|| std::io::Error::other("invalid scratch name"))?;
+            let directory = root
+                .open_directory(root.root())
+                .map_err(CliError::io("opening workspace root"))?;
+            directory
+                .create_dir(name)
+                .map_err(CliError::io("creating scratch directory"))?;
+            root.root().join(name)
+        } else {
+            fs::create_dir_all(&scratch_name).map_err(CliError::io(format!(
+                "failed to create scratch directory {}",
+                scratch_name.display()
+            )))?;
+            scratch_name
+        };
         let outcome = compile_and_read(implementation, &program, file, &scratch, budget);
         // The scratch directory is removed whether or not the compilation
         // worked: a fasl left in /tmp after a failed run is litter, and the
         // caller cannot be expected to know the name.
-        let _ = fs::remove_dir_all(&scratch);
+        if let Some(root) = guard {
+            if let (Ok(directory), Some(name)) =
+                (root.open_directory(root.root()), scratch.file_name())
+            {
+                let _ = directory.remove_dir_all(name);
+            }
+        } else {
+            let _ = fs::remove_dir_all(&scratch);
+        }
 
         let outcome = outcome.map_err(|source| ExternalCheckError::RunFailed {
             implementation: implementation.label(),

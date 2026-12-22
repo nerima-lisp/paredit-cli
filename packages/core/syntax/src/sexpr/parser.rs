@@ -9,7 +9,7 @@ use super::reader_policy::{
 use super::tree::{Comment, Node, NodeKind, ReaderPrefix, ReaderPrefixes, SyntaxTree};
 use super::types::{ByteOffset, ByteSpan, Delimiter, NodeId};
 
-#[derive(Debug, Error, PartialEq, Eq)]
+#[derive(Debug, Clone, Error, PartialEq, Eq)]
 pub enum ParseError {
     #[error("unexpected closing delimiter '{delimiter}' at byte {position}")]
     UnexpectedClose { delimiter: char, position: usize },
@@ -33,8 +33,10 @@ pub enum ParseError {
     DanglingSingleEscape(usize),
     #[error("reader prefix or discard at byte {0} is missing a form")]
     MissingReaderForm(usize),
+    #[error("invalid dotted form at byte {0}")]
+    InvalidDottedForm(usize),
     #[error(
-        "discarded reader form complexity limit exceeded at byte {position}: maximum is {limit} parser frames"
+        "parser complexity limit exceeded at byte {position}: maximum is {limit} parser frames"
     )]
     ResourceLimitExceeded { position: usize, limit: usize },
 }
@@ -59,6 +61,7 @@ impl ParseError {
             | Self::UnterminatedBlockComment(position)
             | Self::UnterminatedSymbol(position)
             | Self::DanglingSingleEscape(position)
+            | Self::InvalidDottedForm(position)
             | Self::MissingReaderForm(position) => *position,
         }
     }
@@ -102,6 +105,7 @@ impl ParseError {
             Self::UnterminatedSymbol(position) => Self::UnterminatedSymbol(position + shift),
             Self::DanglingSingleEscape(position) => Self::DanglingSingleEscape(position + shift),
             Self::MissingReaderForm(position) => Self::MissingReaderForm(position + shift),
+            Self::InvalidDottedForm(position) => Self::InvalidDottedForm(position + shift),
             Self::ResourceLimitExceeded { position, limit } => Self::ResourceLimitExceeded {
                 position: position + shift,
                 limit,
@@ -111,6 +115,7 @@ impl ParseError {
 }
 
 pub(super) const MAX_DISCARDED_FORM_STACK_FRAMES: usize = 65_536;
+const MAX_NESTING_DEPTH: usize = 1024;
 
 pub(in crate::sexpr) struct Parser<'a> {
     input: &'a str,
@@ -133,6 +138,79 @@ struct PrefixToken {
 }
 
 #[derive(Debug, Clone, Copy)]
+enum DotMode {
+    Disabled,
+    List,
+    Vector,
+    RacketList,
+    RacketVector,
+}
+
+impl DotMode {
+    const fn new(dialect: Dialect, vector: bool) -> Self {
+        match (dialect, vector) {
+            (Dialect::Racket, true) => Self::RacketVector,
+            (Dialect::Racket, false) => Self::RacketList,
+            (Dialect::CommonLisp | Dialect::Scheme | Dialect::EmacsLisp | Dialect::Lfe, true) => {
+                Self::Vector
+            }
+            (Dialect::CommonLisp | Dialect::Scheme | Dialect::EmacsLisp | Dialect::Lfe, false) => {
+                Self::List
+            }
+            _ => Self::Disabled,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum DotState {
+    Start,
+    Elements,
+    Dot,
+    Tail,
+    InfixDot,
+    InfixRest,
+}
+
+impl DotState {
+    const fn consume(
+        self,
+        mode: DotMode,
+        is_dot: bool,
+        position: usize,
+    ) -> Result<Self, ParseError> {
+        use DotState::{Dot, Elements, InfixDot, InfixRest, Start, Tail};
+        if matches!(mode, DotMode::Disabled) {
+            return Ok(self);
+        }
+        match (self, is_dot) {
+            (Start | Elements, false) => Ok(Elements),
+            (Elements, true) if !matches!(mode, DotMode::Vector) => Ok(Dot),
+            (Dot, false) => Ok(Tail),
+            (Tail, true) if matches!(mode, DotMode::RacketList | DotMode::RacketVector) => {
+                Ok(InfixDot)
+            }
+            (InfixDot | InfixRest, false) => Ok(InfixRest),
+            _ => Err(ParseError::InvalidDottedForm(position)),
+        }
+    }
+
+    const fn finish(self, mode: DotMode, position: usize) -> Result<(), ParseError> {
+        if matches!(mode, DotMode::Disabled)
+            || matches!(self, Self::Start | Self::Elements | Self::InfixRest)
+            || matches!(
+                (mode, self),
+                (DotMode::List | DotMode::RacketList, Self::Tail)
+            )
+        {
+            Ok(())
+        } else {
+            Err(ParseError::InvalidDottedForm(position))
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
 enum SkipFrame {
     Form {
         missing_at: usize,
@@ -140,6 +218,8 @@ enum SkipFrame {
     List {
         open_pos: ByteOffset,
         expected_close: u8,
+        dot_mode: DotMode,
+        dot_state: DotState,
     },
 }
 
@@ -193,6 +273,7 @@ impl<'a> Parser<'a> {
             return Err(ParseError::UnclosedList(self.pos.get()));
         }
         Ok(SyntaxTree {
+            dialect: self.policy.dialect(),
             nodes: std::mem::take(&mut self.nodes),
             comments: std::mem::take(&mut self.comments),
             source: self.input.to_string(),
@@ -229,11 +310,15 @@ impl<'a> Parser<'a> {
                 }
 
                 let appended = format!("{}{closers}", self.input);
-                if Parser::new(&appended).parse().is_ok() {
+                let mut parser = Parser::new(&appended);
+                parser.policy = self.policy;
+                if parser.parse().is_ok() {
                     return Ok(appended);
                 }
                 let on_its_own_line = format!("{}\n{closers}", self.input);
-                if Parser::new(&on_its_own_line).parse().is_ok() {
+                let mut parser = Parser::new(&on_its_own_line);
+                parser.policy = self.policy;
+                if parser.parse().is_ok() {
                     return Ok(on_its_own_line);
                 }
                 Err(error)
@@ -372,6 +457,20 @@ impl<'a> Parser<'a> {
                 expected,
                 position: self.pos.get(),
             });
+        }
+        let node = &self.nodes[current.get()];
+        let vector = node.reader_prefixes().contains(&ReaderPrefix::HashLiteral);
+        let mode = DotMode::new(self.policy.dialect(), vector);
+        if !matches!(mode, DotMode::Disabled) {
+            let mut state = DotState::Start;
+            for child_id in &node.children {
+                let child = &self.nodes[child_id.get()];
+                let is_dot = child.kind == NodeKind::Atom
+                    && child.reader_prefixes().is_empty()
+                    && child.span.slice(self.input) == ".";
+                state = state.consume(mode, is_dot, child.span.start().get())?;
+            }
+            state.finish(mode, self.pos.get())?;
         }
         let Some(id) = self.stack.pop() else {
             debug_assert!(false, "parser stack unexpectedly empty while popping list");
@@ -847,6 +946,12 @@ impl<'a> Parser<'a> {
         }
         match self.current_byte() {
             byte if self.policy.delimiter_from_open(byte).is_some() => {
+                if self.stack.len() > MAX_NESTING_DEPTH {
+                    return Err(ParseError::ResourceLimitExceeded {
+                        position: self.pos.get(),
+                        limit: MAX_NESTING_DEPTH,
+                    });
+                }
                 self.open_list_with_prefixes(prefixes);
             }
             // A reader prefix with a closing delimiter after it is a truncated
@@ -931,6 +1036,7 @@ impl<'a> Parser<'a> {
 
     fn skip_form(&mut self, missing_at: usize) -> std::result::Result<(), ParseError> {
         let mut frames = Vec::new();
+        let mut list_depth = 0_usize;
         Self::push_skip_frame(&mut frames, SkipFrame::Form { missing_at }, self.pos.get())?;
         while let Some(frame) = frames.pop() {
             match frame {
@@ -942,11 +1048,13 @@ impl<'a> Parser<'a> {
 
                     let mut prefix_start = None;
                     let mut additional_discarded_forms = 0;
+                    let mut vector = false;
                     while let Some(ReaderMacro::Prefix { semantic, width }) = self
                         .policy
                         .classify_reader_macro(self.bytes, self.pos.get())
                     {
                         prefix_start.get_or_insert(self.pos.get());
+                        vector |= semantic == ReaderPrefix::HashLiteral;
                         additional_discarded_forms +=
                             self.policy.additional_discarded_forms_for_prefix(semantic);
                         self.advance_by(width);
@@ -1017,6 +1125,14 @@ impl<'a> Parser<'a> {
                     match self.current_byte() {
                         byte if self.policy.delimiter_from_open(byte).is_some() => {
                             let open_pos = self.pos;
+                            if self.stack.len().saturating_sub(1) + list_depth >= MAX_NESTING_DEPTH
+                            {
+                                return Err(ParseError::ResourceLimitExceeded {
+                                    position: open_pos.get(),
+                                    limit: MAX_NESTING_DEPTH,
+                                });
+                            }
+                            list_depth += 1;
                             let expected_close = self
                                 .policy
                                 .delimiter_from_open(byte)
@@ -1028,6 +1144,8 @@ impl<'a> Parser<'a> {
                                 SkipFrame::List {
                                     open_pos,
                                     expected_close,
+                                    dot_mode: DotMode::new(self.policy.dialect(), vector),
+                                    dot_state: DotState::Start,
                                 },
                                 open_pos.get(),
                             )?;
@@ -1084,20 +1202,54 @@ impl<'a> Parser<'a> {
                 SkipFrame::List {
                     open_pos,
                     expected_close,
+                    dot_mode,
+                    mut dot_state,
                 } => {
                     self.skip_trivia()?;
                     if self.pos.get() >= self.bytes.len() {
                         return Err(ParseError::UnclosedList(open_pos.get()));
                     }
                     if self.current_byte() == expected_close {
+                        dot_state.finish(dot_mode, self.pos.get())?;
                         self.advance();
+                        list_depth -= 1;
                         continue;
                     }
+                    if let Some(ReaderMacro::Discard { width }) = self
+                        .policy
+                        .classify_reader_macro(self.bytes, self.pos.get())
+                    {
+                        let comment_start = self.pos.get();
+                        self.advance_by(width);
+                        Self::push_skip_frame(
+                            &mut frames,
+                            SkipFrame::List {
+                                open_pos,
+                                expected_close,
+                                dot_mode,
+                                dot_state,
+                            },
+                            comment_start,
+                        )?;
+                        Self::push_skip_frame(
+                            &mut frames,
+                            SkipFrame::Form {
+                                missing_at: comment_start,
+                            },
+                            comment_start,
+                        )?;
+                        continue;
+                    }
+                    let is_dot = self.current_byte() == b'.'
+                        && self.policy.is_atom_boundary(self.bytes, self.pos.get() + 1);
+                    dot_state = dot_state.consume(dot_mode, is_dot, self.pos.get())?;
                     Self::push_skip_frame(
                         &mut frames,
                         SkipFrame::List {
                             open_pos,
                             expected_close,
+                            dot_mode,
+                            dot_state,
                         },
                         self.pos.get(),
                     )?;

@@ -1,12 +1,12 @@
 use super::args::ImpactReportArgs;
 use super::render::print_impact_report;
-use crate::impact_report::usecase::ImpactRiskLevel as ApplicationImpactRiskLevel;
-use crate::impact_report::usecase::{
+use crate::impact_report::domain::ImpactRiskLevel as ApplicationImpactRiskLevel;
+use crate::impact_report::domain::{
     ImpactReportFile, ImpactReportPolicyOptions, ImpactReportSource, build_impact_reports,
     evaluate_impact_report_policy, impact_risks, impact_status_counts, summarize_impact_reports,
 };
 use paredit_core_cli::args::DialectArg;
-use paredit_core_cli::shared::read_input_dialect_and_tree;
+use paredit_core_cli::shared::analyze_files_ordered_bounded;
 use paredit_core_cli::{CliResult, CommandResult};
 use paredit_core_syntax::sexpr::SymbolName;
 use std::path::PathBuf;
@@ -53,17 +53,21 @@ pub fn collect_impact_reports(
     dialect_override: Option<DialectArg>,
     symbol: &SymbolName,
 ) -> CliResult<Vec<ImpactReportFile>> {
-    let mut sources = Vec::with_capacity(files.len());
+    let sources = load_impact_sources(files, dialect_override)?;
+    Ok(build_impact_reports(&sources, symbol)?)
+}
 
-    for file in files {
-        let (_input, dialect, tree) =
-            read_input_dialect_and_tree(Some(file.clone()), dialect_override)?;
-        sources.push(ImpactReportSource {
-            path: file.clone(),
+pub fn load_impact_sources(
+    files: &[PathBuf],
+    dialect_override: Option<DialectArg>,
+) -> CliResult<Vec<ImpactReportSource>> {
+    analyze_files_ordered_bounded(files, dialect_override, |file, dialect, tree, _| {
+        Ok::<_, paredit_core_cli::CliError>(ImpactReportSource {
+            path: file.to_path_buf(),
             dialect,
-            tree,
-        });
-    }
-
-    Ok(build_impact_reports(sources, symbol)?)
+            tree: tree.clone(),
+        })
+    })
+    .into_iter()
+    .collect()
 }

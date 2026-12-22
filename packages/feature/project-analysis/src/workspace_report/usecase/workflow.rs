@@ -3,7 +3,7 @@ use paredit_core_cli::CliResult;
 use crate::error::WorkspaceAnalysisError;
 
 use crate::call_report::usecase::build_call_report;
-use crate::complexity_report::usecase::build_complexity_report;
+use crate::complexity_report::domain::build_complexity_report;
 pub use crate::workspace_report::domain::summarize_workspace_report;
 use paredit_core_syntax::sexpr::SyntaxTree;
 use paredit_feature_remove_unused::definition_report::usecase::collect_definition_forms;

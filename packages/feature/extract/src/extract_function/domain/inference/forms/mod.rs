@@ -13,7 +13,7 @@ pub fn collect_inferred_extract_function_special_form(
     view: &ExpressionView,
     explicit_params: &[String],
     bound_params: &[String],
-    params: &mut Vec<String>,
+    params: &mut crate::extract_function::domain::inference::InferenceOutput,
 ) -> bool {
     let dialect = semantic.dialect();
     if view.kind != ExpressionKind::List || view.delimiter != Some(Delimiter::Paren) {

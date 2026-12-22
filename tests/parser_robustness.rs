@@ -116,7 +116,7 @@ fn check_invariants(source: &str, dialect: Dialect) -> Result<(), String> {
         // Written as a nested `if` rather than a let chain: edition 2024 makes
         // `let ... && ...` look available and this workspace's 1.85 MSRV does
         // not have it, so only the `msrv` check would have caught it.
-        if let Ok(repaired) = SyntaxTree::repair_unclosed_lists(source) {
+        if let Ok(repaired) = SyntaxTree::repair_unclosed_lists(source, Dialect::Unknown) {
             if SyntaxTree::parse(&repaired).is_err() {
                 return Err(format!(
                     "repair-unclosed-lists produced output that does not reparse for {source:?}"
@@ -356,7 +356,7 @@ fn every_edit_at_an_arbitrary_offset_returns_rather_than_panicking() {
 
 /// A lossy edit is refused by the command, not merely by the write.
 ///
-/// A generated case showed `Edit::splice` producing a document that no longer
+/// A generated case showed an edit producing a document that no longer
 /// parses. The mechanism is real and not exotic in kind: removing a delimiter
 /// that was separating two tokens changes how the bytes after it lex, and the
 /// edit layer is span arithmetic that does not re-read its own output.
@@ -369,24 +369,13 @@ fn every_edit_at_an_arbitrary_offset_returns_rather_than_panicking() {
 /// exactly for the caller who redirects stdout.
 #[test]
 fn a_lossy_edit_is_refused_before_it_is_emitted() {
-    // Reduced from a generated counterexample. The dialect has to be one whose
-    // reader accepts the input *and* still mis-lexes the spliced result, since
-    // otherwise there is no lossy rewrite to refuse.
-    //
-    // That used to be Emacs Lisp. It no longer is: making `"` terminate a token
-    // for Emacs Lisp is exactly what makes the post-splice lex agree with the
-    // pre-splice one, so Emacs reads the same four forms from both. The fixture
-    // stopped being a counterexample because the defect it demonstrates was
-    // fixed *for that dialect*, not because this guard weakened — the
-    // permissive reader still refuses the same rewrite, which is what the
-    // `is_err` assertion below pins.
     let source = "\"\"[x]\"(]a []x\"a";
 
     let tree = SyntaxTree::parse(source).expect("the permissive reader accepts this");
     let selection = tree
         .select_at(2)
         .expect("offset 2 selects the bracket list");
-    let rewritten = Edit::splice(source, &tree, selection).expect("splice returns a rewrite");
+    let rewritten = Edit::replace(source, selection, "x").expect("replace returns a rewrite");
     assert!(
         SyntaxTree::parse(&rewritten).is_err(),
         "this fixture exists because the rewrite does not reparse; it now does, \
@@ -404,14 +393,12 @@ fn a_lossy_edit_is_refused_before_it_is_emitted() {
     ));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("create temp dir");
-    // Extensionless, so the CLI resolves `Dialect::Unknown` -- the dialect
-    // that still exhibits the hazard. A `.el` name would now parse cleanly.
     let file = dir.join("core");
     fs::write(&file, source).expect("write source");
 
     for extra in [vec![], vec!["--write"]] {
         let output = std::process::Command::new(env!("CARGO_BIN_EXE_paredit"))
-            .args(["edit", "splice", "--at", "2", "--file"])
+            .args(["edit", "replace", "--at", "2", "--with", "x", "--file"])
             .arg(&file)
             .args(&extra)
             .output()
@@ -419,7 +406,7 @@ fn a_lossy_edit_is_refused_before_it_is_emitted() {
 
         assert!(
             !output.status.success(),
-            "paredit edit splice {extra:?} must refuse a rewrite that does not reparse"
+            "paredit edit replace {extra:?} must refuse a rewrite that does not reparse"
         );
         assert!(
             output.stdout.is_empty(),

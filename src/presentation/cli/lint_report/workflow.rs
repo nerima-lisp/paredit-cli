@@ -1,6 +1,26 @@
-use paredit_core_cli::{CliError, CliResult, CommandResult};
+use paredit_core_cli::{CliResult, CommandResult};
+#[path = "scan.rs"]
+mod scan;
+use scan::*;
+#[path = "catalog.rs"]
+mod catalog;
+use catalog::*;
+#[path = "fix_flow.rs"]
+mod fix_flow;
+use fix_flow::*;
+#[path = "stats.rs"]
+mod stats;
+use stats::*;
+#[path = "suppressions.rs"]
+mod suppressions;
+use suppressions::*;
+#[path = "interop.rs"]
+mod interop;
+use interop::*;
 use paredit_core_lint_engine::suppression::{Date, LintSuppressions};
 
+use crate::lint::custom::{self, CustomRules, RuleMetaResolver};
+use crate::lint::pipeline::{merge_custom, retain_unsuppressed};
 use crate::lint::report::{
     CATEGORIES, FindingId, LintFinding, LintPassRequest, LintPolicyOptions, RULES, RuleFilter,
     RuleFixFor, RulePreset, RuleSettings, RuleTag, RuleTimings, Severity, SeverityOverrides,
@@ -10,33 +30,33 @@ use crate::lint::report::{
 };
 use crate::presentation::cli::lint_report::args::{EmitFormat, LintReportArgs};
 use crate::presentation::cli::lint_report::baseline::{BaselineEntry, LintBaseline};
-use crate::presentation::cli::lint_report::custom::{self, CustomRules, RuleMetaResolver};
 use crate::presentation::cli::lint_report::next_commands::{
     fix_apply_next_commands, fix_plan_next_commands,
 };
 use crate::presentation::cli::lint_report::render::{
-    CustomLintTiming, DensityBucket, FindingIds, LintFileFix, LintFix, LintFixGroupResult,
-    LintFixPlanEntry, LintReplacement, LintSarifResult, LintStats, LintSuppressionRemoval,
-    LintTiming, SeverityDensitySuggestion, print_custom_lint_explanation, print_lint_docs,
-    print_lint_expired_suppressions, print_lint_explanation, print_lint_fix_plan,
+    CustomLintTiming, DensityBucket, FindingIds, LintDisplay, LintFileFix, LintFix,
+    LintFixGroupResult, LintFixPlanEntry, LintReplacement, LintSarifResult, LintStats,
+    LintSuppressionRemoval, LintTiming, SeverityDensitySuggestion, print_custom_lint_explanation,
+    print_lint_docs, print_lint_expired_suppressions, print_lint_explanation, print_lint_fix_plan,
     print_lint_fix_report, print_lint_github_annotation, print_lint_presets, print_lint_report,
     print_lint_rule_catalog, print_lint_sarif, print_lint_stats, print_lint_suggest_severity,
     print_lint_suppression_inventory, print_lint_suppression_removal, print_lint_tags,
     print_lint_timings, print_lint_unused_suppressions,
 };
 use paredit_core_cli::report::FindingSeverity;
-use paredit_core_cli::report::interop::{self, Flattened, Row};
+use paredit_core_cli::report::interop::{self as report_interop, Flattened, Row};
 use paredit_core_syntax::dialect::Dialect;
 use paredit_core_syntax::sexpr::{ByteOffset, ByteSpan, SyntaxTree};
 use paredit_feature_change_summary::change_summary::domain::{ChangeSummary, summarise};
 use paredit_feature_change_summary::change_summary::prose;
-use paredit_feature_project_analysis::impact_report::usecase::collect_impact_definitions;
+use paredit_feature_project_analysis::impact_report::domain::collect_impact_definitions;
 
 use crate::presentation::cli::shared::{
-    FileFailure, analyze_files, apply_byte_span_edits, expand_input_files,
+    FileFailure, analyze_files, analyze_files_lazy, apply_byte_span_edits, expand_input_files,
     note_partial_file_failures, read_input_dialect_and_tree, stable_text_hash, total_file_failure,
-    unified_diff, write_file_with_rollback, write_files_with_rollback,
+    unified_diff,
 };
+use paredit_core_cli::shared::{prepare_expected_write, write_files_with_rollback_expected};
 
 /// The group key for a file with no `in-package` of its own.
 ///
@@ -45,357 +65,28 @@ use crate::presentation::cli::shared::{
 /// with none should read the same way from either report.
 const NO_PACKAGE_GROUP: &str = "<no-package>";
 
-/// The 1-based line and byte-based column of a byte offset in `text`.
-fn line_and_column(text: &str, offset: usize) -> (usize, usize) {
-    let clamped = offset.min(text.len());
-    let bytes = text.as_bytes();
-    let mut line = 1;
-    let mut last_newline = None;
-    for (index, byte) in bytes.iter().enumerate().take(clamped) {
-        if *byte == b'\n' {
-            line += 1;
-            last_newline = Some(index);
-        }
-    }
-    let column = match last_newline {
-        Some(newline) => clamped - newline,
-        None => clamped + 1,
-    };
-    (line, column)
-}
-
-/// Every file `analyze_files` could not analyze failed the same way: none of
-/// them did. There is no partial report to produce, so this is the one case
-/// where a lint run still fails outright — naming the first failure by input
-/// order, the same file a fully serial run would have stopped on first.
-fn total_failure(failures: Vec<FileFailure>) -> paredit_core_cli::error::FeatureRefusal {
-    let first = failures
-        .into_iter()
-        .next()
-        .expect("total failure has at least one failure");
-    paredit_core_cli::error::FeatureRefusal::message(
-        paredit_core_cli::diagnosis::ErrorCode::InputUnparsable,
-        format!(
-            "failed to analyze {}: {}",
-            first.file.display(),
-            first.message
-        ),
-    )
-}
-
-/// Notes, on stderr, any files `analyze_files` could not produce a result
-/// for — without failing the command over them. The files that did succeed
-/// still have a report worth producing; mirrors the cache-statistics note
-/// already printed for the same reason (an aside about the run, not part of
-/// the report body).
-fn note_partial_failures(failures: &[FileFailure]) {
-    if failures.is_empty() {
-        return;
-    }
-    eprintln!(
-        "warning: {} of the requested files could not be analyzed and are excluded from this report:",
-        failures.len()
-    );
-    for failure in failures {
-        eprintln!("  {}: {}", failure.file.display(), failure.message);
-    }
-}
-
-/// A SARIF `primaryLocationLineHash` for a finding: a hash of the rule and the
-/// trimmed content of its source line, so it stays stable when unrelated lines
-/// are inserted or removed above it. An occurrence suffix disambiguates two
-/// findings that share the same rule and line text.
-fn line_fingerprint(
-    rule: &str,
-    text: &str,
-    line: usize,
-    seen: &mut std::collections::HashMap<String, usize>,
-) -> String {
-    let line_text = text
-        .lines()
-        .nth(line.saturating_sub(1))
-        .unwrap_or("")
-        .trim();
-    let base = stable_text_hash(&format!("{rule}\n{line_text}"));
-    let index = seen.entry(base.clone()).or_insert(0);
-    let fingerprint = format!("{base}:{index}");
-    *index += 1;
-    fingerprint
-}
-
-/// Drops findings silenced by an inline `paredit:ignore` directive in the
-/// file's own source, so a suppression comment applies uniformly across every
-/// output mode (report, SARIF, GitHub, and fix).
-///
-/// The tree is what resolves `paredit:ignore-next-form` to the span of the form
-/// it protects; without it that scope would degrade to one line.
-fn retain_unsuppressed(
-    findings: Vec<LintFinding>,
-    text: &str,
-    tree: &SyntaxTree,
-) -> Vec<LintFinding> {
-    let suppressions = LintSuppressions::parse_in_tree(text, tree);
-    if suppressions.is_empty() {
-        return findings;
-    }
-    findings
-        .into_iter()
-        .filter(|finding| {
-            let (line, _) = line_and_column(text, finding.span.start().get());
-            !suppressions.is_suppressed(finding.rule, line)
-        })
-        .collect()
-}
-
-/// The content-derived id of each finding, in the order they are reported.
-///
-/// The occurrence counter that disambiguates two findings with the same rule
-/// and the same normalized form text is scoped per `(path, rule, fingerprint)`,
-/// so it is assigned here — where the whole file's findings are in hand —
-/// rather than by each rule, which sees one node at a time.
-fn assign_finding_ids(findings: &[LintFinding], text: &str) -> Vec<String> {
-    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    findings
-        .iter()
-        .map(|finding| {
-            let form = text
-                .get(finding.span.start().get()..finding.span.end().get())
-                .unwrap_or_default();
-            // Key on the id a zero occurrence would produce: two findings
-            // collide exactly when that string matches, which is the same test
-            // `FindingId` itself applies.
-            let base = FindingId::new(finding.rule, form, 0);
-            let occurrence = seen.entry(base.as_str().to_owned()).or_insert(0);
-            let id = FindingId::new(finding.rule, form, *occurrence);
-            *occurrence += 1;
-            id.as_str().to_owned()
-        })
-        .collect()
-}
-
-/// A finding's baseline identity hash: a hash of its *trimmed source line*, so
-/// the identity survives unrelated edits elsewhere in the file (the rule and
-/// path complete the key).
-fn finding_content_hash(text: &str, finding: &LintFinding) -> String {
-    let (line, _) = line_and_column(text, finding.span.start().get());
-    let line_text = text
-        .lines()
-        .nth(line.saturating_sub(1))
-        .unwrap_or("")
-        .trim();
-    stable_text_hash(line_text)
-}
-
-/// The gate-failure message for a set of reported finding rules, honoring both
-/// `--fail-on-finding` (any finding) and `--fail-on <severity>` (findings at or
-/// above a severity). Returns `None` when neither gate trips. Shared by the
-/// SARIF and GitHub paths; the default report uses `evaluate_lint_policy`, which
-/// applies the same two rules.
-fn gate_message(
-    finding_rules: &[&'static str],
-    args: &LintReportArgs,
-    overrides: &SeverityOverrides,
-) -> Option<String> {
-    let options = LintPolicyOptions::new(args.fail_on_finding, args.fail_on.map(Severity::from));
-    let violations = lint_gate_violations(overrides, options, finding_rules);
-    (!violations.is_empty()).then(|| violations.join("; "))
-}
-
-/// Loads the `--baseline` file, or `None` when the flag is absent.
-fn load_baseline(args: &LintReportArgs) -> CliResult<Option<LintBaseline>> {
-    match &args.baseline {
-        None => Ok(None),
-        Some(path) => {
-            let text = std::fs::read_to_string(path).map_err(CliError::io(format!(
-                "reading baseline file {}",
-                path.display()
-            )))?;
-            Ok(Some(LintBaseline::parse(&text)?))
-        }
-    }
-}
-
-/// Drops findings recorded in `baseline` (matched by path + rule + line-content
-/// hash), so only new findings survive. A no-op when `baseline` is `None`.
-fn retain_unbaselined(
-    findings: Vec<LintFinding>,
-    text: &str,
-    baseline: Option<&LintBaseline>,
-) -> Vec<LintFinding> {
-    let Some(baseline) = baseline else {
-        return findings;
-    };
-    findings
-        .into_iter()
-        .filter(|finding| {
-            let path = finding.path.display().to_string();
-            let hash = finding_content_hash(text, finding);
-            !baseline.contains(&path, finding.rule, &hash)
-        })
-        .collect()
-}
-
-/// The automatic fixes for one file, keyed by `(rule, finding start, finding
-/// end)` so the fix engine can pair a finding with its rewrite.
-///
-/// The rules themselves now own their repairs (see
-/// [`crate::lint::report::collect_lint_fixes`]); this only reshapes the
-/// domain's list into the map the fixpoint loop, SARIF writer, and fix plan
-/// all index by. Later entries overwrite earlier ones on an identical key,
-/// which is what a rule reporting twice on one span has always resolved to.
-fn collect_lint_fixes(
-    file: &std::path::Path,
-    dialect: paredit_core_syntax::dialect::Dialect,
-    tree: &paredit_core_syntax::sexpr::SyntaxTree,
-    text: &str,
-    active: &[&str],
-    settings: &RuleSettings,
-) -> CliResult<FixMap> {
-    Ok(fix_map(
-        run_lint_pass(
-            file,
-            dialect,
-            tree,
-            text,
-            LintPassRequest {
-                active,
-                settings: Some(settings),
-                measure: false,
-            },
-        )?
-        .fixes,
-    ))
-}
-
-/// Fixes keyed by `(rule, finding start, finding end)`, which is how the
-/// fixpoint loop, the SARIF writer, and the fix plan all pair a finding with
-/// its rewrite.
-type FixMap = std::collections::HashMap<(&'static str, usize, usize), LintFix>;
-
-fn fix_map(fixes: Vec<RuleFixFor>) -> FixMap {
-    let mut map = std::collections::HashMap::new();
-    for (rule, span, fix) in fixes {
-        let (start, end) = (span.start().get(), span.end().get());
-        map.insert(
-            (rule, start, end),
-            LintFix {
-                description: fix.description().to_owned(),
-                replacements: fix
-                    .replacements()
-                    .map(|replacement| LintReplacement {
-                        byte_offset: replacement.span().start().get(),
-                        byte_length: replacement.span().len(),
-                        text: replacement.text().to_owned(),
-                    })
-                    .collect(),
-            },
-        );
-    }
-    map
-}
-
-/// The `--deny`/`--warn` promotions and demotions this run asked for.
-///
-/// Resolved after the run's custom rules have loaded (FR-E16), so a
-/// `lint.deny`/`lint.warn` (or `--deny`/`--warn`) naming one of them resolves
-/// against the loaded ruleset rather than only the shipped catalogue. A typo'd
-/// rule or category name — one that matches neither — still fails the run
-/// rather than quietly changing nothing: the whole point of the flag is to
-/// change what fails CI.
-///
-/// Every custom rule's own declared severity is seeded first, before any
-/// selector is applied. Without it, a custom finding's severity for the CI
-/// gate would fall through `SeverityOverrides::severity_of` to the shipped
-/// catalogue's "unknown name" default of `Error` — silently gating an
-/// `--fail-on error` run on a custom rule the project itself shipped at
-/// `warning`. An explicit `--deny`/`--warn` naming that rule is applied
-/// afterward and still wins, since [`SeverityOverrides::apply`] always
-/// inserts over whatever [`SeverityOverrides::seed`] left behind.
-fn resolve_severity_overrides(
-    args: &LintReportArgs,
-    custom: &CustomRules,
-) -> CliResult<SeverityOverrides> {
-    let mut overrides = SeverityOverrides::new();
-    for (name, _category, _description, severity, _fixable) in custom.catalog() {
-        overrides.seed(name, severity);
-    }
-    let custom_rules: Vec<&'static str> = custom.names().collect();
-    for selector in &args.warn {
-        apply_severity_override(&mut overrides, selector, Severity::Warning, &custom_rules)?;
-    }
-    // `--deny` is applied second so it wins a same-selector tie, matching the
-    // reading that the stricter flag is the deliberate one.
-    for selector in &args.deny {
-        apply_severity_override(&mut overrides, selector, Severity::Error, &custom_rules)?;
-    }
-    Ok(overrides)
-}
-
-/// Parses every `--rule-arg <rule>.<key>=<value>` against the rules' declared
-/// knobs.
-///
-/// Each part is checked: the rule must exist, it must declare that key, and the
-/// value must be an integer. A silently ignored override would leave a CI gate
-/// running with a threshold nobody set.
-fn resolve_rule_settings(args: &LintReportArgs) -> CliResult<RuleSettings> {
-    let mut settings = RuleSettings::new();
-    for argument in &args.rule_args {
-        let (target, value) = argument.split_once('=').ok_or_else(|| {
-            paredit_core_cli::error::FeatureRefusal::message(
-                paredit_core_cli::diagnosis::ErrorCode::ArgumentFlagCombination,
-                format!("malformed --rule-arg {argument:?}; expected <rule>.<key>=<value>"),
-            )
-        })?;
-        let (rule, key) = target.rsplit_once('.').ok_or_else(|| {
-            paredit_core_cli::error::FeatureRefusal::message(
-                paredit_core_cli::diagnosis::ErrorCode::ArgumentFlagCombination,
-                format!("malformed --rule-arg {argument:?}; expected <rule>.<key>=<value>"),
-            )
-        })?;
-        if !RULES.contains(&rule) {
-            let suggestion =
-                paredit_core_lint_engine::error::did_you_mean(RULES.iter().copied(), rule);
-            return Err(paredit_core_cli::error::FeatureRefusal::message(
-                paredit_core_cli::diagnosis::ErrorCode::ArgumentFlagCombination,
-                format!("unknown lint rule {rule:?} in --rule-arg {argument:?}{suggestion}"),
-            )
-            .into());
-        }
-        let Some(declared) = rule_setting(rule, key) else {
-            let valid: Vec<&str> = crate::lint::report::rule_settings(rule)
-                .iter()
-                .map(|setting| setting.key())
-                .collect();
-            let suggestion =
-                paredit_core_lint_engine::error::did_you_mean(valid.iter().copied(), key);
-            return Err(paredit_core_cli::error::FeatureRefusal::message(
-                paredit_core_cli::diagnosis::ErrorCode::ArgumentFlagCombination,
-                format!(
-                    "lint rule {rule:?} has no setting {key:?}; valid settings: {}{suggestion}",
-                    if valid.is_empty() {
-                        "(none)".to_owned()
-                    } else {
-                        valid.join(", ")
-                    }
-                ),
-            )
-            .into());
-        };
-        let parsed: i64 =
-            value
-                .parse()
-                .map_err(|_| paredit_core_cli::ArgumentError::FlagCombination {
-                    message: format!(
-                        "--rule-arg {argument:?} needs an integer value (the default is {})",
-                        declared.default()
-                    ),
-                })?;
-        settings.set(rule, key, parsed);
-    }
-    Ok(settings)
-}
-
 pub(in crate::presentation::cli) fn lint_report(args: LintReportArgs) -> CommandResult {
+    lint_report_with_parser(args, paredit_core_cli::shared::parse_document)
+}
+
+fn lint_report_with_parser(
+    args: LintReportArgs,
+    parse: impl Fn(
+        &paredit_core_cli::args::SourceInput,
+        paredit_core_syntax::dialect::Dialect,
+    ) -> CliResult<SyntaxTree>
+    + Sync,
+) -> CommandResult {
+    let loaded = crate::presentation::cli::config::workflow::load(
+        &crate::presentation::cli::config::args::ConfigLocationArgs::default(),
+    )?;
+    if loaded.has_errors() {
+        return Err(paredit_core_cli::error::FeatureRefusal::message(
+            paredit_core_cli::diagnosis::ErrorCode::InputUnparsable,
+            "invalid lint configuration",
+        )
+        .into());
+    }
     // Loaded first — and before any file is read — so a rule file that does
     // not parse fails the run rather than contributing nothing to a green
     // one, and so the rule selectors resolved next (FR-E16) see the loaded
@@ -466,7 +157,7 @@ pub(in crate::presentation::cli) fn lint_report(args: LintReportArgs) -> Command
     }
 
     if args.docs {
-        return Ok(print_lint_docs(&active, &custom)?);
+        return Ok(print_lint_docs(&active, &custom, &args.categories)?);
     }
 
     if args.list_rules {
@@ -560,7 +251,7 @@ pub(in crate::presentation::cli) fn lint_report(args: LintReportArgs) -> Command
     // tool and has no dependency between files, so it runs on every core.
     // `analyze_files` returns results in input order, which is what keeps the
     // report byte-identical however the workers were scheduled.
-    let analysis = analyze_files(&files, args.dialect, |file, dialect, tree, input| {
+    let analysis = analyze_files_lazy(&files, args.dialect, |file, dialect, input| {
         if !custom.is_empty() {
             let skipped = custom.dialect_skip_count(dialect);
             if skipped > 0 {
@@ -572,51 +263,54 @@ pub(in crate::presentation::cli) fn lint_report(args: LintReportArgs) -> Command
         // The cached value is the *pre-baseline* finding set: a baseline is a
         // filter over the answer, not part of the question, so changing one
         // must not throw the analysis away.
-        let key = cache
-            .as_ref()
-            .map(|cache| cache.key("lint", &discriminator, &input.text));
+        let key = cache.as_ref().map(|cache| {
+            cache.key(
+                "lint",
+                &format!("{discriminator}|dialect={dialect:?}"),
+                &input.text,
+            )
+        });
 
-        let unfiltered = match key
+        let cached = key
             .as_deref()
             .and_then(|key| cache.as_ref().and_then(|cache| cache.get(key)))
             .as_ref()
-            .and_then(|cached| decode_cached_findings(cached, file))
-        {
-            Some(cached) => {
+            .and_then(|cached| decode_cached_findings(cached, file));
+        let (unfiltered, hit) = cached_or_compute(cached, || {
+            let tree = parse(input, dialect)?;
+            let computed = run_lint_pass(
+                file,
+                dialect,
+                &tree,
+                &input.text,
+                LintPassRequest {
+                    active: &[],
+                    selection: Some(&active),
+                    settings: Some(&settings),
+                    measure: false,
+                },
+            )?
+            .findings;
+            let computed = merge_custom(computed, &custom, file, dialect, &tree);
+            let computed = retain_unsuppressed(computed, &input.text, &tree);
+            if let (Some(cache), Some(key)) = (cache.as_ref(), key.as_deref()) {
+                let written = cache.put(key, &encode_cached_findings(&computed));
                 if let Ok(mut statistics) = statistics.lock() {
-                    statistics.hits += 1;
-                }
-                cached
-            }
-            None => {
-                let computed = run_lint_pass(
-                    file,
-                    dialect,
-                    tree,
-                    &input.text,
-                    LintPassRequest {
-                        active: &[],
-                        settings: Some(&settings),
-                        measure: false,
-                    },
-                )?
-                .findings;
-                let computed = merge_custom(computed, &custom, file, dialect, tree);
-                let computed = retain_unsuppressed(computed, &input.text, tree);
-                if let (Some(cache), Some(key)) = (cache.as_ref(), key.as_deref()) {
-                    let written = cache.put(key, &encode_cached_findings(&computed));
-                    if let Ok(mut statistics) = statistics.lock() {
-                        statistics.misses += 1;
-                        if !written {
-                            statistics.write_failures += 1;
-                        }
-                    }
-                } else if let Ok(mut statistics) = statistics.lock() {
                     statistics.misses += 1;
+                    if !written {
+                        statistics.write_failures += 1;
+                    }
                 }
-                computed
+            } else if let Ok(mut statistics) = statistics.lock() {
+                statistics.misses += 1;
             }
-        };
+            CliResult::Ok(computed)
+        })?;
+        if hit {
+            if let Ok(mut statistics) = statistics.lock() {
+                statistics.hits += 1;
+            }
+        }
 
         let file_findings = retain_unbaselined(unfiltered, &input.text, baseline.as_ref());
         // Ids are assigned per file, against that file's source, and the
@@ -676,7 +370,18 @@ pub(in crate::presentation::cli) fn lint_report(args: LintReportArgs) -> Command
     let policy_passed = policy.passed;
     let policy_message = policy.violations.join("; ");
 
-    print_lint_report(&summary, &policy, &ids, &file_failures, &meta, args.output)?;
+    print_lint_report(
+        &summary,
+        &policy,
+        &ids,
+        &file_failures,
+        &meta,
+        args.output,
+        LintDisplay {
+            active_rules_only: args.active_rules_only,
+            max_findings: args.max_findings,
+        },
+    )?;
 
     if !policy_passed {
         return Err(crate::presentation::cli::gate::gate_failure(format!(
@@ -724,6 +429,7 @@ fn lint_report_timings(
             &input.text,
             LintPassRequest {
                 active,
+                selection: Some(active),
                 settings: Some(settings),
                 measure: true,
             },
@@ -826,6 +532,7 @@ fn lint_report_remove_unused_suppressions(
     files: &[std::path::PathBuf],
 ) -> CliResult<()> {
     let mut changed = Vec::new();
+    let mut writes = Vec::new();
     let mut removed_total = 0;
 
     for file in files {
@@ -866,7 +573,11 @@ fn lint_report_remove_unused_suppressions(
             removed: directives.len(),
             directives,
         });
-        write_file_with_rollback(file.clone(), text, dialect)?;
+        writes.push(prepare_expected_write(&input, dialect, text)?);
+    }
+
+    if !writes.is_empty() {
+        write_files_with_rollback_expected(writes)?;
     }
 
     print_lint_suppression_removal(&changed, removed_total, args.output)
@@ -919,6 +630,7 @@ fn lint_report_sarif(
             &input.text,
             LintPassRequest {
                 active,
+                selection: Some(active),
                 settings: Some(settings),
                 measure: false,
             },
@@ -941,12 +653,13 @@ fn lint_report_sarif(
     note_partial_failures(&analysis.failed);
 
     for (findings, ids, fixes, text) in analysis.succeeded {
+        let lines = LineIndex::new(&text);
         for (index, finding) in findings.into_iter().enumerate() {
             let start = finding.span.start().get();
             let end = finding.span.end().get();
-            let (start_line, start_column) = line_and_column(&text, start);
+            let (start_line, start_column) = lines.locate(start);
             let fingerprint =
-                line_fingerprint(finding.rule, &text, start_line, &mut fingerprint_seen);
+                line_fingerprint(finding.rule, &lines, start_line, &mut fingerprint_seen);
             let fix = fixes.get(&(finding.rule, start, end)).cloned();
             results.push(LintSarifResult {
                 rule: finding.rule,
@@ -975,517 +688,6 @@ fn lint_report_sarif(
     Ok(())
 }
 
-/// Emits the machine-readable fix plan: for each file, every fixable finding's
-/// exact byte-region replacements, without writing anything. Uses the same
-/// per-file structure as the SARIF path (so byte offsets are unambiguous) and
-/// honors inline suppressions and `--baseline`, matching the set `--fix` would
-/// touch on its first pass. Unlike `--fix`, this does not iterate to a fixpoint:
-/// re-running after applying one entry surfaces any fix it unlocks. Exits 0.
-fn lint_report_fix_plan(
-    args: &LintReportArgs,
-    files: &[std::path::PathBuf],
-    active: &[&str],
-    settings: &RuleSettings,
-) -> CliResult<()> {
-    let baseline = load_baseline(args)?;
-    let mut entries = Vec::new();
-
-    for file in files {
-        let (input, dialect, tree) = read_input_dialect_and_tree(Some(file.clone()), args.dialect)?;
-        let pass = run_lint_pass(
-            file,
-            dialect,
-            &tree,
-            &input.text,
-            LintPassRequest {
-                active,
-                settings: Some(settings),
-                measure: false,
-            },
-        )?;
-        let fixes = fix_map(pass.fixes);
-        let findings = retain_unsuppressed(pass.findings, &input.text, &tree);
-        let findings = retain_unbaselined(findings, &input.text, baseline.as_ref());
-        let findings: Vec<LintFinding> = findings
-            .into_iter()
-            .filter(|finding| active.contains(&finding.rule))
-            .collect();
-        let ids = assign_finding_ids(&findings, &input.text);
-        for (index, finding) in findings.into_iter().enumerate() {
-            let start = finding.span.start().get();
-            let end = finding.span.end().get();
-            // A fix is keyed by (rule, form-span); a finding without one is a
-            // report-only rule and simply contributes no plan entry.
-            let Some(fix) = fixes.get(&(finding.rule, start, end)).cloned() else {
-                continue;
-            };
-            entries.push(LintFixPlanEntry {
-                rule: finding.rule,
-                path: finding.path.display().to_string(),
-                byte_offset: start,
-                byte_length: end.saturating_sub(start),
-                finding_id: ids.get(index).cloned().unwrap_or_default(),
-                fix,
-            });
-        }
-    }
-
-    let next_commands = fix_plan_next_commands(entries.len(), files);
-    print_lint_fix_plan(&entries, &next_commands, args.output)?;
-    Ok(())
-}
-
-/// The most fix passes to run over one file before giving up. Each pass applies
-/// at least one fix and strictly shrinks the source (fixes only remove
-/// wrappers/quotes), so the loop converges well within this bound; the cap is a
-/// backstop against a pathological rule, not an expected limit.
-const MAX_FIX_PASSES: usize = 64;
-
-/// Applies every available auto-fix for the active rules to each input file,
-/// iterating to a fixpoint so that fixes exposed by earlier fixes (e.g.
-/// unwrapping `(progn (or x))` into `(or x)` then into `x`) are also applied.
-/// Only rules with a registered fix contribute; the rest are ignored here.
-///
-/// With `args.diff` this is a preview: a unified diff of each changed file is
-/// printed and nothing is written. With `args.check` nothing is written either,
-/// but a non-empty pending set fails the run (exit 3) — a CI gate that a build
-/// keeps green by having no auto-fixable lint left. Otherwise each rewrite is
-/// reparsed and persisted with `write_file_with_rollback`, so a malformed result
-/// can never overwrite good source.
-/// A rule's position in the registry, used as the last tie-break when two
-/// rules offer a fix for the exact same span.
-///
-/// Without it the winner came out of a `HashMap` iteration, so two runs over
-/// the same file could rewrite it differently — a determinism hole in the one
-/// command that writes to disk.
-fn registration_rank(rule: &str) -> usize {
-    RULES
-        .iter()
-        .position(|name| *name == rule)
-        .unwrap_or(RULES.len())
-}
-
-fn lint_report_fix(
-    args: &LintReportArgs,
-    files: &[std::path::PathBuf],
-    active: &[&str],
-    custom: &CustomRules,
-    settings: &RuleSettings,
-) -> CommandResult {
-    let mut file_fixes = Vec::new();
-    let mut fixes_applied = 0;
-    let mut fix_conflicts = 0;
-    // How many destructive-tagged fixes `--no-destructive-fixes` left on the
-    // table, across every file — a snapshot of the *converged* text's own
-    // remaining fixes, not a per-pass tally, so it names exactly what this
-    // run deliberately did not apply.
-    let mut fix_skipped_destructive = 0;
-    // Fed straight from the before/after text this loop already reads and
-    // rewrites — never a second diff, mirroring `refactor apply`'s headline.
-    // A file whose text does not compare (rare: `summarise` re-parses both
-    // sides, and the rewrite already had to reparse to be adopted at all) is
-    // silently left out of the headline rather than guessed at.
-    let mut change_summaries: Vec<ChangeSummary> = Vec::new();
-    // Validate every rewritten file before starting any write. Grouped runs
-    // also retain the declared-package key for each independent transaction.
-    let mut deferred_writes: Vec<(std::path::PathBuf, String, String, Dialect)> = Vec::new();
-
-    for file in files {
-        let (input, dialect, tree) = read_input_dialect_and_tree(Some(file.clone()), args.dialect)?;
-        let mut text = input.text.clone();
-        let mut tree = tree;
-        // The group key is the file's own declared package, read from its
-        // content before any fix touches it — the same "declared package as
-        // impact-area" policy `refactor apply --group-by-impact-area`
-        // established, so the two commands group files the same way.
-        let group_key = if args.group_by_impact_area {
-            collect_impact_definitions(&tree, dialect)
-                .ok()
-                .and_then(|(package, _definitions)| package)
-                .unwrap_or_else(|| NO_PACKAGE_GROUP.to_owned())
-        } else {
-            String::new()
-        };
-        let mut per_rule: std::collections::BTreeMap<&'static str, usize> =
-            std::collections::BTreeMap::new();
-        let mut applied = 0;
-        // How often two fixes wanted overlapping regions in one pass. The
-        // shadowed one is not lost — the next pass re-offers it once the outer
-        // form has been rewritten — so this measures contention, not backlog.
-        let mut conflicts = 0;
-        // How many destructive-tagged fixes were still on the table on the
-        // *last* pass this loop ran. Overwritten every pass rather than
-        // accumulated, so it reflects the converged text's own remaining
-        // fixes and not a sum across every pass that ever saw one.
-        let mut skipped_destructive = 0;
-
-        for _ in 0..MAX_FIX_PASSES {
-            let mut fixes = collect_lint_fixes(file, dialect, &tree, &text, active, settings)?;
-            custom_fixes(custom, file, dialect, &tree, active, &mut fixes);
-            // Re-parse suppressions each pass: line numbers shift as edits land,
-            // but the directive comment and its form move together.
-            let suppressions = LintSuppressions::parse_in_tree(&text, &tree);
-            if !suppressions.is_empty() {
-                fixes.retain(|(rule, start, _end), _| {
-                    let (line, _) = line_and_column(&text, *start);
-                    !suppressions.is_suppressed(rule, line)
-                });
-            }
-            if args.no_destructive_fixes {
-                let before = fixes.len();
-                fixes.retain(|(rule, _, _), _| !rule_tags(rule).contains(RuleTag::Destructive));
-                skipped_destructive = before - fixes.len();
-            }
-            if fixes.is_empty() {
-                break;
-            }
-
-            // Choose a non-overlapping subset, preferring the *outermost* fix on
-            // any overlap; nested fixes it shadows are caught on the next pass
-            // once the outer form has been rewritten. Each candidate occupies
-            // its finding span [start, end); its edits (one, or several for a
-            // multi-region fix) all fall within it.
-            //
-            // The sort key is total and derived only from the data, so the
-            // choice is the same on every run: earliest start first, then the
-            // widest span (the enclosing form), then registry order for two
-            // rules that report the identical span.
-            let mut candidates: Vec<(&'static str, usize, usize, Vec<LintReplacement>)> = fixes
-                .into_iter()
-                .map(|((rule, start, end), fix)| (rule, start, end, fix.replacements))
-                .collect();
-            candidates.sort_by_key(|(rule, start, end, _)| {
-                (
-                    *start,
-                    std::cmp::Reverse(*end),
-                    registration_rank(rule),
-                    *rule,
-                )
-            });
-
-            let mut edits = Vec::new();
-            let mut chosen_rules = Vec::new();
-            let mut last_end = 0;
-            for (rule, start, end, replacements) in candidates {
-                if start < last_end {
-                    conflicts += 1;
-                    continue;
-                }
-                last_end = end;
-                for replacement in replacements {
-                    let edit_start = replacement.byte_offset;
-                    let edit_end = replacement.byte_offset + replacement.byte_length;
-                    edits.push((
-                        ByteSpan::new(ByteOffset::new(edit_start), ByteOffset::new(edit_end)),
-                        replacement.text,
-                    ));
-                }
-                chosen_rules.push(rule);
-            }
-
-            let rewritten = apply_byte_span_edits(&text, edits)?;
-            // Guard the rewrite before adopting it, mirroring the write path.
-            tree = SyntaxTree::parse_with_dialect(&rewritten, dialect).map_err(|_| {
-                paredit_core_cli::error::FeatureRefusal::message(
-                    paredit_core_cli::diagnosis::ErrorCode::RefusalRewriteDoesNotReparse,
-                    "refusing to fix: rewritten source does not reparse",
-                )
-            })?;
-            text = rewritten;
-            for rule in chosen_rules {
-                *per_rule.entry(rule).or_insert(0) += 1;
-                applied += 1;
-            }
-        }
-        fix_conflicts += conflicts;
-        fix_skipped_destructive += skipped_destructive;
-
-        if applied > 0 && text != input.text {
-            if args.diff {
-                // Preview only: the unified diff is the payload (stdout, so it
-                // pipes to a file/pager), and nothing is written.
-                print!(
-                    "{}",
-                    paredit_core_cli::color::colorize_diff(
-                        paredit_core_cli::color::Painter::stdout(),
-                        &unified_diff(file, &input.text, &text)
-                    )
-                );
-            } else if !args.check {
-                if let Some(summary) = summarise(&input.text, &text, dialect) {
-                    change_summaries.push(summary);
-                }
-                deferred_writes.push((file.clone(), text, group_key, dialect));
-            }
-            fixes_applied += applied;
-            file_fixes.push(LintFileFix {
-                path: file.display().to_string(),
-                applied,
-                per_rule: per_rule.into_iter().collect(),
-            });
-        }
-    }
-
-    // --check is a CI gate: nothing is written, and a non-empty pending set
-    // fails the build (exit 3). Combines with --diff, which already printed the
-    // diffs above. Checked before the --diff early return so its exit code wins.
-    if args.check {
-        if fixes_applied > 0 {
-            return Err(crate::presentation::cli::gate::gate_failure(format!(
-                "{fixes_applied} auto-fixable finding(s) across {} file(s) are not applied; \
-                 run `inspect lint --fix` to apply them",
-                file_fixes.len()
-            )));
-        }
-        eprintln!("no pending auto-fixes");
-        return Ok(());
-    }
-
-    if args.diff {
-        // Keep stdout pure diff (a JSON/text summary would corrupt it); the
-        // one-line tally goes to stderr, and nothing was written.
-        eprintln!(
-            "{fixes_applied} fix(es) across {} file(s) — preview only, nothing written",
-            file_fixes.len()
-        );
-        return Ok(());
-    }
-
-    // Only ever non-empty with `--group-by-impact-area`; every other run
-    // reports no groups, mirroring `refactor apply`. Reached only when
-    // neither `--check` nor `--diff` returned early above, so every deferred
-    // write here really is one this run means to make.
-    let mut impact_area_groups: Vec<LintFixGroupResult> = Vec::new();
-    if args.group_by_impact_area {
-        let mut file_failures: Vec<FileFailure> = Vec::new();
-        let mut any_written = false;
-        for (group, members) in group_writes_by_key(deferred_writes) {
-            let file_count = members.len();
-            // Each group is an independent rollback transaction. A group's
-            // write failure does not undo earlier successful groups or stop
-            // later groups from being attempted.
-            match write_files_with_rollback(members.clone()) {
-                Ok(()) => {
-                    any_written = true;
-                    impact_area_groups.push(LintFixGroupResult {
-                        group,
-                        file_count,
-                        written: true,
-                        failure: None,
-                    });
-                }
-                Err(error) => {
-                    let message = paredit_core_cli::error::error_chain(&error);
-                    for (path, _content, _dialect) in &members {
-                        file_failures.push(FileFailure {
-                            file: path.clone(),
-                            message: message.clone(),
-                        });
-                    }
-                    impact_area_groups.push(LintFixGroupResult {
-                        group,
-                        file_count,
-                        written: false,
-                        failure: Some(message),
-                    });
-                }
-            }
-        }
-
-        // The same total-failure threshold `migrate run` and `refactor apply
-        // --group-by-impact-area` use: only when nothing at all survived does
-        // this refuse outright, since a run with even one written group has a
-        // partial result worth reporting.
-        if !any_written && !file_failures.is_empty() {
-            return Err(total_file_failure(file_failures).into());
-        }
-        note_partial_file_failures(&file_failures);
-    } else {
-        // Prevalidation prevents syntax refusals from leaving partial edits;
-        // individual writes still fail fast on I/O errors, without a batch
-        // rollback guarantee.
-        for (path, content, _group, dialect) in deferred_writes {
-            write_files_with_rollback([(path, content, dialect)])?;
-        }
-    }
-
-    let headline = build_fix_headline(&change_summaries, file_fixes.len());
-    let next_commands = fix_apply_next_commands(fix_skipped_destructive, files);
-
-    Ok(print_lint_fix_report(
-        &file_fixes,
-        fixes_applied,
-        fix_conflicts,
-        &headline,
-        &impact_area_groups,
-        &next_commands,
-        args.compact,
-        args.output,
-    )?)
-}
-
-/// One group key with the files written together, each with the dialect it was
-/// read in.
-type WriteGroup = (String, Vec<(std::path::PathBuf, String, Dialect)>);
-
-/// Partitions `writes` by their own group key, in first-seen group order.
-///
-/// First-seen rather than sorted: `files` lists the run's inputs in an order
-/// the caller chose (or `expand_input_files` discovered them in), and
-/// preserving it is what makes "continues to the next group if one fails"
-/// mean something predictable rather than an alphabetical accident. Mirrors
-/// `refactor apply --group-by-impact-area`'s `group_indexes_by_key`.
-fn group_writes_by_key(
-    writes: Vec<(std::path::PathBuf, String, String, Dialect)>,
-) -> Vec<WriteGroup> {
-    let mut groups: Vec<WriteGroup> = Vec::new();
-    for (path, content, key, dialect) in writes {
-        match groups.iter_mut().find(|(existing, _)| *existing == key) {
-            Some((_, members)) => members.push((path, content, dialect)),
-            None => groups.push((key, vec![(path, content, dialect)])),
-        }
-    }
-    groups
-}
-
-/// The one-line "N added, M renamed ... definitions." for every file this fix
-/// run changed, combined.
-///
-/// Mirrors `refactor apply`'s `build_apply_headline`: never a second
-/// summarizer, only a concatenation of what `summarise` (the same comparison
-/// `inspect change` uses) already found per file, handed to `prose::headline`
-/// unmodified.
-fn build_fix_headline(change_summaries: &[ChangeSummary], changed_file_count: usize) -> String {
-    if changed_file_count == 0 {
-        return prose::headline(&ChangeSummary {
-            changes: Vec::new(),
-            identical: true,
-            formatting_only: false,
-            before_definitions: 0,
-            after_definitions: 0,
-        });
-    }
-    if change_summaries.is_empty() {
-        // Every changed file's before/after text failed to compare (rare: the
-        // rewrite already had to reparse to be adopted at all, so this is the
-        // before side). Silence here would read as "nothing changed", which
-        // is false.
-        return format!(
-            "{changed_file_count} file(s) changed; no per-definition summary was available."
-        );
-    }
-    let merged = ChangeSummary {
-        changes: change_summaries
-            .iter()
-            .flat_map(|summary| summary.changes.clone())
-            .collect(),
-        identical: false,
-        formatting_only: change_summaries
-            .iter()
-            .all(|summary| summary.changes.is_empty()),
-        before_definitions: change_summaries
-            .iter()
-            .map(|summary| summary.before_definitions)
-            .sum(),
-        after_definitions: change_summaries
-            .iter()
-            .map(|summary| summary.after_definitions)
-            .sum(),
-    };
-    prose::headline(&merged)
-}
-
-#[cfg(test)]
-mod fix_group_tests {
-    use super::*;
-
-    #[test]
-    fn writes_are_partitioned_by_key_in_first_seen_group_order() {
-        let writes = vec![
-            (
-                std::path::PathBuf::from("a.lisp"),
-                "(a)".to_owned(),
-                "app".to_owned(),
-                Dialect::CommonLisp,
-            ),
-            (
-                std::path::PathBuf::from("u.lisp"),
-                "(u)".to_owned(),
-                "util".to_owned(),
-                Dialect::CommonLisp,
-            ),
-            (
-                std::path::PathBuf::from("b.lisp"),
-                "(b)".to_owned(),
-                "app".to_owned(),
-                Dialect::CommonLisp,
-            ),
-        ];
-        let groups = group_writes_by_key(writes);
-        assert_eq!(
-            groups
-                .iter()
-                .map(|(key, _)| key.clone())
-                .collect::<Vec<_>>(),
-            vec!["app".to_owned(), "util".to_owned()]
-        );
-        assert_eq!(groups[0].1.len(), 2);
-        assert_eq!(groups[1].1.len(), 1);
-    }
-
-    #[test]
-    fn an_empty_write_list_produces_no_groups() {
-        assert!(group_writes_by_key(Vec::new()).is_empty());
-    }
-}
-
-#[cfg(test)]
-mod fix_headline_tests {
-    use super::*;
-    use paredit_core_syntax::dialect::Dialect;
-
-    #[test]
-    fn no_changed_files_reports_no_change() {
-        assert_eq!(
-            build_fix_headline(&[], 0),
-            "No change: the two versions are identical."
-        );
-    }
-
-    #[test]
-    fn changed_files_with_no_comparable_summary_says_so_rather_than_nothing() {
-        let headline = build_fix_headline(&[], 2);
-        assert!(headline.contains('2'), "{headline}");
-        assert!(!headline.contains("identical"), "{headline}");
-    }
-
-    #[test]
-    fn one_file_s_summary_passes_straight_through() {
-        let summary = summarise(
-            "(defun old-name (x) x)\n",
-            "(defun new-name (x) x)\n",
-            Dialect::CommonLisp,
-        )
-        .expect("parses");
-        let headline = build_fix_headline(&[summary], 1);
-        assert_eq!(headline, "1 renamed definition.");
-    }
-
-    #[test]
-    fn several_files_combine_into_one_headline() {
-        let a = summarise(
-            "(defun f (x) x)\n",
-            "(defun f (x) x)\n(defun g (y) y)\n",
-            Dialect::CommonLisp,
-        )
-        .expect("parses");
-        let b = summarise("(defun h (z) z)\n", "", Dialect::CommonLisp).expect("parses");
-        let headline = build_fix_headline(&[a, b], 2);
-        assert!(headline.contains("added"), "{headline}");
-        assert!(headline.contains("removed"), "{headline}");
-    }
-}
-
 /// Writes the current findings (for the active rules plus any custom rules,
 /// after suppression) to a baseline file, so a later `--baseline` run can gate
 /// only on new findings.
@@ -1508,7 +710,7 @@ fn lint_report_write_baseline(
     for file in files {
         let (input, dialect, tree) = read_input_dialect_and_tree(Some(file.clone()), args.dialect)?;
         let findings = merge_custom(
-            collect_lint_findings(file, dialect, &tree)?,
+            collect_selected_findings(file, dialect, &tree, active)?,
             custom,
             file,
             dialect,
@@ -1529,9 +731,10 @@ fn lint_report_write_baseline(
 
     let baseline = LintBaseline::from_entries(entries);
     let entry_count = baseline.len();
-    std::fs::write(out_path, baseline.to_json()?).map_err(paredit_core_cli::CliError::io(
-        format!("writing baseline file {}", out_path.display()),
-    ))?;
+    paredit_core_cli::shared::write_artifact_with_rollback(
+        out_path.to_path_buf(),
+        baseline.to_json()?,
+    )?;
 
     match args.output {
         crate::presentation::cli::OutputFormat::Text => {
@@ -1541,523 +744,13 @@ fn lint_report_write_baseline(
         crate::presentation::cli::OutputFormat::Json => {
             println!(
                 "{}",
-                serde_json::to_string_pretty(&serde_json::json!({
+                paredit_core_cli::runtime::report_json(&serde_json::json!({
                     "schema_version": 1,
                     "baseline_written": out_path.display().to_string(),
                     "entry_count": entry_count,
                 }))?
             );
         }
-    }
-
-    Ok(())
-}
-
-/// Aggregates findings (for the active rules, after suppression and baseline)
-/// into a rollup by severity, category, and rule — a lint-debt dashboard. Honors
-/// the same `--rule`/`--category`/`--baseline` filters as the standard report.
-fn lint_report_stats(
-    args: &LintReportArgs,
-    files: &[std::path::PathBuf],
-    active: &[&str],
-    meta: &RuleMetaResolver<'_>,
-    custom: &CustomRules,
-) -> CliResult<()> {
-    let baseline = load_baseline(args)?;
-    let mut by_rule: std::collections::BTreeMap<&'static str, usize> =
-        std::collections::BTreeMap::new();
-    let mut files_with_findings = 0;
-
-    for file in files {
-        let (input, dialect, tree) = read_input_dialect_and_tree(Some(file.clone()), args.dialect)?;
-        let findings = merge_custom(
-            collect_lint_findings(file, dialect, &tree)?,
-            custom,
-            file,
-            dialect,
-            &tree,
-        );
-        let findings = retain_unsuppressed(findings, &input.text, &tree);
-        let findings = retain_unbaselined(findings, &input.text, baseline.as_ref());
-        let mut file_had_finding = false;
-        for finding in findings {
-            if !active.contains(&finding.rule) {
-                continue;
-            }
-            *by_rule.entry(finding.rule).or_insert(0) += 1;
-            file_had_finding = true;
-        }
-        if file_had_finding {
-            files_with_findings += 1;
-        }
-    }
-
-    let finding_count = by_rule.values().sum();
-
-    // Severity rollup (error then warning), always both keys.
-    let mut error_count = 0;
-    let mut warning_count = 0;
-    for (rule, count) in &by_rule {
-        match meta.severity(rule) {
-            Severity::Error => error_count += count,
-            Severity::Warning => warning_count += count,
-        }
-    }
-    let by_severity = vec![("error", error_count), ("warning", warning_count)];
-
-    // Category rollup, one entry per category in CATEGORIES order.
-    let by_category = CATEGORIES
-        .iter()
-        .map(|category| {
-            let count = by_rule
-                .iter()
-                .filter(|(rule, _)| meta.category(rule) == Some(*category))
-                .map(|(_, count)| *count)
-                .sum();
-            (*category, count)
-        })
-        .collect();
-
-    // Per-rule rollup, most-frequent first (ties broken by rule name).
-    let mut by_rule: Vec<(&'static str, usize)> = by_rule.into_iter().collect();
-    by_rule.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
-
-    let stats = LintStats {
-        finding_count,
-        files_scanned: files.len(),
-        files_with_findings,
-        by_severity,
-        by_category,
-        by_rule,
-    };
-    print_lint_stats(&stats, args.output)
-}
-
-/// The findings-per-file cutoffs a rule's density is sorted into, in findings
-/// per file scanned. Round order-of-magnitude numbers rather than a tuned
-/// model: `--suggest-severity` is advisory, and a threshold a reader cannot
-/// sanity-check in their head would undercut that.
-const VERY_HIGH_DENSITY: f64 = 1.0;
-const HIGH_DENSITY: f64 = 0.1;
-const MODERATE_DENSITY: f64 = 0.01;
-const LOW_DENSITY: f64 = 0.001;
-
-/// Sorts a positive density into its [`DensityBucket`]. Only called with
-/// `finding_count > 0`; a rule with no findings is [`DensityBucket::Never`],
-/// decided by the caller before density is even computed (dividing by
-/// `files_scanned` would still work, but "never fired" is the more honest
-/// thing to print than "very low density").
-fn density_bucket(density: f64) -> DensityBucket {
-    if density >= VERY_HIGH_DENSITY {
-        DensityBucket::VeryHigh
-    } else if density >= HIGH_DENSITY {
-        DensityBucket::High
-    } else if density >= MODERATE_DENSITY {
-        DensityBucket::Moderate
-    } else if density >= LOW_DENSITY {
-        DensityBucket::Low
-    } else {
-        DensityBucket::VeryLow
-    }
-}
-
-/// The severity a rule's firing rate suggests instead of its current one, or
-/// `None` when the two agree (the common case — most rules need no
-/// suggestion).
-///
-/// Only two directions are ever suggested, deliberately:
-/// - An `Error` rule firing at `High` or `VeryHigh` density is too noisy to be
-///   gating a build on likely/certain bugs; consider `Warning`.
-/// - A `Warning` rule that never fired across the whole scanned workspace is
-///   either dead weight or, if it ever does fire, rare enough that missing it
-///   would be worth failing over; consider `Error`.
-///
-/// A `Warning` firing constantly, or an `Error` that never fires, is each
-/// rule's expected shape and gets no suggestion.
-const fn suggested_severity(
-    current: Severity,
-    finding_count: usize,
-    bucket: DensityBucket,
-) -> Option<Severity> {
-    match (current, finding_count, bucket) {
-        (Severity::Error, count, DensityBucket::VeryHigh | DensityBucket::High) if count > 0 => {
-            Some(Severity::Warning)
-        }
-        (Severity::Warning, 0, DensityBucket::Never) => Some(Severity::Error),
-        _ => None,
-    }
-}
-
-/// Runs a normal lint scan and, for every rule that fired at least once,
-/// computes its findings-per-file density across the scanned workspace (see
-/// [`SeverityDensitySuggestion::density`]); for every rule that never fired,
-/// notes that too. Reports only the rules whose density disagrees with their
-/// current severity — see [`suggested_severity`] for the two directions this
-/// ever recommends.
-///
-/// **Advisory only.** This reuses the same finding-collection machinery
-/// (`collect_lint_findings`, suppressions, `--baseline`) as `--stats`, on data
-/// already computed for a scan; it never re-derives severities, never writes
-/// `paredit.toml`, and always returns `Ok` regardless of what it finds — a
-/// `--suggest-severity` run cannot fail a build the way `--fail-on`/`--fix
-/// --check` can, because a suggestion is not a policy.
-fn lint_report_suggest_severity(
-    args: &LintReportArgs,
-    files: &[std::path::PathBuf],
-    active: &[&'static str],
-    meta: &RuleMetaResolver<'_>,
-    custom: &CustomRules,
-) -> CliResult<()> {
-    let baseline = load_baseline(args)?;
-    let mut finding_counts: std::collections::BTreeMap<&'static str, usize> =
-        std::collections::BTreeMap::new();
-    let mut files_with_finding: std::collections::BTreeMap<&'static str, usize> =
-        std::collections::BTreeMap::new();
-
-    for file in files {
-        let (input, dialect, tree) = read_input_dialect_and_tree(Some(file.clone()), args.dialect)?;
-        let findings = merge_custom(
-            collect_lint_findings(file, dialect, &tree)?,
-            custom,
-            file,
-            dialect,
-            &tree,
-        );
-        let findings = retain_unsuppressed(findings, &input.text, &tree);
-        let findings = retain_unbaselined(findings, &input.text, baseline.as_ref());
-        let mut fired_in_file: std::collections::HashSet<&'static str> =
-            std::collections::HashSet::new();
-        for finding in findings {
-            if !active.contains(&finding.rule) {
-                continue;
-            }
-            *finding_counts.entry(finding.rule).or_insert(0) += 1;
-            fired_in_file.insert(finding.rule);
-        }
-        for rule in fired_in_file {
-            *files_with_finding.entry(rule).or_insert(0) += 1;
-        }
-    }
-
-    let files_scanned = files.len();
-    #[allow(clippy::cast_precision_loss)]
-    let denominator = files_scanned.max(1) as f64;
-
-    let mut suggestions = Vec::new();
-    for rule in active.iter().copied() {
-        let finding_count = finding_counts.get(rule).copied().unwrap_or(0);
-        let current_severity = meta.severity(rule);
-        let (bucket, density) = if finding_count == 0 {
-            (DensityBucket::Never, 0.0)
-        } else {
-            #[allow(clippy::cast_precision_loss)]
-            let density = finding_count as f64 / denominator;
-            (density_bucket(density), density)
-        };
-        let Some(suggested) = suggested_severity(current_severity, finding_count, bucket) else {
-            continue;
-        };
-        suggestions.push(SeverityDensitySuggestion {
-            rule,
-            category: meta.category(rule),
-            current_severity,
-            suggested_severity: suggested,
-            finding_count,
-            files_with_finding: files_with_finding.get(rule).copied().unwrap_or(0),
-            files_scanned,
-            density,
-            bucket,
-        });
-    }
-    // Deterministic regardless of finding order: alphabetical by rule.
-    suggestions.sort_by_key(|entry| entry.rule);
-
-    print_lint_suggest_severity(&suggestions, files_scanned, args.output)
-}
-
-/// Reports every inline `; paredit:ignore` directive that silences no finding
-/// (a stale ignore or a typo'd rule name). Detection runs against *all* rules —
-/// independent of `--rule`/`--exclude` — so an ignore is "unused" only when it
-/// matches no finding the file actually has, and the run exits 3 if any are
-/// found so CI can keep the ignore list clean.
-fn lint_report_unused_suppressions(
-    args: &LintReportArgs,
-    files: &[std::path::PathBuf],
-) -> CommandResult {
-    let mut entries = Vec::new();
-
-    for file in files {
-        let (input, dialect, tree) = read_input_dialect_and_tree(Some(file.clone()), args.dialect)?;
-        let present = findings_by_line(file, dialect, &tree, &input.text)?;
-        let suppressions = LintSuppressions::parse_in_tree(&input.text, &tree);
-        for unused in suppressions.unused_directives(&present, args.require_suppression_reason) {
-            entries.push((file.display().to_string(), unused));
-        }
-    }
-
-    let unused_count = entries.len();
-    print_lint_unused_suppressions(&entries, args.output)?;
-
-    if unused_count > 0 {
-        return Err(crate::presentation::cli::gate::gate_failure(format!(
-            "lint-report policy failed: {unused_count} unused suppression(s)"
-        )));
-    }
-
-    Ok(())
-}
-
-/// Reports every inline suppression directive whose `-until` date has passed,
-/// whether or not it currently silences anything. Unlike
-/// [`lint_report_unused_suppressions`], use is irrelevant here: a directive
-/// still actively hiding a finding past its own deadline is the one that most
-/// needs a human decision. Exits 3 if any are found.
-fn lint_report_expired_suppressions(
-    args: &LintReportArgs,
-    files: &[std::path::PathBuf],
-) -> CommandResult {
-    let today = Date::today();
-    let mut entries = Vec::new();
-
-    for file in files {
-        let (input, _dialect, tree) =
-            read_input_dialect_and_tree(Some(file.clone()), args.dialect)?;
-        let suppressions = LintSuppressions::parse_in_tree(&input.text, &tree);
-        for expired in suppressions.expired_directives(today) {
-            entries.push((file.display().to_string(), expired));
-        }
-    }
-
-    let expired_count = entries.len();
-    print_lint_expired_suppressions(&entries, args.output)?;
-
-    if expired_count > 0 {
-        return Err(crate::presentation::cli::gate::gate_failure(format!(
-            "lint-report policy failed: {expired_count} expired suppression(s)"
-        )));
-    }
-
-    Ok(())
-}
-
-/// Lists every inline suppression directive across the scanned files, used or
-/// not — the full survey `--report-suppressions` provides, one step past
-/// `--report-unused-suppressions`'s stale-only view. Always exits 0: a survey,
-/// not a gate.
-fn lint_report_suppressions(args: &LintReportArgs, files: &[std::path::PathBuf]) -> CliResult<()> {
-    let mut entries = Vec::new();
-
-    for file in files {
-        let (input, dialect, tree) = read_input_dialect_and_tree(Some(file.clone()), args.dialect)?;
-        let present = findings_by_line(file, dialect, &tree, &input.text)?;
-        let suppressions = LintSuppressions::parse_in_tree(&input.text, &tree);
-        for entry in suppressions.inventory(&present) {
-            entries.push((file.display().to_string(), entry));
-        }
-    }
-
-    print_lint_suppression_inventory(&entries, args.output)
-}
-
-/// Drops files under any `--suppress-path` prefix, so lint findings never
-/// surface for generated code or vendored dependencies a project cannot edit
-/// to carry an inline `paredit:ignore`. Scoped to `inspect lint` alone; other
-/// commands still see these files — `paths.exclude` is the flag for hiding a
-/// path everywhere.
-fn filter_suppressed_paths(
-    files: Vec<std::path::PathBuf>,
-    prefixes: &[std::path::PathBuf],
-) -> Vec<std::path::PathBuf> {
-    if prefixes.is_empty() {
-        return files;
-    }
-    let normalized: Vec<std::path::PathBuf> = prefixes.iter().map(|p| normalize(p)).collect();
-    files
-        .into_iter()
-        .filter(|file| {
-            let candidate = normalize(file);
-            !normalized
-                .iter()
-                .any(|prefix| candidate.starts_with(prefix))
-        })
-        .collect()
-}
-
-/// The absolute, canonical form of `path`, for a prefix comparison that a
-/// relative invocation directory or a `..` cannot fool. Falls back to a plain
-/// `current_dir`-joined path when `path` does not exist (a `--suppress-path`
-/// is allowed to name a directory with nothing under it yet).
-fn normalize(path: &std::path::Path) -> std::path::PathBuf {
-    std::fs::canonicalize(path)
-        .unwrap_or_else(|_| std::env::current_dir().unwrap_or_default().join(path))
-}
-
-/// Emits findings in one of the interchange formats the report envelope
-/// already knows how to write.
-///
-/// Lint findings are not `FileFindings`, so this builds the flattened rows the
-/// envelope's emitters consume directly rather than routing through a trait
-/// impl. That is the whole adapter: a lint finding is already a rule, a path, a
-/// span, and a message, which is exactly a row.
-///
-/// SARIF and GitHub annotations are deliberately *not* handled here. Both have
-/// a richer lint-specific rendering — SARIF advertises the whole rule catalogue
-/// and carries the auto-fixes, GitHub carries a column — and reaching them
-/// through the generic path would be a downgrade.
-fn lint_report_interop(
-    format: EmitFormat,
-    args: &LintReportArgs,
-    files: &[std::path::PathBuf],
-    active: &[&str],
-    meta: &RuleMetaResolver<'_>,
-    custom: &CustomRules,
-) -> CommandResult {
-    let baseline = load_baseline(args)?;
-    let mut rows = Vec::new();
-    let mut finding_rules: Vec<&'static str> = Vec::new();
-
-    for file in files {
-        let (input, dialect, tree) = read_input_dialect_and_tree(Some(file.clone()), args.dialect)?;
-        let findings = merge_custom(
-            collect_lint_findings(file, dialect, &tree)?,
-            custom,
-            file,
-            dialect,
-            &tree,
-        );
-        let findings = retain_unsuppressed(findings, &input.text, &tree);
-        let findings = retain_unbaselined(findings, &input.text, baseline.as_ref());
-        for finding in findings {
-            if !active.contains(&finding.rule) {
-                continue;
-            }
-            finding_rules.push(finding.rule);
-            let start = finding.span.start().get();
-            let (line, _) = line_and_column(&input.text, start);
-            rows.push(Row {
-                path: finding.path.display().to_string(),
-                dialect: dialect.label(),
-                kind: finding.rule,
-                severity: match meta.severity(finding.rule) {
-                    Severity::Error => FindingSeverity::Error,
-                    Severity::Warning => FindingSeverity::Warning,
-                },
-                line,
-                span_start: start,
-                span_end: finding.span.end().get(),
-                message: finding.message,
-                fields: vec![("category", serde_json::json!(meta.category(finding.rule)))],
-            });
-        }
-    }
-
-    let gate = gate_message(&finding_rules, args, meta.overrides());
-    let flat = Flattened {
-        command: "inspect lint",
-        rows,
-        // Every dialect this build parses has at least one applicable rule, so
-        // lint has no "not examined" class to report.
-        skipped: Vec::new(),
-        file_count: files.len(),
-        gate: gate_flag(args),
-        gate_passed: gate.is_none(),
-        violations: gate.iter().cloned().collect(),
-    };
-
-    match format {
-        EmitFormat::Junit => print!("{}", interop::junit(&flat)),
-        EmitFormat::CodeClimate => println!(
-            "{}",
-            serde_json::to_string_pretty(&interop::code_climate(&flat))?
-        ),
-        EmitFormat::Csv => print!("{}", interop::delimited(&flat, true)),
-        EmitFormat::Tsv => print!("{}", interop::delimited(&flat, false)),
-        EmitFormat::Html => print!("{}", interop::html(&flat)),
-        EmitFormat::Markdown => print!("{}", interop::markdown(&flat)),
-        // Routed to their richer lint-specific renderers before this call.
-        EmitFormat::Sarif | EmitFormat::Github => unreachable!(),
-    }
-
-    if let Some(message) = gate {
-        return Err(crate::presentation::cli::gate::gate_failure(format!(
-            "lint-report policy failed: {message}"
-        )));
-    }
-
-    Ok(())
-}
-
-/// Which flag armed the gate, for the formats that report it.
-const fn gate_flag(args: &LintReportArgs) -> Option<&'static str> {
-    if args.fail_on.is_some() {
-        Some("--fail-on")
-    } else if args.fail_on_finding {
-        Some("--fail-on-finding")
-    } else {
-        None
-    }
-}
-
-/// Emits findings from the active rules as GitHub Actions annotations
-/// (`::error file=...,line=...,col=...::rule: message`), which the Actions
-/// runner renders as inline annotations on the pull request diff. Applies the
-/// same `--fail-on-finding` gate as the standard report.
-fn lint_report_github(
-    args: &LintReportArgs,
-    files: &[std::path::PathBuf],
-    active: &[&str],
-    meta: &RuleMetaResolver<'_>,
-    custom: &CustomRules,
-) -> CommandResult {
-    let baseline = load_baseline(args)?;
-    let mut finding_rules: Vec<&'static str> = Vec::new();
-
-    // Analysed in parallel, *printed* serially: an annotation stream that
-    // interleaved by thread would be unreadable and, worse, unstable between
-    // runs. The split is the general shape for adopting `analyze_files` in a
-    // command that emits as it goes — compute per file, emit in file order.
-    let analysis = analyze_files(files, args.dialect, |file, dialect, tree, input| {
-        let findings = merge_custom(
-            collect_lint_findings(file, dialect, tree)?,
-            custom,
-            file,
-            dialect,
-            tree,
-        );
-        let findings = retain_unsuppressed(findings, &input.text, tree);
-        let findings = retain_unbaselined(findings, &input.text, baseline.as_ref());
-        CliResult::Ok(
-            findings
-                .into_iter()
-                .filter(|finding| active.contains(&finding.rule))
-                .map(|finding| {
-                    let (line, column) = line_and_column(&input.text, finding.span.start().get());
-                    (finding, line, column)
-                })
-                .collect::<Vec<_>>(),
-        )
-    });
-    if analysis.is_total_failure() {
-        return Err(total_failure(analysis.failed).into());
-    }
-    note_partial_failures(&analysis.failed);
-
-    for (finding, line, column) in analysis.succeeded.into_iter().flatten() {
-        finding_rules.push(finding.rule);
-        print_lint_github_annotation(
-            &finding.path.display().to_string(),
-            line,
-            column,
-            finding.rule,
-            &finding.message,
-            meta.severity(finding.rule),
-        );
-    }
-
-    if let Some(message) = gate_message(&finding_rules, args, meta.overrides()) {
-        return Err(crate::presentation::cli::gate::gate_failure(format!(
-            "lint-report policy failed: {message}"
-        )));
     }
 
     Ok(())
@@ -2081,16 +774,48 @@ fn lint_report_github(
 fn open_lint_cache(
     args: &LintReportArgs,
 ) -> CliResult<Option<paredit_core_safety::cache::AnalysisCache>> {
+    if paredit_core_safety::authority::current()
+        .check(
+            paredit_core_safety::authority::CommandEffect::CacheMutate,
+            None,
+        )
+        .is_err()
+    {
+        return Ok(None);
+    }
     args.cache_dir
         .as_deref()
         .map(|root| {
             paredit_core_safety::cache::AnalysisCache::open(root, env!("CARGO_PKG_VERSION"))
-                .map_err(paredit_core_cli::CliError::io(format!(
-                    "opening lint cache {}",
-                    root.display()
-                )))
+                .map_err(|error| {
+                    if paredit_core_safety::authority::current()
+                        .root_guard
+                        .is_some()
+                    {
+                        paredit_core_cli::error::FeatureRefusal::message(
+                            paredit_core_cli::diagnosis::ErrorCode::RefusalWriteTarget,
+                            format!("refusing lint cache {}: {error}", root.display()),
+                        )
+                        .into()
+                    } else {
+                        paredit_core_cli::CliError::io(format!(
+                            "opening lint cache {}",
+                            root.display()
+                        ))(error)
+                    }
+                })
         })
         .transpose()
+}
+
+fn cached_or_compute<T, E>(
+    cached: Option<T>,
+    compute: impl FnOnce() -> Result<T, E>,
+) -> Result<(T, bool), E> {
+    match cached {
+        Some(value) => Ok((value, true)),
+        None => compute().map(|value| (value, false)),
+    }
 }
 
 /// Everything other than the file's bytes that changes what the rules report.
@@ -2191,32 +916,6 @@ fn decode_cached_findings(
 // baseline, ids, the gate, every output format — then treats both alike.
 // ---------------------------------------------------------------------------
 
-/// Appends the custom rules' findings for one file.
-///
-/// Appended rather than interleaved: the shipped suite's order is a published
-/// contract, and putting a project's rules after it means adding one cannot
-/// move a shipped finding.
-fn merge_custom(
-    mut findings: Vec<LintFinding>,
-    custom: &CustomRules,
-    file: &std::path::Path,
-    dialect: paredit_core_syntax::dialect::Dialect,
-    tree: &SyntaxTree,
-) -> Vec<LintFinding> {
-    if custom.is_empty() {
-        return findings;
-    }
-    for (rule, finding) in custom.findings(tree, dialect) {
-        findings.push(LintFinding {
-            rule,
-            path: file.to_path_buf(),
-            span: finding.span,
-            message: finding.message,
-        });
-    }
-    findings
-}
-
 /// Adds the custom rules' rewrites to a file's fix map.
 ///
 /// Only for a rule in `active`: `lint.disable`/`--exclude` (FR-E16) excludes a
@@ -2287,7 +986,7 @@ fn lint_report_test_rules(args: &LintReportArgs, custom: &CustomRules) -> Comman
         crate::presentation::cli::OutputFormat::Json => {
             println!(
                 "{}",
-                serde_json::to_string_pretty(&serde_json::json!({
+                paredit_core_cli::runtime::report_json(&serde_json::json!({
                     "schema_version": 1,
                     "custom_rule_count": rule_count,
                     "custom_test_count": test_count,
@@ -2320,6 +1019,78 @@ fn lint_report_test_rules(args: &LintReportArgs, custom: &CustomRules) -> Comman
 mod tests {
     use super::*;
     use crate::lint::report::{FIXABLE_RULES, RULES};
+
+    #[test]
+    fn warm_lint_cache_skips_the_parser() {
+        use clap::Parser;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        #[derive(Parser)]
+        struct TestArgs {
+            #[command(flatten)]
+            lint: LintReportArgs,
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("test.lisp");
+        let cache = directory.path().join("cache");
+        std::fs::write(&file, "(defun test () nil)").unwrap();
+        let parses = AtomicUsize::new(0);
+        for _ in 0..2 {
+            let args = TestArgs::try_parse_from([
+                std::ffi::OsString::from("test"),
+                file.as_os_str().to_owned(),
+                std::ffi::OsString::from("--cache-dir"),
+                cache.as_os_str().to_owned(),
+            ])
+            .unwrap()
+            .lint;
+            lint_report_with_parser(args, |input, dialect| {
+                parses.fetch_add(1, Ordering::Relaxed);
+                paredit_core_cli::shared::parse_document(input, dialect)
+            })
+            .unwrap();
+            assert_eq!(parses.load(Ordering::Relaxed), 1);
+        }
+    }
+
+    #[test]
+    fn cached_input_is_not_parsed_during_loading() {
+        use clap::Parser;
+
+        #[derive(Parser)]
+        struct TestArgs {
+            #[command(flatten)]
+            lint: LintReportArgs,
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("invalid.lisp");
+        let cache_path = directory.path().join("cache");
+        let input = "(unclosed";
+        std::fs::write(&file, input).unwrap();
+        let args = TestArgs::try_parse_from([
+            std::ffi::OsString::from("test"),
+            file.as_os_str().to_owned(),
+            std::ffi::OsString::from("--cache-dir"),
+            cache_path.as_os_str().to_owned(),
+            std::ffi::OsString::from("--rule"),
+            std::ffi::OsString::from("empty-let"),
+        ])
+        .unwrap()
+        .lint;
+        let custom = custom::load(args.custom_rules.as_deref()).unwrap();
+        let settings = resolve_rule_settings(&args).unwrap();
+        let discriminator = lint_cache_discriminator(&["empty-let"], &custom, &settings);
+        let cache = open_lint_cache(&args).unwrap().unwrap();
+        let key = cache.key(
+            "lint",
+            &format!("{discriminator}|dialect={:?}", Dialect::CommonLisp),
+            input,
+        );
+        assert!(cache.put(&key, &encode_cached_findings(&[])));
+        lint_report_with_parser(args, |_, _| panic!("cache hit parsed input")).unwrap();
+    }
     use paredit_core_syntax::dialect::Dialect;
     use std::collections::BTreeSet;
     use std::path::PathBuf;

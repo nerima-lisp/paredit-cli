@@ -3,7 +3,7 @@ use paredit_core_cli::args::OutputFormat;
 use paredit_core_cli::safe_text;
 use serde_json::json;
 
-use paredit_feature_form_transform::split_file::usecase::SplitFilePlan;
+use paredit_feature_form_transform::split_file::domain::SplitFilePlan;
 
 pub fn print_split_file_plan(plan: &SplitFilePlan, output: OutputFormat) -> CliResult<()> {
     match output {
@@ -36,7 +36,7 @@ pub fn print_split_file_plan(plan: &SplitFilePlan, output: OutputFormat) -> CliR
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "command": "split-file",
                 "from_file": plan.from_file,

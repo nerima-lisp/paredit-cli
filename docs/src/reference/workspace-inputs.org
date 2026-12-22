@@ -1,5 +1,5 @@
 #+TITLE: Choosing which files to analyse
-Every command that takes roots — =inspect workspace=, =inspect sources=, =inspect similarity=, =refactor workspace-plan=, =refactor workspace-preview=, =refactor workspace-execute=, all three =query= leaves, and =migrate run= — shares one flag set for deciding which files it looks at. This page is the reference for that set.
+Commands that take roots include =inspect workspace=, =inspect sources=, =inspect similarity=, =refactor workspace-plan=, =refactor workspace-preview=, =refactor workspace-execute=, all three =query= leaves, and =migrate run=. They share one flag set for deciding which files to examine. This page is the reference for that set.
 
 The flags divide cleanly in two, and the division is worth keeping in mind because it explains how they combine:
 
@@ -35,7 +35,7 @@ With no selector, each root is walked. A file root is taken as-is.
 Analyses only the files that differ from =<git-ref>=, which is usually what a pull-request check wants and is the single biggest lever on CI time.
 
 #+begin_src sh
-paredit inspect lint --since origin/main .
+paredit inspect sources --since origin/main .
 #+end_src
 
 Deleted files are dropped — there is nothing left to parse — and a rename reports only its destination. Files git does not yet track are /included/ by default, because a pull request that adds a file has not committed it in the working tree you are running in; =--since-skip-untracked= turns that off.
@@ -63,7 +63,7 @@ Reads the file list from a file, or from standard input with =-=. Every selectio
 
 #+begin_src sh
 git ls-files -z '*.lisp' \
-  | paredit inspect lint --paths-from - --paths-from-separator nul .
+  | paredit inspect sources --paths-from - --paths-from-separator nul .
 #+end_src
 
 Use =--paths-from-separator nul= for machine-produced lists: a path may contain a space, and on unix it may contain a newline.
@@ -144,7 +144,7 @@ Skipped by default: a symlink is the one filesystem object that can make a bound
 A walk over a large tree costs the same every run, and in CI most of those runs see an unchanged tree.
 
 #+begin_src sh
-paredit inspect lint --cache-dir .paredit-cache .
+paredit inspect sources --cache-dir .paredit-cache .
 #+end_src
 
 The entry is keyed on everything that can change which files are selected — the roots, every selector, every filter, the glob patterns, the ignore policy — so two different requests cannot share one. Before it is reused it is validated against the tree, and a change makes it a miss rather than a wrong answer. =inspect sources --output json= reports which happened:
@@ -182,26 +182,3 @@ Discovery detects repository boundaries and groups the result:
 
 Each checkout keeps its own ignore rules, and =--since= and =--from-git= query each repository separately, so a monorepo of independent checkouts behaves the way each checkout expects.
 
-* Caching the scan
-=inspect sources --cache-dir <DIR>= reuses a previous scan of the same roots.
-
-This is not a general speed-up: parsing dominates a lint run, not walking. It is for the case where the walk genuinely dominates — a very large tree scanned repeatedly by an editor or an agent. The cache is opt-in for that reason.
-
-The flag lives in the shared workspace input flag set, so every command that takes a workspace accepts it. =inspect sources= is the one whose entire answer /is/ the cached file list, which is what makes it composable — piping hands the list on without weakening anything:
-
-#+begin_src sh
-paredit inspect sources --cache-dir ~/.cache/paredit --list-files --output text . \
-  | sed -n 's/^file\t//p' \
-  | paredit inspect lint --paths-from - .
-#+end_src
-
-A stale hit would be far worse than a miss, so validation is deliberately strict. Every directory the walk listed is re-stat'ed and compared on *both* mtime and entry count — a one-second timestamp granularity can hide a same-second rename that the count catches — and every ignore file that contributed patterns is stamped separately, because editing a =.gitignore= changes the result without changing any directory's mtime. Anything unexpected is a miss, never an error. The report says which happened:
-
-#+begin_example
-cache   hit      # reused
-cache   missing  # no entry for these options
-cache   stale    # the tree changed
-cache   unusable # written by another version, or unreadable
-#+end_example
-
-Keep the cache directory outside the scanned roots. Creating it inside changes the tree it describes, which invalidates its own first entry.

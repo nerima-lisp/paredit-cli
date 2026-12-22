@@ -228,10 +228,8 @@ pub fn collect_lint_pass(
         )?;
     }
 
-    Ok(PassOutcome {
-        outcomes: sink.into_ordered(),
-        timings,
-    })
+    let outcomes = sink.into_ordered();
+    Ok(PassOutcome { outcomes, timings })
 }
 
 /// Pre-order, iteratively: a deeply nested document must not depend on stack

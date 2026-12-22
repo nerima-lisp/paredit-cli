@@ -37,8 +37,9 @@
 
 use std::fs;
 use std::io;
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::Value;
@@ -65,8 +66,10 @@ const SECRET_FILE: &str = ".secret";
 #[derive(Clone)]
 pub struct AnalysisCache {
     root: PathBuf,
+    directory: Arc<cap_std::fs::Dir>,
+    rooted: bool,
     tool_version: String,
-    secret: [u8; 32],
+    authenticator: crate::cache_auth::CacheAuthenticator,
 }
 
 /// Without this, any `{cache:?}` anywhere upstream prints the signing key.
@@ -120,13 +123,29 @@ impl AnalysisCache {
     /// recompute, which is the whole cost of not attempting a migration that
     /// would have to trust the very bytes it is there to stop trusting.
     pub fn open(root: impl Into<PathBuf>, tool_version: impl Into<String>) -> io::Result<Self> {
+        crate::authority::current()
+            .check(crate::authority::CommandEffect::CacheMutate, None)
+            .map_err(|_| {
+                io::Error::new(io::ErrorKind::PermissionDenied, "cache mutation refused")
+            })?;
         let root = root.into();
-        fs::create_dir_all(&root)?;
-        let secret = load_or_mint_secret(&root);
+        let rooted = crate::authority::current().root_guard.is_some();
+        let directory = if let Some(guard) = &crate::authority::current().root_guard {
+            guard.cache_directory(&root, true)?
+        } else {
+            fs::create_dir_all(&root)?;
+            Arc::new(cap_std::fs::Dir::open_ambient_dir(
+                &root,
+                cap_std::ambient_authority(),
+            )?)
+        };
+        let authenticator = crate::cache_auth::CacheAuthenticator::open(&directory, &root, rooted)?;
         Ok(Self {
             root,
+            directory,
+            rooted,
             tool_version: tool_version.into(),
-            secret,
+            authenticator,
         })
     }
 
@@ -170,7 +189,22 @@ impl AnalysisCache {
     /// the run rather than merely to slow it down.
     #[must_use]
     pub fn get(&self, key: &str) -> Option<Value> {
-        let stored = fs::read_to_string(self.entry_path(key)).ok()?;
+        let stored = if self.rooted {
+            let path = self.entry_path(key);
+            let parent =
+                crate::authority::strict_directory(&self.directory, path.parent()?, false).ok()?;
+            let file = crate::authority::strict_open(&parent, Path::new(path.file_name()?)).ok()?;
+            let mut stored = String::new();
+            file.take(64 * 1024 * 1024 + 1)
+                .read_to_string(&mut stored)
+                .ok()?;
+            if stored.len() > 64 * 1024 * 1024 {
+                return None;
+            }
+            stored
+        } else {
+            fs::read_to_string(self.root.join(self.entry_path(key))).ok()?
+        };
         let (tag, payload) = stored.split_once('\n')?;
         if !tags_match(&self.tag(key, payload.as_bytes()), tag) {
             return None;
@@ -193,9 +227,21 @@ impl AnalysisCache {
         let Some(parent) = path.parent() else {
             return false;
         };
-        if fs::create_dir_all(parent).is_err() {
-            return false;
-        }
+        let directory = if self.rooted {
+            match crate::authority::strict_directory(&self.directory, parent, true) {
+                Ok(dir) => dir,
+                Err(_) => return false,
+            }
+        } else {
+            let parent = self.root.join(parent);
+            if fs::create_dir_all(&parent).is_err() {
+                return false;
+            }
+            match cap_std::fs::Dir::open_ambient_dir(&parent, cap_std::ambient_authority()) {
+                Ok(dir) => dir,
+                Err(_) => return false,
+            }
+        };
         let Ok(serialized) = serde_json::to_string(value) else {
             return false;
         };
@@ -205,13 +251,21 @@ impl AnalysisCache {
         // built from the pid alone makes them race for one temporary — which
         // showed up immediately on a 1065-file corpus as one unwritable entry.
         let attempt = STAGED_WRITES.fetch_add(1, Ordering::Relaxed);
-        let staged = parent.join(format!(".{key}.{}.{attempt}.tmp", std::process::id()));
-        if fs::write(&staged, serialized).is_err() {
-            let _ = fs::remove_file(&staged);
+        let staged = format!(".{key}.{}.{attempt}.tmp", std::process::id());
+        let mut options = cap_std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        let Ok(mut file) = directory.open_with(&staged, &options) else {
+            return false;
+        };
+        if file.write_all(serialized.as_bytes()).is_err() {
+            let _ = directory.remove_file(&staged);
             return false;
         }
-        if fs::rename(&staged, &path).is_err() {
-            let _ = fs::remove_file(&staged);
+        if directory
+            .rename(&staged, &directory, path.file_name().unwrap_or_default())
+            .is_err()
+        {
+            let _ = directory.remove_file(&staged);
             return false;
         }
         true
@@ -224,7 +278,7 @@ impl AnalysisCache {
     /// unpleasant to look at on all of them.
     fn entry_path(&self, key: &str) -> PathBuf {
         let shard = key.get(..2).unwrap_or("00");
-        self.root.join(shard).join(key)
+        PathBuf::from(shard).join(key)
     }
 
     /// The authenticator for one entry, as hex.
@@ -234,12 +288,7 @@ impl AnalysisCache {
     /// never the answer to — the filename is not evidence of anything, and
     /// binding the key into the tag is what makes it so.
     fn tag(&self, key: &str, payload: &[u8]) -> String {
-        let mut hasher = blake3::Hasher::new_keyed(&self.secret);
-        // Length-prefixed for the same reason the cache key is.
-        hasher.update(&(key.len() as u64).to_le_bytes());
-        hasher.update(key.as_bytes());
-        hasher.update(payload);
-        hasher.finalize().to_hex().to_string()
+        self.authenticator.sign(key, payload)
     }
 }
 
@@ -265,76 +314,70 @@ fn tags_match(computed: &str, stored: &str) -> bool {
 /// A directory that cannot hold a key still gets one, held only in memory: an
 /// unwritable cache is a slow run and not a wrong one, and the worst case is
 /// that every entry this run writes reads as a miss to the next.
-fn load_or_mint_secret(root: &Path) -> [u8; 32] {
-    let path = root.join(SECRET_FILE);
-    if let Ok(bytes) = fs::read(&path) {
+pub(crate) fn load_or_mint_secret(
+    root: &cap_std::fs::Dir,
+    _ambient_root: &Path,
+    _rooted: bool,
+) -> io::Result<[u8; 32]> {
+    let path = Path::new(SECRET_FILE);
+    let read_secret = || {
+        let mut bytes = Vec::new();
+        crate::authority::strict_open(root, path)?
+            .take(33)
+            .read_to_end(&mut bytes)?;
+        Ok::<Vec<u8>, io::Error>(bytes)
+    };
+    if let Ok(bytes) = read_secret() {
         if let Ok(secret) = <[u8; 32]>::try_from(bytes.as_slice()) {
-            return secret;
+            return Ok(secret);
         }
-        // A key of the wrong length is not a key. Left in place it would fail
-        // to parse on every future run, so the cache would never hit again;
-        // removing it costs at most one directory's entries.
-        let _ = fs::remove_file(&path);
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid cache key",
+        ));
     }
 
-    let minted = mint_secret();
-    let mut options = fs::OpenOptions::new();
+    let minted = mint_secret()?;
+    let mut options = cap_std::fs::OpenOptions::new();
     // `create_new`, so two processes opening the same fresh directory settle on
     // one key rather than each overwriting the other's and signing entries with
     // a key that is about to be replaced.
     options.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::OpenOptionsExt as _;
+        use cap_std::fs::OpenOptionsExt as _;
         // Forging an entry needs this key, so nobody but its owner may read it.
         // Set at creation rather than after, so it is never briefly world-
         // readable with the key already in it.
         options.mode(0o600);
     }
-    match options.open(&path) {
+    match root.open_with(path, &options) {
         Ok(mut file) => {
             if file.write_all(&minted).is_ok() {
-                return minted;
+                return Ok(minted);
             }
         }
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-            if let Ok(bytes) = fs::read(&path) {
+            if let Ok(bytes) = read_secret() {
                 if let Ok(secret) = <[u8; 32]>::try_from(bytes.as_slice()) {
-                    return secret;
+                    return Ok(secret);
                 }
             }
         }
         Err(_) => {}
     }
-    minted
+    Ok(minted)
 }
 
 /// 32 bytes from the operating system's random device.
 ///
-/// Guessing the key forges entries, so the alternatives are not good enough: a
-/// key derived from the clock and the process id is a search of about a billion
-/// for anyone who knows roughly when the cache was created. That derivation
-/// survives only as the fallback for a platform with no random device, where it
-/// is still better than a constant.
-fn mint_secret() -> [u8; 32] {
+fn mint_secret() -> io::Result<[u8; 32]> {
     // `read_exact`, never `fs::read`. `/dev/urandom` is a character device with
     // no end, so a read-to-EOF never returns — it fills memory until the
     // process dies.
     let mut bytes = [0_u8; 32];
-    let read = fs::File::open("/dev/urandom")
-        .and_then(|mut device| io::Read::read_exact(&mut device, &mut bytes));
-    if read.is_ok() {
-        return bytes;
-    }
-
-    let mut hasher = blake3::Hasher::new();
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_nanos());
-    hasher.update(&nanos.to_le_bytes());
-    hasher.update(&std::process::id().to_le_bytes());
-    hasher.update(&STAGED_WRITES.fetch_add(1, Ordering::Relaxed).to_le_bytes());
-    *hasher.finalize().as_bytes()
+    fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    Ok(bytes)
 }
 
 #[cfg(test)]
@@ -519,14 +562,8 @@ mod tests {
         let path = root.join(&key[..2]).join(&key);
         std::fs::create_dir_all(path.parent().expect("a shard")).expect("create the shard");
         std::fs::write(&path, r#"{"findings":[]}"#).expect("write a legacy entry");
-        std::fs::remove_file(root.join(super::SECRET_FILE)).expect("remove the secret");
-
         let upgraded = AnalysisCache::open(&root, "1.2.3").expect("open cache");
         assert_eq!(upgraded.get(&key), None, "a legacy entry must be a miss");
-        assert!(
-            root.join(super::SECRET_FILE).is_file(),
-            "the upgrade must mint a secret"
-        );
 
         // And the cache works normally from there.
         assert!(upgraded.put(&key, &json!({"findings": ["fresh"]})));
@@ -553,6 +590,10 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
 
         let cache = cache("permissions");
+        let directory =
+            cap_std::fs::Dir::open_ambient_dir(cache.root(), cap_std::ambient_authority())
+                .expect("open cache directory");
+        super::load_or_mint_secret(&directory, cache.root(), false).expect("mint fallback secret");
         let metadata = std::fs::metadata(cache.root().join(super::SECRET_FILE))
             .expect("the secret was minted");
 

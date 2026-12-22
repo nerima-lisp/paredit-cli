@@ -3,11 +3,9 @@ use crate::error::RenameResult;
 use super::super::RenameAtNamespace;
 use super::super::safety::ensure_function_occurrences_are_unqualified;
 use super::{Candidate, SpecializedCandidateContext, push_candidate};
+use crate::rename::domain::RenameFunctionOccurrence;
 use crate::rename::domain::reader::executable_reader_context_at_path;
 use crate::rename::domain::selection::{apply_byte_span_edits, list_head};
-use crate::rename::domain::{
-    RenameFunctionOccurrence, RenameFunctionRequest, plan_rename_function,
-};
 use paredit_core_syntax::common_lisp::CommonLispOperator;
 use paredit_core_syntax::definition::definition_shape;
 use paredit_core_syntax::dialect::Dialect;
@@ -23,14 +21,20 @@ pub fn add(
     {
         return Ok(());
     }
-    let plan = plan_rename_function(RenameFunctionRequest {
-        input: context.input,
-        dialect: context.dialect,
-        from: context.from.clone(),
-        to: context.to.clone(),
-    })?;
-    ensure_function_occurrences_are_unqualified(&plan.definitions, &plan.calls)?;
-    let occurrences = executable_occurrences(context, &plan.definitions, &plan.calls)?;
+    let definitions = crate::rename::domain::collect_callable_definition_renames(
+        context.tree,
+        context.dialect,
+        context.from,
+        context.to,
+    )?;
+    let calls = crate::rename::domain::collect_function_call_head_renames(
+        context.tree,
+        context.dialect,
+        context.from,
+        context.to,
+    )?;
+    ensure_function_occurrences_are_unqualified(&definitions, &calls)?;
+    let occurrences = executable_occurrences(context, &definitions, &calls)?;
     let rewritten = apply_byte_span_edits(
         context.input,
         occurrences

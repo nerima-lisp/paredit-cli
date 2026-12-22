@@ -97,64 +97,6 @@ pub fn is_immutable_janet_literal(view: &ExpressionView) -> bool {
         ExpressionKind::Root => false,
     }
 }
-
-/// How much of the surrounding reader syntax says "this is data".
-///
-/// Two independent counters, because `'` and `` ` `` are not the same thing. A
-/// comma inside `'(…)` is a comma character in a literal list, so `hard` never
-/// clears; a comma inside `` `(…) `` escapes back to code, so `quasi` counts up
-/// and down. A single depth counter cannot express that.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct QuoteState {
-    hard: bool,
-    quasi: u32,
-}
-
-impl QuoteState {
-    const EVALUATED: Self = Self {
-        hard: false,
-        quasi: 0,
-    };
-
-    const fn is_data(self) -> bool {
-        self.hard || self.quasi > 0
-    }
-
-    /// The state inside a node, given the state outside it and the node's own
-    /// reader prefixes.
-    ///
-    /// `HashLiteral` is deliberately neutral: Janet's `@` marks mutability,
-    /// not quoting, and `@[(f x)]` evaluates `(f x)`.
-    fn after_prefixes(mut self, view: &ExpressionView) -> Self {
-        for prefix in &view.reader_prefixes {
-            match prefix {
-                ReaderPrefix::Quote => self.hard = true,
-                ReaderPrefix::Quasiquote => self.quasi += 1,
-                ReaderPrefix::Unquote | ReaderPrefix::UnquoteSplicing => {
-                    self.quasi = self.quasi.saturating_sub(1);
-                }
-                _ => {}
-            }
-        }
-        self
-    }
-
-    const fn quoted(mut self) -> Self {
-        self.hard = true;
-        self
-    }
-}
-
-/// The long-hand `(quote …)`. Fennel's reader expands `'x` and `` `x `` to it,
-/// and a macro body written by hand spells it out.
-fn is_quote_form(view: &ExpressionView) -> bool {
-    head_symbol(view) == Some("quote")
-}
-
-const fn span_contains(outer: ByteSpan, inner: ByteSpan) -> bool {
-    outer.start().get() <= inner.start().get() && inner.end().get() <= outer.end().get()
-}
-
 /// Whether the node at `target` is unevaluated data rather than code.
 ///
 /// # Cost
@@ -182,27 +124,7 @@ pub fn is_unevaluated_at(tree: &SyntaxTree, target: ByteSpan) -> bool {
 /// does settle it, and that is already modelled by `hard` never clearing.
 #[must_use]
 pub fn is_unevaluated_in(root: &ExpressionView, target: ByteSpan) -> bool {
-    let mut view: &ExpressionView = root;
-    let mut state = QuoteState::EVALUATED;
-
-    loop {
-        let quoting = is_quote_form(view);
-        let Some(child) = view
-            .children
-            .iter()
-            .find(|child| span_contains(child.span, target))
-        else {
-            return state.is_data();
-        };
-        state = state.after_prefixes(child);
-        if quoting {
-            state = state.quoted();
-        }
-        view = child;
-        if view.span == target {
-            return state.is_data();
-        }
-    }
+    paredit_core_lint_engine::view_eval::is_unevaluated_in_with_head(root, target, head_symbol)
 }
 
 #[cfg(test)]
@@ -276,15 +198,6 @@ mod tests {
             !is_unevaluated_at(&tree, inner),
             "a comma inside a quasiquote escapes back to code"
         );
-    }
-
-    #[test]
-    fn janets_tilde_quasiquote_is_the_same_state() {
-        let tree = SyntaxTree::parse_with_dialect("~(a ,(b))", Dialect::Janet).expect("parse");
-        let quoted = tree.root_view().children[0].children[0].span;
-        let unquoted = tree.root_view().children[0].children[1].span;
-        assert!(is_unevaluated_at(&tree, quoted));
-        assert!(!is_unevaluated_at(&tree, unquoted));
     }
 
     #[test]

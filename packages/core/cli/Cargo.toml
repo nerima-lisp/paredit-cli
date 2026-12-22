@@ -25,6 +25,7 @@ blake3.workspace = true
 cap-std.workspace = true
 clap.workspace = true
 encoding_rs.workspace = true
+serde = "1.0"
 serde_json.workspace = true
 thiserror.workspace = true
 

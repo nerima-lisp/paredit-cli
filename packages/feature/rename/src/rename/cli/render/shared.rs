@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use crate::rename::usecase::{
+use crate::rename::domain::{
     RenameFunctionOccurrence, ReplaceFunctionCallSite, UnwrapFunctionCallSite, WrapFunctionCallSite,
 };
 

@@ -1,9 +1,9 @@
 use paredit_core_cli::CommandResult;
 
-use crate::call_graph_report::usecase::{CallGraphReportSource, build_call_graph_report};
+use crate::call_graph_report::domain::{CallGraphReportSource, build_call_graph_report};
 use crate::reachability_report::cli::args::ReachabilityReportArgs;
 use crate::reachability_report::cli::render::print_reachability_report;
-use crate::reachability_report::usecase::{
+use crate::reachability_report::domain::{
     ReachabilityReportPolicyOptions, analyze_reachability, evaluate_reachability_policy,
 };
 use paredit_core_cli::shared::read_input_dialect_and_tree;

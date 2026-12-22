@@ -39,7 +39,6 @@ impl LintRule for Rule {
         view: &ExpressionView,
         sink: &mut RuleSink<'_, '_>,
     ) -> LintResult<()> {
-        let context_slice = |span| context.slice(span).to_owned();
         let mut boolean_form_count = 0;
         let mut items = Vec::new();
         examine_boolean(view, &mut boolean_form_count, &mut items);
@@ -64,7 +63,15 @@ impl LintRule for Rule {
 
                 RuleFix::single(
                     item.span,
-                    context_slice(item.inner_span).trim().to_owned(),
+                    paredit_core_lint_engine::support::unwrap_form_replacement(
+                        context,
+                        view.children
+                            .iter()
+                            .find(|child| child.span == item.span)
+                            .expect("nested operand"),
+                        Some(item.inner_span),
+                        "",
+                    ),
                     "Flatten the nested same-operator and/or".to_owned(),
                 )
             };

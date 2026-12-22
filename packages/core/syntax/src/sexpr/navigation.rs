@@ -10,6 +10,7 @@
 //! than after.
 
 use super::error::{SexprResult, StructureError};
+use super::reader_policy::DialectReaderPolicy;
 use super::tree::{Node, NodeKind, Selection, SyntaxTree};
 use super::types::{ByteOffset, ByteSpan, Delimiter, ExpressionPath, NodeId};
 
@@ -221,7 +222,7 @@ impl SyntaxTree {
         match node.kind {
             NodeKind::Root => ContextKind::Whitespace,
             NodeKind::Atom => {
-                if is_string_atom(node, self.source()) {
+                if is_string_atom(node, self) {
                     ContextKind::String
                 } else {
                     ContextKind::Code
@@ -292,23 +293,46 @@ impl SyntaxTree {
 }
 
 /// Whether an atom's own text — past any reader prefix — is a string literal.
-pub(in crate::sexpr) fn is_string_atom(node: &Node, source: &str) -> bool {
-    node.kind == NodeKind::Atom
-        && node
-            .span
-            .slice(source)
-            .get(node.symbol_offset as usize..)
-            .is_some_and(|text| text.starts_with('"'))
+pub(in crate::sexpr) fn is_string_atom(node: &Node, tree: &SyntaxTree) -> bool {
+    if node.kind != NodeKind::Atom || node.opaque_reader_form {
+        return false;
+    }
+    let text = &node.span.slice(tree.source())[node.symbol_offset as usize..];
+    let policy = DialectReaderPolicy::new(tree.dialect);
+    text.starts_with('"')
+        || (policy.has_long_strings() && text.starts_with('`'))
+        || (policy.has_bracket_strings() && text.starts_with("#["))
+        || policy.hy_string_prefix_width(text.as_bytes(), 0).is_some()
+        || (policy.has_here_strings() && text.starts_with("#<<"))
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use crate::dialect::Dialect;
+    use crate::sexpr::Edit;
     use crate::sexpr::ExpressionPath;
 
     fn tree(source: &str) -> SyntaxTree {
         SyntaxTree::parse(source).unwrap()
+    }
+
+    #[test]
+    fn non_quoted_string_forms_are_opaque_to_cursor_edits() {
+        for (dialect, input) in [
+            (Dialect::Janet, "`body`"),
+            (Dialect::Hy, "#[[body]]"),
+            (Dialect::Hy, "r\"body\""),
+            (Dialect::Racket, "#<<END\nbody\nEND\n"),
+        ] {
+            let tree = SyntaxTree::parse_with_dialect(input, dialect).unwrap();
+            let offset = input.find("body").unwrap();
+            assert_eq!(tree.context_at(offset).unwrap().kind, ContextKind::String);
+            assert!(Edit::insert_newline(input, &tree, offset).is_err());
+            assert!(Edit::split_string(input, &tree, offset).is_err());
+            assert!(Edit::delete_forward(input, &tree, offset).is_err());
+        }
     }
 
     fn path_of(source: &str, path: &str, direction: Direction) -> String {

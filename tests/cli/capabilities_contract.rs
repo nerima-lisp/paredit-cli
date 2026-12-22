@@ -282,7 +282,7 @@ fn every_dialect_contract_command_has_a_writes_flag_and_a_non_empty_error_code_s
         .collect();
     assert_eq!(
         dialect_paths.len(),
-        471,
+        472,
         "the dialect contract's own command inventory changed size; update this test's \
          expectation alongside it"
     );

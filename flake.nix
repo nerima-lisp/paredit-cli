@@ -90,7 +90,7 @@
       # built from dummified sources, so its hash depends on Cargo.lock and the
       # member manifests and *not* on any .rs file. That is the whole point: a
       # pull request that only edits Rust sources substitutes all three straight
-      # from the binary cache instead of recompiling 181 crates four times.
+      # from the binary cache instead of recompiling dependencies four times.
       #
       # Every attribute below is lazy, so a consumer applying `overlays.default`
       # to their own nixpkgs only forces `package`; `msrv` (which needs the
@@ -192,6 +192,7 @@
           nextest = craneLib.cargoNextest (
             commonCrateArgs
             // {
+              nativeBuildInputs = [ pkgs.git ];
               cargoArtifacts = depsDev;
               CARGO_PROFILE = "dev";
               cargoExtraArgs = "--locked";
@@ -330,7 +331,7 @@
       mkFormat = pkgs: mkFormatFor pkgs (mkParedit pkgs);
       mkFormatPrCheck = pkgs: mkFormatFor pkgs (mkParateditPrCheck pkgs);
 
-      # Mirrors Dialect::from_extension in src/domain/dialect/mod.rs; keep the
+      # Mirrors Dialect::from_extension in the core syntax package; keep the
       # two in sync so the Nix helpers cover every file paredit can parse.
       lispIncludes = [
         "*.lisp"

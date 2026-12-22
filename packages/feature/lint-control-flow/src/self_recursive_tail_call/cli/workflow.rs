@@ -2,11 +2,12 @@ use paredit_core_cli::CommandResult;
 
 use crate::self_recursive_tail_call::cli::args::SelfRecursiveTailCallReportArgs;
 use crate::self_recursive_tail_call::cli::render::print_self_recursive_tail_call_report;
-use crate::self_recursive_tail_call::usecase::{
+use crate::self_recursive_tail_call::domain::{
     SelfRecursiveTailCallPolicyOptions, collect_self_recursive_tail_call,
     evaluate_self_recursive_tail_call_policy, summarize_self_recursive_tail_call,
 };
-use paredit_core_cli::shared::{expand_input_files, read_input_dialect_and_tree};
+use paredit_core_cli::report::analyze_files_ordered;
+use paredit_core_cli::shared::expand_input_files;
 
 pub fn self_recursive_tail_call_report(args: SelfRecursiveTailCallReportArgs) -> CommandResult {
     let files = expand_input_files(&args.files, args.dialect)?;
@@ -14,10 +15,12 @@ pub fn self_recursive_tail_call_report(args: SelfRecursiveTailCallReportArgs) ->
     let mut scanned_form_count = 0;
     let mut violations = Vec::new();
 
-    for file in &files {
-        let (_, dialect, tree) = read_input_dialect_and_tree(Some(file.clone()), args.dialect)?;
-        let (file_form_count, file_violations) =
-            collect_self_recursive_tail_call(file, dialect, &tree)?;
+    let results = analyze_files_ordered(&files, args.dialect, |file, dialect, tree, _| {
+        collect_self_recursive_tail_call(file, dialect, tree)
+            .map_err(paredit_core_cli::CommandFailure::from)
+    });
+    for result in results {
+        let (file_form_count, file_violations) = result?;
         scanned_form_count += file_form_count;
         violations.extend(file_violations);
     }

@@ -1,7 +1,7 @@
 //! One pattern match, as a finding the shared report envelope can print.
 
-use paredit_core_cli::report::{Finding, FindingSeverity};
 use paredit_core_cli::shared::bounded_preview;
+use paredit_core_syntax::report_types::{Finding, FindingSeverity};
 use paredit_core_syntax::selector::{LineIndex, PatternMatch};
 use paredit_core_syntax::sexpr::ByteSpan;
 use serde_json::{Value, json};

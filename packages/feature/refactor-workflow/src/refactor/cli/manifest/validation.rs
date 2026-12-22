@@ -1,6 +1,28 @@
 use paredit_core_cli::CliResult;
 use paredit_core_syntax::sexpr::ByteSpan;
 
+pub fn validate_function_manifest_source(
+    manifest: &super::super::types::manifest::RefactorApplyManifest,
+    file: &super::super::types::manifest::RefactorApplyManifestFile,
+    input: &str,
+) -> CliResult<()> {
+    if manifest.mode == "function" {
+        use paredit_feature_rename::rename::domain::{
+            RenameFunctionRequest, plan_safe_rename_function,
+        };
+        plan_safe_rename_function(
+            RenameFunctionRequest {
+                input,
+                dialect: file.dialect,
+                from: paredit_core_syntax::sexpr::SymbolName::new(&manifest.from)?,
+                to: paredit_core_syntax::sexpr::SymbolName::new(&manifest.to)?,
+            },
+            manifest.files.len() == 1,
+        )?;
+    }
+    Ok(())
+}
+
 pub fn validate_manifest_edits(input: &str, edits: &[(ByteSpan, String)]) -> CliResult<()> {
     for (span, _) in edits {
         let start = span.start().get();

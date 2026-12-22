@@ -12,7 +12,7 @@ pub fn print_resolve_report(report: &ResolveReport, output: OutputFormat) -> Cli
         OutputFormat::Text => print_text(report),
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "dialect": report.dialect.label(),
                 "selector": report.selector,

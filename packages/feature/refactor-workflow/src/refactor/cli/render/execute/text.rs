@@ -8,12 +8,13 @@ use paredit_core_cli::safe_text;
 
 pub fn print_workspace_refactor_execute_text(
     execution: &WorkspaceRefactorExecute,
+    command: &str,
 ) -> CliResult<()> {
     let preview = &execution.preview;
     let write_plan = preview.write_plan();
     let writable_files = preview.writable_paths_for_write_plan(&write_plan);
     let refused_files = preview.refused_paths_for_write_plan(&write_plan);
-    println!("command\trefactor workspace-execute");
+    println!("command\t{command}");
     println!("mode\t{}", preview.mode.label());
     println!("from\t{}", safe_text!(preview.from));
     println!("to\t{}", safe_text!(preview.to));

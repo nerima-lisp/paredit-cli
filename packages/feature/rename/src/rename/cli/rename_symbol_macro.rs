@@ -4,7 +4,7 @@ use paredit_core_cli::CommandResult;
 use super::args::RenameSymbolMacroArgs;
 use super::render::symbol_macro::print_rename_symbol_macro_report;
 use super::types::{PendingRenameSymbolMacroFile, RenameSymbolMacroFileReport};
-use crate::rename::usecase as rename_usecase;
+use crate::rename::domain as rename_usecase;
 use paredit_core_cli::shared::{read_input_and_dialect, write_files_with_rollback};
 
 pub fn rename_symbol_macro(args: RenameSymbolMacroArgs) -> CommandResult {

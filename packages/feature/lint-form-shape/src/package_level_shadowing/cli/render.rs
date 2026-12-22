@@ -2,7 +2,7 @@ use paredit_core_cli::CliResult;
 use paredit_core_cli::safe_text;
 use serde_json::json;
 
-use crate::package_level_shadowing::usecase::{
+use crate::package_level_shadowing::domain::{
     PackageLevelShadowingPolicy, PackageLevelShadowingSummary,
 };
 use paredit_core_cli::args::OutputFormat;
@@ -32,7 +32,7 @@ pub fn print_package_level_shadowing_report(
         OutputFormat::Json => {
             println!(
                 "{}",
-                serde_json::to_string_pretty(&json!({
+                paredit_core_cli::runtime::report_json(&json!({
                     "schema_version": 1,
                     "scanned_form_count": summary.scanned_form_count,
                     "violation_count": summary.violations.len(),

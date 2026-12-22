@@ -196,7 +196,7 @@ const NUMERIC_LITERAL_CASES: &[&str] = &["preserve", "lower", "upper"];
 /// How many keys the schema declares. Pinned for the same reason
 /// `RULE_COUNT` is: gaining or losing a configuration key should be a
 /// reviewed change, not a diff nobody looked at.
-pub const KEY_COUNT: usize = 41;
+pub const KEY_COUNT: usize = 42;
 
 /// Every recognised key, in the order `config schema` and `config show`
 /// present them. Grouped by table, tables in the order a file would write them.
@@ -439,6 +439,12 @@ pub const SCHEMA: [KeySchema; KEY_COUNT] = [
                   `lint.deny`/`lint.fail-on` is the per-rule gate.",
     },
     // --- [output] ---
+    KeySchema {
+        key: "output.compact-json",
+        kind: ValueKind::Boolean,
+        default: DefaultValue::Boolean(false),
+        summary: "Serialize JSON without indentation.",
+    },
     KeySchema {
         key: "output.format",
         kind: ValueKind::Choice(OUTPUT_FORMATS),

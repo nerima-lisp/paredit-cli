@@ -3,7 +3,7 @@ use paredit_core_cli::args::OutputFormat;
 use paredit_core_cli::safe_text;
 use serde_json::json;
 
-use crate::package_conflict_report::usecase::{PackageConflictPolicy, PackageConflictSummary};
+use crate::package_conflict_report::domain::{PackageConflictPolicy, PackageConflictSummary};
 
 pub fn print_package_conflict_report(
     summary: &PackageConflictSummary,
@@ -36,7 +36,7 @@ pub fn print_package_conflict_report(
         OutputFormat::Json => {
             println!(
                 "{}",
-                serde_json::to_string_pretty(&json!({
+                paredit_core_cli::runtime::report_json(&json!({
                     "schema_version": 1,
                     "declared_identifier_count": summary.declared_identifier_count,
                     "conflict_count": summary.conflicts.len(),

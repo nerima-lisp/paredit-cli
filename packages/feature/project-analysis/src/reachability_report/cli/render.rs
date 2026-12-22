@@ -2,8 +2,8 @@ use paredit_core_cli::CliResult;
 use paredit_core_cli::safe_text;
 use serde_json::json;
 
-use crate::call_graph_report::usecase::CallGraphFile;
-use crate::reachability_report::usecase::{ReachabilityReportPolicy, ReachabilityReportSummary};
+use crate::call_graph_report::domain::CallGraphFile;
+use crate::reachability_report::domain::{ReachabilityReportPolicy, ReachabilityReportSummary};
 use paredit_core_cli::args::OutputFormat;
 
 pub fn print_reachability_report(
@@ -38,7 +38,7 @@ pub fn print_reachability_report(
         OutputFormat::Json => {
             println!(
                 "{}",
-                serde_json::to_string_pretty(&json!({
+                paredit_core_cli::runtime::report_json(&json!({
                     "schema_version": 1,
                     "callable_definition_count": summary.callable_definition_count,
                     "root_count": summary.root_count,

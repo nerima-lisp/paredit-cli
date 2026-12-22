@@ -33,128 +33,18 @@ use paredit_core_lint_engine::model::NormalizedHead;
 use paredit_core_lint_engine::policy::RuleDialectScope;
 use paredit_core_syntax::dialect::Dialect;
 use paredit_core_syntax::sexpr::reader::atom_symbol_text;
-use paredit_core_syntax::sexpr::{ByteSpan, ExpressionView, ReaderPrefix, SyntaxTree};
+#[cfg(test)]
+use paredit_core_syntax::sexpr::{ByteSpan, SyntaxTree};
+use paredit_core_syntax::sexpr::{ExpressionView, ReaderPrefix};
 use paredit_core_syntax::view_query::{
     atom_text, is_paren_list, list_head, symbol_is, unqualified,
 };
 
 // -- evaluation context ------------------------------------------------------
 
-/// How much of the surrounding reader syntax says "this is data".
-///
-/// Two independent counters, because `'` and `` ` `` are not the same thing. A
-/// comma inside `'(…)` is a comma character in a literal list, so `hard` never
-/// clears; a comma inside `` `(…) `` escapes back to code, so `quasi` counts up
-/// and down. A single depth counter cannot express that difference and gets
-/// `'(a ,(f))` wrong in the direction that produces false positives.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct QuoteState {
-    hard: bool,
-    quasi: u32,
-}
+use paredit_core_lint_engine::view_eval::is_quote_form;
 
-impl QuoteState {
-    const EVALUATED: Self = Self {
-        hard: false,
-        quasi: 0,
-    };
-
-    const fn is_data(self) -> bool {
-        self.hard || self.quasi > 0
-    }
-
-    /// The state inside a node, given the state outside it and the node's own
-    /// reader prefixes.
-    ///
-    /// `#'`, `#.`, `#+`, metadata and the rest are deliberately neutral: none of
-    /// them turns code into data.
-    fn after_prefixes(mut self, view: &ExpressionView) -> Self {
-        for prefix in &view.reader_prefixes {
-            match prefix {
-                ReaderPrefix::Quote => self.hard = true,
-                ReaderPrefix::Quasiquote => self.quasi += 1,
-                ReaderPrefix::Unquote | ReaderPrefix::UnquoteSplicing => {
-                    self.quasi = self.quasi.saturating_sub(1);
-                }
-                _ => {}
-            }
-        }
-        self
-    }
-
-    const fn quoted(mut self) -> Self {
-        self.hard = true;
-        self
-    }
-}
-
-/// The long-hand `(quote …)`, which the reader also produces for `'…` but which
-/// hand-written code and macro output both spell out.
-fn is_quote_form(view: &ExpressionView) -> bool {
-    list_head(view).is_some_and(|head| symbol_is(head, "quote"))
-}
-
-const fn span_contains(outer: ByteSpan, inner: ByteSpan) -> bool {
-    outer.start().get() <= inner.start().get() && inner.end().get() <= outer.end().get()
-}
-
-/// The one child of `view` whose span contains `target`, by **binary search**.
-///
-/// Children are in source order and their spans do not overlap, so the first
-/// child whose span ends after `target` starts is the only one that can contain
-/// it. That has to be a search rather than a scan: the first level of the
-/// descent is the file's *root*, whose children are its top-level forms, and a
-/// linear `find` there costs one pass over every top-level form **per finding**.
-///
-/// That is not hypothetical. With a linear scan here, the `ignore` rule measured
-/// 646ms at 500 definitions and 2442ms at 1000 — 3.8× the work for 2× the input
-/// on a fixture where every definition reports. The rule's own analysis was
-/// already linear; all of the growth was this lookup, reached once per finding
-/// from `check`. Only the cost tests could see it, because every finding was
-/// correct.
-fn containing_child(view: &ExpressionView, target: ByteSpan) -> Option<&ExpressionView> {
-    let index = view
-        .children
-        .partition_point(|child| child.span.end().get() <= target.start().get());
-    view.children
-        .get(index)
-        .filter(|child| span_contains(child.span, target))
-}
-
-/// Whether the node at `target` is unevaluated data rather than code.
-///
-/// Descends from the root through the one child at each level whose span
-/// contains `target`, so the cost is the node's depth, not the file's size.
-///
-/// The verdict is read *at* the target and nowhere shallower. An ancestor being
-/// data does not settle it: `` `(a ,(let ((x 0)) (declare (string x)))) `` has a
-/// quasiquoted ancestor and an evaluated target. Being inside a hard `'` does
-/// settle it, and that is already modelled by `hard` never clearing.
-///
-/// The root's own span is never consulted. A file with one top-level form has a
-/// root whose span equals that form's, and comparing them would call every such
-/// form evaluated before looking at its prefixes at all.
-#[must_use]
-pub fn is_unevaluated_at(tree: &SyntaxTree, target: ByteSpan) -> bool {
-    let root = tree.root_view();
-    let mut view: &ExpressionView = &root;
-    let mut state = QuoteState::EVALUATED;
-
-    loop {
-        let quoting = is_quote_form(view);
-        let Some(child) = containing_child(view, target) else {
-            return state.is_data();
-        };
-        state = state.after_prefixes(child);
-        if quoting {
-            state = state.quoted();
-        }
-        view = child;
-        if view.span == target {
-            return state.is_data();
-        }
-    }
-}
+pub use paredit_core_lint_engine::view_eval::is_unevaluated_at;
 
 /// Calls `visit` on every node of `root` reachable as evaluated code, with a say
 /// in where the walk stops.
@@ -199,33 +89,17 @@ pub fn for_each_evaluated_subview_where<'a>(
     mut descend: impl FnMut(&ExpressionView) -> bool,
     mut visit: impl FnMut(&'a ExpressionView, Position<'a>),
 ) {
-    let mut stack = vec![(root, QuoteState::EVALUATED, Position::ROOT)];
-    while let Some((view, outer, position)) = stack.pop() {
-        let state = outer.after_prefixes(view);
-        if !state.is_data() {
-            visit(view, position);
-            if !descend(view) {
-                continue;
+    paredit_core_lint_engine::view_eval::for_each_evaluated_positioned(root, |parent, view| {
+        let position = parent.map_or(Position::ROOT, |(parent, index)| {
+            let is_call = is_paren_list(parent);
+            Position {
+                is_operator: is_call && index == 0,
+                enclosing_head: if is_call { list_head(parent) } else { None },
             }
-        }
-        let inside = if is_quote_form(view) {
-            state.quoted()
-        } else {
-            state
-        };
-        let is_call = is_paren_list(view);
-        let head = if is_call { list_head(view) } else { None };
-        for (index, child) in view.children.iter().enumerate().rev() {
-            stack.push((
-                child,
-                inside,
-                Position {
-                    is_operator: is_call && index == 0,
-                    enclosing_head: head,
-                },
-            ));
-        }
-    }
+        });
+        visit(view, position);
+        descend(view)
+    });
 }
 
 // -- symbols -----------------------------------------------------------------

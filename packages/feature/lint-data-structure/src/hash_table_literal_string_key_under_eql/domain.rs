@@ -70,11 +70,11 @@
 use std::cell::OnceCell;
 use std::path::Path;
 
-use paredit_core_cli::report::{FileFindings, Finding};
 use paredit_core_lint_engine::LintResult;
 use paredit_core_semantics::semantics::NodeKey;
 use paredit_core_semantics::semantics::binding::{BindingTable, build_binding_table};
 use paredit_core_syntax::dialect::Dialect;
+use paredit_core_syntax::report_types::{FileFindings, Finding};
 use paredit_core_syntax::sexpr::{ByteSpan, ExpressionView, SyntaxTree};
 use paredit_core_syntax::view_query::{atom_text, is_paren_list, list_head, symbol_is};
 use serde_json::{Value, json};
@@ -373,7 +373,11 @@ pub fn build_hash_table_literal_string_key_report(
         while let Some(node) = stack.pop() {
             examine_hash_table_literal_string_key(
                 tree,
-                || bindings.get_or_init(|| build_binding_table(dialect, tree, tree.source())),
+                || {
+                    bindings.get_or_init(|| {
+                        build_binding_table(dialect, &tree.root_view(), tree.source())
+                    })
+                },
                 node,
                 &mut keyed_accessor_count,
                 &mut violations,

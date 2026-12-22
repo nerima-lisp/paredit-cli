@@ -4,23 +4,28 @@ use paredit_core_cli::{CliResult, CommandResult};
 
 use paredit_core_cli::color::{Painter, colorize_diff};
 use paredit_core_cli::shared::{
-    apply_byte_span_edits, read_text_file_with_limit, stable_text_hash, unified_diff,
-    write_file_with_rollback,
+    apply_byte_span_edits, stable_text_hash, unified_diff, write_files_with_rollback_expected,
+    write_files_with_rollback_expected_anchored,
 };
 use paredit_core_syntax::sexpr::SyntaxTree;
 
 use crate::refactor::cli::manifest::io::read_refactor_manifest_file;
 use crate::refactor::cli::manifest::parse::parse_refactor_apply_manifest;
+use crate::refactor::cli::manifest::root::read_refactor_manifest_source;
+use crate::refactor::cli::manifest::validation::validate_function_manifest_source;
+use crate::refactor::cli::types::root::RefactorRootGuard;
 use crate::refactor_step::cli::args::RefactorStepArgs;
 use crate::refactor_step::cli::render::print_steps;
 use crate::refactor_step::domain::{Selection, Step, parse_selector, selection_is_coherent, steps};
 
-/// The same ceiling `refactor apply` reads a source under.
-const MAX_SOURCE_BYTES: u64 = 16 * 1024 * 1024;
-
 pub fn refactor_step(args: RefactorStepArgs) -> CommandResult {
     let loaded = read_refactor_manifest_file(&args.manifest, args.expect_manifest_hash.as_deref())?;
     let manifest = parse_refactor_apply_manifest(&loaded.value)?;
+    let root_guard = args
+        .root
+        .as_deref()
+        .map(RefactorRootGuard::new)
+        .transpose()?;
 
     // Only the files the manifest says it changes. An unchanged file has no
     // steps, and listing it would make the numbering depend on files nothing
@@ -32,10 +37,21 @@ pub fn refactor_step(args: RefactorStepArgs) -> CommandResult {
         .collect();
 
     let mut sources = Vec::with_capacity(changed.len());
-    for file in &changed {
-        let text = read_text_file_with_limit(&file.path, MAX_SOURCE_BYTES).map_err(
-            crate::error::RefactorContext::new(format!("failed to read {}", file.path.display())),
-        )?;
+    let mut targets = Vec::with_capacity(changed.len());
+    for file in &manifest.files {
+        let has_steps = file.changed && !file.edits.is_empty();
+        if !has_steps && manifest.mode != "function" {
+            continue;
+        }
+        let (path, text, expected) = read_refactor_manifest_source(&file.path, root_guard.as_ref())
+            .map_err(crate::error::RefactorContext::new(format!(
+                "failed to read {}",
+                file.path.display()
+            )))?;
+        validate_function_manifest_source(&manifest, file, &text)?;
+        if !has_steps {
+            continue;
+        }
         // The guard `refactor apply` applies, applied before anything is even
         // listed: a manifest describes edits at byte offsets into the file as
         // it was, and against a file that has moved on those offsets name
@@ -55,6 +71,7 @@ pub fn refactor_step(args: RefactorStepArgs) -> CommandResult {
             .into());
         }
         sources.push(text);
+        targets.push((path, expected));
     }
 
     let described: Vec<(String, Vec<_>)> = changed
@@ -111,11 +128,27 @@ pub fn refactor_step(args: RefactorStepArgs) -> CommandResult {
                     ),
                 )
             })?;
-            pending.push((file, rewritten));
-        }
-        for (file, rewritten) in pending {
-            write_file_with_rollback(file.path.clone(), rewritten, file.dialect)?;
+            pending.push((
+                targets[index].0.clone(),
+                rewritten,
+                targets[index].1,
+                file.dialect,
+            ));
             written.push(file.path.display().to_string());
+        }
+        if !pending.is_empty() {
+            match root_guard.as_ref() {
+                Some(guard) => {
+                    let anchored = pending
+                        .into_iter()
+                        .map(|(path, text, expected, dialect)| {
+                            guard.anchored_manifest_write(path, text, expected, dialect)
+                        })
+                        .collect::<CliResult<Vec<_>>>()?;
+                    write_files_with_rollback_expected_anchored(anchored)?;
+                }
+                None => write_files_with_rollback_expected(pending)?,
+            }
         }
     }
 

@@ -4,7 +4,7 @@ use paredit_core_cli::safe_text;
 use serde_json::json;
 
 use super::types::RemoveDefinitionPlan;
-use crate::remove_unused_definition::usecase::RemoveUnusedDefinitionsPlan;
+use crate::remove_unused_definition::domain::RemoveUnusedDefinitionsPlan;
 
 pub fn print_remove_definition_plan(
     plan: &RemoveDefinitionPlan,
@@ -30,7 +30,7 @@ pub fn print_remove_definition_plan(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "file": plan.file,
                 "dialect": plan.dialect.label(),
@@ -108,7 +108,7 @@ pub fn print_remove_unused_definitions_plan(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "file_count": plan.files.len(),
                 "candidate_count": plan.candidate_count,

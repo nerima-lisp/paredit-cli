@@ -320,12 +320,13 @@ fn quoted_data_holds_no_references() {
 }
 
 #[test]
-fn an_unanalysed_dialect_still_gets_an_empty_table() {
-    // Four dialects are walked — Common Lisp, Emacs Lisp, Scheme, Racket. The
-    // rest have binding forms different enough that a shared traversal would
-    // have to guess, so this layer records nothing for them rather than a
-    // guess.
-    for dialect in [Dialect::Lfe, Dialect::Hy, Dialect::Unknown] {
+fn lfe_let_is_analysed_and_other_list_lets_remain_unanalysed() {
+    let table = build_in(Dialect::Lfe, "(let ((x 1)) x)");
+    assert_eq!(table.bindings().count(), 1);
+    let (_, binding) = table.bindings().next().expect("LFE binding");
+    assert_eq!(binding.name().as_str(), "x");
+    assert_eq!(binding.references().len(), 1);
+    for dialect in [Dialect::Hy, Dialect::Unknown] {
         let table = build_in(dialect, "(let ((x 1)) x)");
         assert_eq!(table.bindings().count(), 0, "{dialect:?}");
     }

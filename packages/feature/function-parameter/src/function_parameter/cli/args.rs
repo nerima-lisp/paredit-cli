@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use clap::{Args, ValueEnum};
 
-use crate::function_parameter::usecase::FunctionParameterSection;
+use crate::function_parameter::domain::FunctionParameterSection;
 use paredit_core_cli::args::{DialectArg, OutputFormat, ParameterInsert};
 use paredit_core_syntax::sexpr::{Path, SymbolName};
 

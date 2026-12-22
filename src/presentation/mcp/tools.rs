@@ -23,7 +23,10 @@
 //! implementations. Re-executing costs a process launch, buys byte-identical
 //! behaviour with the CLI for free, and cannot corrupt the channel.
 
-use std::process::Command;
+use std::io::Read;
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -61,6 +64,8 @@ fn files_schema() -> Value {
                 "minItems": 1,
                 "description": "Files or directories to scan, scanned recursively.",
             },
+            "include_zero_rules": { "type": "boolean", "default": false },
+            "max_findings": { "type": "integer", "minimum": 0 },
         },
     })
 }
@@ -94,10 +99,13 @@ pub(super) const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "paredit_format",
-        description: "Print a file in canonical S-expression layout without writing it, to \
-                      check whether a rewrite is needed.",
+        description: "Preview canonical S-expression formatting without writing. The default is a diff; \
+                      unchanged files return {\"changed\":false}.",
         argv: &["edit", "format", "--file"],
-        schema: || one_file("The Lisp source file to format."),
+        schema: || {
+            json!({"type":"object", "required":["path"], "additionalProperties":false,
+            "properties":{"path":{"type":"string"}, "mode":{"type":"string", "enum":["diff","check","diff_stat","full"], "default":"diff"}}})
+        },
         writes: false,
     },
     Tool {
@@ -130,13 +138,14 @@ pub(super) const TOOLS: &[Tool] = &[
             "--output",
             "json",
             "--schema-version",
-            "3",
+            "4",
         ],
         schema: || {
             json!({
                 "type": "object",
                 "additionalProperties": false,
-                "properties": {},
+                "properties": {"namespace":{"type":"string"}, "command":{"type":"string"},
+                    "query":{"type":"string"}, "summary":{"type":"boolean"}},
             })
         },
         writes: false,
@@ -221,6 +230,16 @@ pub(super) fn find(name: &str) -> Option<&'static Tool> {
 
 /// Builds the argument vector for one call.
 pub(super) fn argv_for(tool: &Tool, arguments: &Value) -> Result<Vec<String>, String> {
+    let object = arguments
+        .as_object()
+        .ok_or_else(|| "arguments must be an object".to_owned())?;
+    let schema = (tool.schema)();
+    let properties = schema["properties"]
+        .as_object()
+        .ok_or_else(|| "invalid tool schema".to_owned())?;
+    if let Some(key) = object.keys().find(|key| !properties.contains_key(*key)) {
+        return Err(format!("unknown argument: {key}"));
+    }
     let mut argv: Vec<String> = tool.argv.iter().map(|part| (*part).to_owned()).collect();
     match tool.name {
         "paredit_run" => {
@@ -239,12 +258,23 @@ pub(super) fn argv_for(tool: &Tool, arguments: &Value) -> Result<Vec<String>, St
             }
         }
         "paredit_lint" => {
+            if let Some(value) = object.get("include_zero_rules") {
+                value
+                    .as_bool()
+                    .ok_or("include_zero_rules must be a boolean")?;
+            }
+            if let Some(value) = object.get("max_findings") {
+                value
+                    .as_u64()
+                    .ok_or("max_findings must be a non-negative integer")?;
+            }
             let paths = arguments["paths"]
                 .as_array()
                 .ok_or_else(|| "paths must be an array of strings".to_owned())?;
             if paths.is_empty() {
                 return Err("paths must not be empty".to_owned());
             }
+            argv.push("--".to_owned());
             for path in paths {
                 argv.push(
                     path.as_str()
@@ -254,6 +284,7 @@ pub(super) fn argv_for(tool: &Tool, arguments: &Value) -> Result<Vec<String>, St
             }
         }
         "paredit_diff" => {
+            argv.push("--".to_owned());
             for key in ["old", "new"] {
                 argv.push(
                     arguments[key]
@@ -263,14 +294,54 @@ pub(super) fn argv_for(tool: &Tool, arguments: &Value) -> Result<Vec<String>, St
                 );
             }
         }
-        "paredit_capabilities" => {}
+        "paredit_capabilities" => {
+            for key in ["namespace", "command", "query"] {
+                if let Some(value) = object.get(key) {
+                    let value = value
+                        .as_str()
+                        .ok_or_else(|| format!("{key} must be a string"))?;
+                    argv.push(format!("--{key}={value}"));
+                }
+            }
+            let summary = match object.get("summary") {
+                Some(value) => value.as_bool().ok_or("summary must be a boolean")?,
+                None => object.is_empty(),
+            };
+            if summary {
+                argv.push("--summary".to_owned());
+            }
+        }
         _ => {
-            argv.push(
-                arguments["path"]
-                    .as_str()
-                    .ok_or_else(|| "path must be a string".to_owned())?
-                    .to_owned(),
-            );
+            let mode = if tool.name == "paredit_format" {
+                let mode = match object.get("mode") {
+                    Some(value) => value.as_str().ok_or("mode must be a string")?,
+                    None => "diff",
+                };
+                match mode {
+                    "diff" | "check" | "diff_stat" | "full" => Some(mode),
+                    _ => return Err("unknown format mode".to_owned()),
+                }
+            } else {
+                None
+            };
+            let path = arguments["path"]
+                .as_str()
+                .ok_or_else(|| "path must be a string".to_owned())?;
+            if argv.last().is_some_and(|arg| arg == "--file") {
+                argv.pop();
+                argv.push(format!("--file={path}"));
+            } else {
+                argv.push("--".to_owned());
+                argv.push(path.to_owned());
+            }
+            if let Some(mode) = mode {
+                match mode {
+                    "diff" => argv.push("--diff".to_owned()),
+                    "check" => argv.push("--check".to_owned()),
+                    "diff_stat" => argv.push("--diff-stat".to_owned()),
+                    _ => {}
+                }
+            }
         }
     }
     Ok(argv)
@@ -283,7 +354,11 @@ pub(super) fn argv_for(tool: &Tool, arguments: &Value) -> Result<Vec<String>, St
 /// (`fix apply`). Missing the second is how `--read-only` stopped being a
 /// promise.
 pub(super) fn writes(argv: &[String]) -> bool {
-    if argv.iter().any(|arg| WRITING_FLAGS.contains(&arg.as_str())) {
+    if argv
+        .iter()
+        .take_while(|arg| arg.as_str() != "--")
+        .any(|arg| WRITING_FLAGS.contains(&arg.as_str()))
+    {
         return true;
     }
     WRITING_COMMANDS.iter().any(|path| leads_with(argv, path))
@@ -340,16 +415,95 @@ fn lossy_text(bytes: &[u8]) -> String {
 pub(super) fn run(argv: &[String]) -> Result<Output, String> {
     let executable = std::env::current_exe()
         .map_err(|error| format!("cannot locate the paredit binary: {error}"))?;
-    let output = Command::new(executable)
-        .args(argv)
-        .output()
+    let mut command = Command::new(executable);
+    command.args(argv);
+    if paredit_core_safety::authority::current().read_only {
+        command.env("PAREDIT_READ_ONLY", "1");
+    }
+    if paredit_core_safety::authority::current().dry_run {
+        command.env("PAREDIT_DRY_RUN", "1");
+    }
+    if let Some(root) = &paredit_core_safety::authority::current().root_guard {
+        command.env("PAREDIT_ROOT", root.root());
+    }
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|error| format!("cannot run paredit: {error}"))?;
+    const LIMIT: usize = 16 * 1024 * 1024;
+    let (sender, receiver) = mpsc::channel();
+    for (index, stream) in [
+        (
+            0,
+            Box::new(child.stdout.take().expect("piped stdout")) as Box<dyn Read + Send>,
+        ),
+        (
+            1,
+            Box::new(child.stderr.take().expect("piped stderr")) as Box<dyn Read + Send>,
+        ),
+    ] {
+        let sender = sender.clone();
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let result = stream
+                .take((LIMIT + 1) as u64)
+                .read_to_end(&mut bytes)
+                .map(|_| bytes);
+            let _ = sender.send((index, result));
+        });
+    }
+    drop(sender);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut streams = [None, None];
+    let mut status = None;
+    while status.is_none() || streams.iter().any(Option::is_none) {
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("paredit subprocess timed out".to_owned());
+        }
+        if status.is_none() {
+            status = child
+                .try_wait()
+                .map_err(|error| format!("cannot wait for paredit: {error}"))?;
+        }
+        match receiver.recv_timeout(Duration::from_millis(10)) {
+            Ok((index, result)) => {
+                let bytes = match result {
+                    Ok(bytes) => bytes,
+                    Err(error) => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err(format!("cannot read paredit output: {error}"));
+                    }
+                };
+                if bytes.len() > LIMIT {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("paredit output exceeds the size limit".to_owned());
+                }
+                streams[index] = Some(bytes);
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) if streams.iter().all(Option::is_some) => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("cannot read paredit output".to_owned());
+            }
+        }
+    }
+    let [stdout, stderr] = streams;
     Ok(Output {
-        stdout: lossy_text(&output.stdout),
-        stderr: lossy_text(&output.stderr),
+        stdout: lossy_text(&stdout.expect("stdout received")),
+        stderr: lossy_text(&stderr.expect("stderr received")),
         // A signal leaves no code. Reporting -1 rather than 0 keeps a killed
         // command from reading as a successful one.
-        code: output.status.code().unwrap_or(-1),
+        code: status.expect("status received").code().unwrap_or(-1),
     })
 }
 
@@ -476,7 +630,7 @@ mod tests {
     fn argv_for_lint_preserves_paths_and_rejects_invalid_boundaries() {
         let tool = find("paredit_lint").expect("the lint tool");
         let argv = argv_for(tool, &json!({ "paths": ["z.lisp", "a.lisp"] })).expect("builds");
-        assert_eq!(&argv[4..], ["z.lisp", "a.lisp"]);
+        assert_eq!(&argv[4..], ["--", "z.lisp", "a.lisp"]);
 
         for arguments in [
             json!({}),
@@ -494,7 +648,7 @@ mod tests {
         let tool = find("paredit_diff").expect("the diff tool");
         let argv =
             argv_for(tool, &json!({ "old": "before.lisp", "new": "after.lisp" })).expect("builds");
-        assert_eq!(&argv[4..], ["before.lisp", "after.lisp"]);
+        assert_eq!(&argv[4..], ["--", "before.lisp", "after.lisp"]);
 
         for arguments in [
             json!({}),
@@ -513,8 +667,16 @@ mod tests {
     fn a_one_file_call_appends_the_path_after_the_fixed_flags() {
         let tool = find("paredit_outline").expect("the outline tool");
         let argv = argv_for(tool, &json!({ "path": "src/a.lisp" })).expect("builds");
-        assert_eq!(argv.last().map(String::as_str), Some("src/a.lisp"));
+        assert_eq!(argv.last().map(String::as_str), Some("--file=src/a.lisp"));
         assert!(argv.contains(&"--output".to_owned()));
+    }
+
+    #[test]
+    fn rejects_unknown_properties_and_keeps_dash_paths_literal() {
+        let tool = find("paredit_check").expect("check tool");
+        assert!(argv_for(tool, &json!({"path": "a.lisp", "extra": true})).is_err());
+        let argv = argv_for(tool, &json!({"path": "--help"})).expect("literal path");
+        assert_eq!(argv.last().map(String::as_str), Some("--file=--help"));
     }
 
     #[test]
@@ -526,6 +688,12 @@ mod tests {
 
     #[test]
     fn a_writing_flag_is_recognised_wherever_it_sits_in_the_vector() {
+        assert!(!writes(&[
+            "inspect".into(),
+            "sources".into(),
+            "--".into(),
+            "--write".into()
+        ]));
         assert!(writes(&["edit".into(), "format".into(), "--write".into()]));
         assert!(writes(&["inspect".into(), "lint".into(), "--fix".into()]));
         assert!(!writes(&[

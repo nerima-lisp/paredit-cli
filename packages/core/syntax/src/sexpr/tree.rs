@@ -1,3 +1,5 @@
+#[cfg(feature = "test-support")]
+use std::cell::Cell;
 use std::fmt;
 
 use crate::common_lisp::common_lisp_symbol_reference_eq;
@@ -6,6 +8,51 @@ use crate::dialect::Dialect;
 use super::error::{SelectionError, SexprError, SexprResult, StructureError};
 use super::parser::{ParseError, Parser};
 use super::types::{ByteOffset, ByteSpan, Delimiter, ExpressionPath, NodeId, SymbolName};
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static PARSE_CALLS: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+#[cfg(feature = "test-support")]
+static MATCHED_PARSE_CALLS: std::sync::Mutex<Vec<(String, usize)>> =
+    std::sync::Mutex::new(Vec::new());
+
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn measure_matching_parse_calls<T>(marker: &str, run: impl FnOnce() -> T) -> (T, usize) {
+    MATCHED_PARSE_CALLS
+        .lock()
+        .unwrap()
+        .push((marker.to_owned(), 0));
+    let result = run();
+    let mut counts = MATCHED_PARSE_CALLS.lock().unwrap();
+    let index = counts.iter().position(|(key, _)| key == marker).unwrap();
+    (result, counts.swap_remove(index).1)
+}
+
+#[doc(hidden)]
+#[cfg(feature = "test-support")]
+pub fn measure_parse_calls<T>(run: impl FnOnce() -> T) -> (T, usize) {
+    PARSE_CALLS.with(|count| count.set(Some(0)));
+    let result = run();
+    let calls = PARSE_CALLS.with(|count| count.replace(None).unwrap_or(0));
+    (result, calls)
+}
+
+#[cfg(feature = "test-support")]
+fn record_parse_call(input: &str) {
+    PARSE_CALLS.with(|count| {
+        if let Some(calls) = count.get() {
+            count.set(Some(calls + 1));
+        }
+    });
+    for (marker, count) in MATCHED_PARSE_CALLS.lock().unwrap().iter_mut() {
+        if input.contains(marker.as_str()) {
+            *count += 1;
+        }
+    }
+}
 
 /// A parsed S-expression document with tree navigation and query helpers.
 ///
@@ -24,6 +71,7 @@ use super::types::{ByteOffset, ByteSpan, Delimiter, ExpressionPath, NodeId, Symb
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyntaxTree {
+    pub(in crate::sexpr) dialect: Dialect,
     pub(in crate::sexpr) nodes: Vec<Node>,
     /// Comments discovered during parsing, in source order. They are kept
     /// outside the node tree so structural refactors that walk `children` never
@@ -32,6 +80,64 @@ pub struct SyntaxTree {
     /// The exact source text the tree was parsed from, used by the formatter to
     /// slice comment-bearing forms verbatim and to measure line breaks.
     pub(in crate::sexpr) source: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct ParsedSnapshot {
+    state: ParsedSnapshotState,
+}
+
+#[derive(Debug, Clone)]
+enum ParsedSnapshotState {
+    Parsed(SyntaxTree),
+    Failed {
+        source: String,
+        dialect: Dialect,
+        error: ParseError,
+    },
+}
+
+impl ParsedSnapshot {
+    #[must_use]
+    pub const fn from_tree(tree: SyntaxTree) -> Self {
+        Self {
+            state: ParsedSnapshotState::Parsed(tree),
+        }
+    }
+
+    #[must_use]
+    pub fn parse(source: &str, dialect: Dialect) -> Self {
+        let state = match SyntaxTree::parse_with_dialect(source, dialect) {
+            Ok(tree) => ParsedSnapshotState::Parsed(tree),
+            Err(error) => ParsedSnapshotState::Failed {
+                source: source.to_owned(),
+                dialect,
+                error,
+            },
+        };
+        Self { state }
+    }
+
+    #[must_use]
+    pub fn matches(&self, source: &str, dialect: Dialect) -> bool {
+        match &self.state {
+            ParsedSnapshotState::Parsed(tree) => {
+                tree.source() == source && tree.dialect() == dialect
+            }
+            ParsedSnapshotState::Failed {
+                source: original,
+                dialect: original_dialect,
+                ..
+            } => original == source && *original_dialect == dialect,
+        }
+    }
+
+    pub const fn tree(&self) -> Result<&SyntaxTree, &ParseError> {
+        match &self.state {
+            ParsedSnapshotState::Parsed(tree) => Ok(tree),
+            ParsedSnapshotState::Failed { error, .. } => Err(error),
+        }
+    }
 }
 
 /// A comment captured verbatim during parsing together with the placement
@@ -204,7 +310,7 @@ pub enum ReaderPrefix {
     /// list or reuses its structure is decided when the expansion runs.
     ///
     /// One consequence is worth knowing before using this in a write path.
-    /// [`Self::as_source`] spells this `,@`, so a caller that *synthesises*
+    /// [`Self::as_source_for_dialect`] spells this `,@`, so a caller that *synthesises*
     /// prefix text from the enum rather than copying the node's own source
     /// span rewrites a `,.` into a `,@`. That direction is safe --- `,@` is
     /// legal wherever `,.` was, and merely declines the destructive
@@ -252,31 +358,32 @@ pub enum ReaderPrefix {
     ReaderConditionalSplicing,
     /// Carp's `&x`, which its reader expands to `(ref x)`.
     ///
-    /// Carp gets its own variants rather than borrowing [`Self::Function`] --
-    /// the "catch-all single-prefix slot" `quote_edit` describes, which already
-    /// carries Clojure's `@x` and Janet's `|x`. That slot spells itself `#'`
-    /// through [`Self::as_source`], and `as_source` is not decorative: three
-    /// re-emission paths write it straight back into source text. Carp is the
-    /// dialect where three distinct sigils would have collided in that one
-    /// slot, so each keeps its own spelling.
     Ref,
     /// Carp's `@x`, which its reader expands to `(copy x)`.
     Copy,
-    /// Carp's `~x`, which its reader expands to a `Deref` node.
+    /// Dereference, spelled `~` in Carp and `@` in Clojure.
     Deref,
     /// Carp's `$[1 2 3]` static array literal, whose `$` glues to the `[`.
     StaticArray,
 }
 
 impl ReaderPrefix {
-    /// Returns the exact source spelling for this reader prefix.
+    /// Returns the spelling used to generate this prefix in the given dialect.
     #[must_use]
-    pub const fn as_source(self) -> &'static str {
+    pub const fn as_source_for_dialect(self, dialect: Dialect) -> &'static str {
         match self {
             Self::Quote => "'",
+            Self::Quasiquote if matches!(dialect, Dialect::Janet) => "~",
             Self::Quasiquote => "`",
+            Self::Unquote if matches!(dialect, Dialect::Clojure | Dialect::Hy) => "~",
+            Self::Unquote if matches!(dialect, Dialect::Carp) => "%",
             Self::Unquote => ",",
+            Self::UnquoteSplicing if matches!(dialect, Dialect::Clojure | Dialect::Hy) => "~@",
+            Self::UnquoteSplicing if matches!(dialect, Dialect::Carp) => "%@",
+            Self::UnquoteSplicing if matches!(dialect, Dialect::Janet) => ";",
             Self::UnquoteSplicing => ",@",
+            Self::Function if matches!(dialect, Dialect::Fennel) => "#",
+            Self::Function if matches!(dialect, Dialect::Janet) => "|",
             Self::Function => "#'",
             Self::ReadEval => "#.",
             Self::HashLiteral => "#",
@@ -295,6 +402,7 @@ impl ReaderPrefix {
             Self::ReaderConditionalSplicing => "#?@",
             Self::Ref => "&",
             Self::Copy => "@",
+            Self::Deref if matches!(dialect, Dialect::Clojure) => "@",
             Self::Deref => "~",
             Self::StaticArray => "$",
         }
@@ -401,6 +509,7 @@ pub struct ExpressionView {
     pub kind: ExpressionKind,
     pub delimiter: Option<Delimiter>,
     pub reader_prefixes: Vec<ReaderPrefix>,
+    pub reader_prefix_spans: Vec<ByteSpan>,
     pub span: ByteSpan,
     /// The expression span after its reader prefixes and intervening trivia.
     ///
@@ -437,6 +546,7 @@ impl Clone for ExpressionView {
                 kind: view.kind,
                 delimiter: view.delimiter,
                 reader_prefixes: view.reader_prefixes.clone(),
+                reader_prefix_spans: view.reader_prefix_spans.clone(),
                 span: view.span,
                 content_span: view.content_span,
                 text: view.text.clone(),
@@ -456,6 +566,7 @@ impl PartialEq for ExpressionView {
             if left.kind != right.kind
                 || left.delimiter != right.delimiter
                 || left.reader_prefixes != right.reader_prefixes
+                || left.reader_prefix_spans != right.reader_prefix_spans
                 || left.span != right.span
                 || left.content_span != right.content_span
                 || left.text != right.text
@@ -563,14 +674,21 @@ fn next_top_level_form_start(remaining: &str, after: usize) -> Option<usize> {
 }
 
 impl SyntaxTree {
+    #[must_use]
+    pub const fn dialect(&self) -> Dialect {
+        self.dialect
+    }
+
     /// Append only the closing delimiters needed to balance unclosed lists.
     /// Refuses every other parser error so callers never guess at malformed input.
-    pub fn repair_unclosed_lists(input: &str) -> Result<String, ParseError> {
-        Parser::new(input).repair_unclosed_lists()
+    pub fn repair_unclosed_lists(input: &str, dialect: Dialect) -> Result<String, ParseError> {
+        Parser::with_dialect(input, dialect).repair_unclosed_lists()
     }
 
     /// Parses source text into a syntax tree that preserves byte spans.
     pub fn parse(input: &str) -> std::result::Result<Self, ParseError> {
+        #[cfg(feature = "test-support")]
+        record_parse_call(input);
         let mut parser = Parser::new(input);
         parser.parse()
     }
@@ -583,6 +701,8 @@ impl SyntaxTree {
         input: &str,
         dialect: Dialect,
     ) -> std::result::Result<Self, ParseError> {
+        #[cfg(feature = "test-support")]
+        record_parse_call(input);
         let mut parser = Parser::with_dialect(input, dialect);
         parser.parse()
     }
@@ -1102,6 +1222,7 @@ impl SyntaxTree {
                 },
                 delimiter: node.delimiter,
                 reader_prefixes: node.reader_prefixes().to_vec(),
+                reader_prefix_spans: node.reader_prefix_spans().to_vec(),
                 span: node.span,
                 content_span: ByteSpan::new(
                     match node.kind {

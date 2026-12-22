@@ -185,13 +185,17 @@ fn render_prefixed_expression(
             if quasiquote_depth == 0 {
                 Ok(rendered)
             } else {
-                Ok(format!("`{rendered}"))
+                Ok(format!(
+                    "{}{rendered}",
+                    view.reader_prefix_spans[prefix_index].slice(input)
+                ))
             }
         }
         ReaderPrefix::Unquote => {
             if quasiquote_depth == 1 {
                 expand_unquote_expression(
                     dialect,
+                    input,
                     view,
                     body_bindings,
                     argument_bindings,
@@ -208,7 +212,10 @@ fn render_prefixed_expression(
                     argument_bindings,
                     reference_counts,
                 )?;
-                Ok(format!(",{rendered}"))
+                Ok(format!(
+                    "{}{rendered}",
+                    view.reader_prefix_spans[prefix_index].slice(input)
+                ))
             }
         }
         ReaderPrefix::UnquoteSplicing => {
@@ -225,11 +232,15 @@ fn render_prefixed_expression(
                     argument_bindings,
                     reference_counts,
                 )?;
-                Ok(format!(",@{rendered}"))
+                Ok(format!(
+                    "{}{rendered}",
+                    view.reader_prefix_spans[prefix_index].slice(input)
+                ))
             }
         }
         ReaderPrefix::Quote => Ok(format!(
-            "'{}",
+            "{}{}",
+            view.reader_prefix_spans[prefix_index].slice(input),
             render_prefixed_expression(
                 dialect,
                 input,
@@ -242,7 +253,8 @@ fn render_prefixed_expression(
             )?
         )),
         ReaderPrefix::Function => Ok(format!(
-            "#'{}",
+            "{}{}",
+            view.reader_prefix_spans[prefix_index].slice(input),
             render_prefixed_expression(
                 dialect,
                 input,
@@ -277,7 +289,7 @@ fn render_prefixed_expression(
         | ReaderPrefix::Deref
         | ReaderPrefix::StaticArray => Ok(format!(
             "{}{}",
-            prefix.as_source(),
+            view.reader_prefix_spans[prefix_index].slice(input),
             render_prefixed_expression(
                 dialect,
                 input,
@@ -302,10 +314,7 @@ fn render_core_expression(
     reference_counts: &mut BTreeMap<String, usize>,
 ) -> InlineResult<String> {
     match view.kind {
-        ExpressionKind::Atom => Ok(view
-            .text
-            .clone()
-            .ok_or(InlineInternalError::ExpectedAtomTextInMacroBody)?),
+        ExpressionKind::Atom => Ok(view.content_span.slice(input).to_owned()),
         ExpressionKind::List => {
             let delimiter = view
                 .delimiter
@@ -317,6 +326,7 @@ fn render_core_expression(
                 {
                     rendered_children.extend(expand_unquote_splicing(
                         dialect,
+                        input,
                         child,
                         body_bindings,
                         argument_bindings,
@@ -337,5 +347,45 @@ fn render_core_expression(
             Ok(literal_render::render_list(delimiter, rendered_children))
         }
         ExpressionKind::Root => Err(InlineInternalError::MacroBodyNotSingleExpression.into()),
+    }
+}
+
+#[cfg(test)]
+mod prefix_regression_tests {
+    use super::*;
+    use paredit_core_syntax::sexpr::{Path, SyntaxTree};
+
+    #[test]
+    fn clojure_deref_spelling_survives_inline_expansion() {
+        let input = "@(x)";
+        let tree = SyntaxTree::parse_with_dialect(input, Dialect::Clojure).unwrap();
+        let view = tree.select_path(&Path::root_child(0)).unwrap().view();
+        let actual = render_macro_template(
+            Dialect::Clojure,
+            input,
+            &view,
+            0,
+            &[],
+            &[],
+            &mut BTreeMap::new(),
+        )
+        .unwrap();
+        assert_eq!(actual, input);
+    }
+
+    #[test]
+    fn carp_deref_and_prefixed_atoms_survive_inline_expansion() {
+        for (dialect, input) in [
+            (Dialect::Carp, "~(x)"),
+            (Dialect::Carp, "~x"),
+            (Dialect::Clojure, "@x"),
+        ] {
+            let tree = SyntaxTree::parse_with_dialect(input, dialect).unwrap();
+            let view = tree.select_path(&Path::root_child(0)).unwrap().view();
+            let actual =
+                render_macro_template(dialect, input, &view, 0, &[], &[], &mut BTreeMap::new())
+                    .unwrap();
+            assert_eq!(actual, input);
+        }
     }
 }

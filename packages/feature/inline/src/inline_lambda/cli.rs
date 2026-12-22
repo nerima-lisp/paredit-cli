@@ -66,7 +66,7 @@ fn print_plan(plan: &InlineLambdaPlan, written: bool, output: OutputFormat) -> C
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "dialect": plan.dialect.label(),
                 "path": plan.path.to_string(),
                 "call_span": {

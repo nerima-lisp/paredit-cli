@@ -31,9 +31,10 @@ impl SemanticFile {
     /// types read a literal's value straight off the value table.
     #[must_use]
     pub fn analyze(path: &Path, dialect: Dialect, tree: SyntaxTree) -> Self {
-        let bindings = build_binding_table(dialect, &tree, tree.source());
-        let values = build_value_table(dialect, &tree, &bindings);
-        let types = build_type_table(dialect, &tree, &bindings, &values);
+        let document = tree.root_view();
+        let bindings = build_binding_table(dialect, &document, tree.source());
+        let values = build_value_table(dialect, &tree, &bindings, Some(&document));
+        let types = build_type_table(dialect, &tree, &bindings, &values, Some(&document));
         Self {
             path: path.to_path_buf(),
             dialect,

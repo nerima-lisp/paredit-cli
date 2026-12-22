@@ -12,13 +12,15 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[path = "architecture_contract/domain_dependencies.rs"]
+mod domain_dependencies;
+
 /// Every `packages/*/*` directory that has a `Cargo.toml`.
 fn workspace_members() -> Vec<PathBuf> {
     let mut members = Vec::new();
-    for kind in ["core", "feature"] {
-        let Ok(entries) = fs::read_dir(format!("packages/{kind}")) else {
-            continue;
-        };
+    for kind in ["core", "feature", "dev"] {
+        let entries = fs::read_dir(format!("packages/{kind}"))
+            .unwrap_or_else(|error| panic!("cannot read packages/{kind}: {error}"));
         for entry in entries.flatten() {
             if entry.path().join("Cargo.toml").is_file() {
                 members.push(entry.path());
@@ -27,6 +29,34 @@ fn workspace_members() -> Vec<PathBuf> {
     }
     members.sort();
     members
+}
+
+#[test]
+fn domain_never_imports_usecase() {
+    let offenders = domain_dependencies::inspect(&workspace_members());
+    assert!(
+        offenders.is_empty(),
+        "domain references usecase: {offenders:?}"
+    );
+}
+
+#[test]
+fn non_aggregating_cli_slices_do_not_live_in_root() {
+    for slice in [
+        "basic_edit",
+        "kill_ring_report",
+        "dependency_report",
+        "emacs_lisp_file_report",
+        "add_ignore_declaration",
+        "writability_report",
+    ] {
+        let root = Path::new("src/presentation/cli");
+        assert!(
+            !root.join(slice).exists() && !root.join(format!("{slice}.rs")).exists(),
+            "non-aggregating CLI slice {slice} belongs in its feature package"
+        );
+    }
+    assert!(Path::new("src/presentation/cli/analysis_report").is_dir());
 }
 
 fn rust_sources(root: &Path) -> Vec<PathBuf> {

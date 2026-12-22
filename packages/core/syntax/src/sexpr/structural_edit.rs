@@ -10,7 +10,9 @@
 
 use crate::leading_trivia::first_newline_or;
 
-use super::edit::{Edit, previous_sibling, replace_span, swap_node_text, validate_edit_context};
+use super::edit::{
+    Edit, previous_sibling, replace_span_without_fusion, swap_node_text, validate_edit_context,
+};
 use super::error::{SexprResult, StructureError};
 use super::tree::{NodeKind, Selection, SyntaxTree};
 use super::types::{ByteOffset, ByteSpan};
@@ -52,7 +54,7 @@ impl Edit {
             }
             target = parent;
         }
-        Ok(replace_span(
+        Ok(replace_span_without_fusion(
             input,
             tree.node(target).span,
             selection.text(),

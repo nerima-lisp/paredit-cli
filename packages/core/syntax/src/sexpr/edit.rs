@@ -1,6 +1,6 @@
 use super::error::{SelectionError, SexprError, SexprResult, StructureError};
 use super::tree::{Node, NodeKind, Selection, SyntaxTree};
-use super::types::{ByteOffset, ByteSpan, Delimiter, NodeId};
+use super::types::{ByteOffset, ByteSpan, Delimiter, NodeId, is_symbol_boundary};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Edit;
@@ -121,11 +121,14 @@ impl Edit {
         validate_edit_context(input, tree, selection)?;
         let node = selection.node();
         ensure_list(node)?;
+        if !node.reader_prefixes().is_empty() {
+            return Err(StructureError::SpliceReaderPrefix.into());
+        }
         let (open, close) = list_delimiter_offsets(node)?;
         let mut output = String::with_capacity(input.len().saturating_sub(2));
         output.push_str(&input[..open]);
-        output.push_str(&input[open + 1..close]);
-        output.push_str(&input[close + 1..]);
+        append_without_fusion(&mut output, &input[open + 1..close]);
+        append_without_fusion(&mut output, &input[close + 1..]);
         Ok(output)
     }
 
@@ -143,6 +146,11 @@ impl Edit {
         selection: Selection<'_>,
     ) -> SexprResult<String> {
         validate_edit_context(input, tree, selection)?;
+        if tree.dialect() == crate::dialect::Dialect::Clojure {
+            let (selected, next) = clojure_transpose_spans(tree, selection.node_id, true)
+                .ok_or(StructureError::NoNextSiblingToTranspose)?;
+            return Ok(swap_node_text(input, selected, next));
+        }
         let sibling = next_sibling(tree, selection.node_id)
             .ok_or(StructureError::NoNextSiblingToTranspose)?;
         Ok(swap_node_text(
@@ -158,6 +166,11 @@ impl Edit {
         selection: Selection<'_>,
     ) -> SexprResult<String> {
         validate_edit_context(input, tree, selection)?;
+        if tree.dialect() == crate::dialect::Dialect::Clojure {
+            let (previous, selected) = clojure_transpose_spans(tree, selection.node_id, false)
+                .ok_or(StructureError::NoPreviousSiblingToTranspose)?;
+            return Ok(swap_node_text(input, previous, selected));
+        }
         let sibling = previous_sibling(tree, selection.node_id)
             .ok_or(StructureError::NoPreviousSiblingToTranspose)?;
         Ok(swap_node_text(
@@ -361,7 +374,11 @@ impl Edit {
             .ok_or(StructureError::EnclosingListHasNoChildren)?;
         let start = node.span.start().get();
         let end = tree.node(last).span.end().get();
-        Ok(replace_span(input, parent.span, &input[start..end]))
+        Ok(replace_span_without_fusion(
+            input,
+            parent.span,
+            &input[start..end],
+        ))
     }
 
     /// Splice the enclosing list, killing the selection and every sibling
@@ -385,7 +402,11 @@ impl Edit {
             .ok_or(StructureError::EnclosingListHasNoChildren)?;
         let start = tree.node(first).span.start().get();
         let end = tree.node(previous).span.end().get();
-        Ok(replace_span(input, parent.span, &input[start..end]))
+        Ok(replace_span_without_fusion(
+            input,
+            parent.span,
+            &input[start..end],
+        ))
     }
 
     /// Convolute the two lists enclosing the selected list, reversing which one
@@ -566,6 +587,27 @@ const fn prefix_with_edit(source: SelectionError) -> SexprError {
     SexprError::EditSelection { source }
 }
 
+fn append_without_fusion(output: &mut String, next: &str) {
+    if let (Some(&left), Some(&right)) = (output.as_bytes().last(), next.as_bytes().first()) {
+        if !is_symbol_boundary(left) && !is_symbol_boundary(right) {
+            output.push(' ');
+        }
+    }
+    output.push_str(next);
+}
+
+pub(in crate::sexpr) fn replace_span_without_fusion(
+    input: &str,
+    span: ByteSpan,
+    replacement: &str,
+) -> String {
+    let mut output = String::with_capacity(input.len());
+    output.push_str(&input[..span.start().get()]);
+    append_without_fusion(&mut output, replacement);
+    append_without_fusion(&mut output, &input[span.end().get()..]);
+    output
+}
+
 fn common_prefix_len(left: &str, right: &str) -> usize {
     let mut length = left
         .as_bytes()
@@ -618,6 +660,56 @@ fn list_delimiter_offsets(node: &Node) -> SexprResult<(usize, usize)> {
     let open = node.open.ok_or(StructureError::MissingOpenDelimiter)?;
     let close = node.close.ok_or(StructureError::MissingCloseDelimiter)?;
     Ok((open.get(), close.get()))
+}
+
+fn clojure_transpose_spans(
+    tree: &SyntaxTree,
+    node_id: NodeId,
+    forward: bool,
+) -> Option<(ByteSpan, ByteSpan)> {
+    let parent = tree.node(node_id).parent?;
+    let siblings = &tree.node(parent).children;
+    let selected = siblings.iter().position(|id| *id == node_id)?;
+    let mut groups = Vec::new();
+    let mut start = 0;
+    while start < siblings.len() {
+        let mut pending = 1usize;
+        let mut end = start;
+        while pending > 0 && end < siblings.len() {
+            let metadata = tree
+                .node(siblings[end])
+                .reader_prefixes()
+                .iter()
+                .filter(|prefix| **prefix == super::tree::ReaderPrefix::Metadata)
+                .count();
+            pending = (pending - 1).saturating_add(metadata);
+            end += 1;
+        }
+        if pending != 0 {
+            return None;
+        }
+        groups.push((start, end));
+        start = end;
+    }
+    let index = groups
+        .iter()
+        .position(|&(start, end)| start <= selected && selected < end)?;
+    let other = if forward {
+        index.checked_add(1).filter(|&i| i < groups.len())?
+    } else {
+        index.checked_sub(1)?
+    };
+    let span = |(start, end): (usize, usize)| {
+        ByteSpan::new(
+            tree.node(siblings[start]).span.start(),
+            tree.node(siblings[end - 1]).span.end(),
+        )
+    };
+    if forward {
+        Some((span(groups[index]), span(groups[other])))
+    } else {
+        Some((span(groups[other]), span(groups[index])))
+    }
 }
 
 pub(in crate::sexpr) fn next_sibling(tree: &SyntaxTree, node_id: NodeId) -> Option<NodeId> {

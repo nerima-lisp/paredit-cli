@@ -28,7 +28,7 @@ pub fn print_similarity_report(
         OutputFormat::Text => print_text(plan, args, cache),
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json_report(plan, args, cache))?
+            paredit_core_cli::runtime::report_json(&json_report(plan, args, cache))?
         ),
     }
     Ok(())

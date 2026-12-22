@@ -7,6 +7,7 @@ use paredit_core_syntax::sexpr::{ByteSpan, SyntaxTree};
 use super::build_binding_table;
 
 mod assignments;
+mod classification;
 mod common_lisp_defmethod;
 mod differential;
 mod emacs_lisp;
@@ -21,7 +22,7 @@ pub(super) fn build(input: &str) -> BindingTable {
 
 pub(super) fn build_in(dialect: Dialect, input: &str) -> BindingTable {
     let tree = SyntaxTree::parse_with_dialect(input, dialect).expect("parse");
-    build_binding_table(dialect, &tree, input)
+    build_binding_table(dialect, &tree.root_view(), input)
 }
 
 /// Every binding as `name@definition-start`, in registration order.

@@ -2,7 +2,7 @@ use paredit_core_cli::CommandResult;
 
 use crate::redefinition_report::cli::args::RedefinitionReportArgs;
 use crate::redefinition_report::cli::render::print_redefinition_report;
-use crate::redefinition_report::usecase::{
+use crate::redefinition_report::domain::{
     RedefinitionPolicyOptions, analyze_redefinitions, collect_declared_definitions,
     evaluate_redefinition_policy,
 };

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use paredit_core_cli::CliResult;
 use serde_json::json;
 
-use crate::call_graph_report::usecase::{CallGraphFile, CallGraphNode, CallGraphPolicy};
+use crate::call_graph_report::domain::{CallGraphFile, CallGraphNode, CallGraphPolicy};
 use paredit_core_cli::args::OutputFormat;
 use paredit_core_cli::report::graph::{EdgeStyle, Graph, NodeShape};
 use paredit_core_syntax::sexpr::SymbolName;
@@ -141,7 +141,7 @@ pub fn print_call_graph_report(
         }
         OutputFormat::Json => println!(
             "{}",
-            serde_json::to_string_pretty(&json!({
+            paredit_core_cli::runtime::report_json(&json!({
                 "schema_version": 1,
                 "symbol": symbol.map(SymbolName::as_str),
                 "includeExternal": include_external,

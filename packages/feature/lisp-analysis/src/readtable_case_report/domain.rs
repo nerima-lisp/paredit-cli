@@ -29,7 +29,7 @@ use paredit_core_syntax::sexpr::{ByteSpan, ExpressionKind, ExpressionView, Synta
 use paredit_core_syntax::view_query::for_each_subview;
 use serde_json::{Value, json};
 
-use paredit_core_cli::report::{FileFindings, Finding};
+use paredit_core_syntax::report_types::{FileFindings, Finding};
 
 /// Why a symbol's spelling is load-bearing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

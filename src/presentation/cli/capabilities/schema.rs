@@ -80,12 +80,22 @@ pub(super) fn capabilities_schema(version: u8) -> Value {
         "$defs": definitions(version),
     });
 
-    if version >= 2 {
+    if version == 2 || version == 3 {
         root["required"]
             .as_array_mut()
             .expect("required array")
             .push(json!("dialect_contract"));
         root["properties"]["dialect_contract"] = json!({ "$ref": "#/$defs/dialectContract" });
+    }
+
+    if version == 4 {
+        root["properties"]["global_args"] =
+            json!({ "type": "array", "items": { "$ref": "#/$defs/argument" } });
+        root["required"]
+            .as_array_mut()
+            .expect("required array")
+            .push(json!("global_args"));
+        root["$defs"]["argument"]["required"] = json!(["id", "kind"]);
     }
 
     root
@@ -98,7 +108,7 @@ fn definitions(version: u8) -> Value {
             "description":
                 "One command or namespace. A node carrying `commands` is a namespace \
                  (`inspect`, `edit`, `refactor`); a leaf without it is invocable.",
-            "required": ["name", "args"],
+            "required": ["name"],
             "additionalProperties": false,
             "properties": {
                 "name": { "type": "string" },
@@ -132,6 +142,10 @@ fn definitions(version: u8) -> Value {
                          still touch disk outside this promise — the kill ring \
                          (`--to-ring`) and archive extraction (`--extract-to`) are not \
                          counted, matching the `--read-only` MCP gate this mirrors.",
+                },
+                "auxiliary_effects": {
+                    "type": "array",
+                    "items": { "type": "string" },
                 },
                 "possible_error_codes": {
                     "type": "array",

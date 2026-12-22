@@ -252,8 +252,15 @@ fn validate_ref(reference: &str) -> Result<(), GitRefusal> {
     Ok(())
 }
 
+#[must_use]
+pub fn git_command() -> Command {
+    let mut command = Command::new("git");
+    command.args(["-c", "core.fsmonitor=false"]);
+    command
+}
+
 fn run_git(repository: &Path, arguments: &[&str]) -> Result<std::process::Output, GitRefusal> {
-    Command::new("git")
+    git_command()
         .arg("-C")
         .arg(repository)
         // A concurrent `git status` must not be blocked by, or block, a
@@ -415,6 +422,51 @@ fn decode_path(bytes: &[u8]) -> Result<PathBuf, WorkspaceError> {
 #[cfg(test)]
 mod tests {
     use super::{GitRefusal, validate_ref};
+
+    #[cfg(unix)]
+    #[test]
+    fn git_does_not_run_repository_fsmonitor() {
+        use std::io::Write as _;
+        use std::os::unix::fs::PermissionsExt as _;
+        let repository = tempfile::tempdir().unwrap();
+        let root = repository.path();
+        assert!(
+            std::process::Command::new("git")
+                .arg("init")
+                .arg(root)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        std::fs::write(root.join("a.lisp"), "(x)\n").unwrap();
+        assert!(
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(root)
+                .args(["add", "a.lisp"])
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        let marker = root.join("invoked");
+        let hook = root.join("monitor");
+        std::fs::write(
+            &hook,
+            format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mut config = std::fs::OpenOptions::new()
+            .append(true)
+            .open(root.join(".git/config"))
+            .unwrap();
+        writeln!(config, "[core]\n\tfsmonitor = {}", hook.display()).unwrap();
+        let output = super::run_git(root, &["status", "--porcelain"]).unwrap();
+        assert!(output.status.success());
+        assert!(!marker.exists());
+    }
 
     #[test]
     fn a_ref_that_looks_like_an_option_is_refused() {

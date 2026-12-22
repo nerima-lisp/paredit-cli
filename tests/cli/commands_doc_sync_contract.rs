@@ -67,7 +67,7 @@ fn every_documented_namespace_leaf_has_an_api_reference_row() {
     // docs/src/reference/architecture.org on why protocol servers bypass this dispatch),
     // and `completions` has no per-shell table to keep a row in sync with.
     let documented_namespaces = [
-        "inspect", "edit", "refactor", "query", "fix", "migrate", "schema", "config",
+        "inspect", "edit", "refactor", "query", "fix", "migrate", "schema", "config", "generate",
     ];
 
     let mut missing = Vec::new();

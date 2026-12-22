@@ -14,6 +14,283 @@ use serde_json::Value;
 
 const ORIGINAL: &str = "(defun greet (name) (format t \"hi ~a\" name))\n";
 
+#[test]
+fn checkpoint_directory_is_not_created_without_write_authority() {
+    let dir = workspace_with_source("checkpoint-authority-before-directory");
+    for control in ["dry-run", "read-only"] {
+        for rooted in [false, true] {
+            let store = dir.join(format!("{control}-{rooted}/nested"));
+            let mut command = paredit();
+            command.current_dir(&dir);
+            if control == "dry-run" {
+                command.arg("--dry-run");
+            } else {
+                command.env("PAREDIT_READ_ONLY", "1");
+            }
+            command
+                .args([
+                    "refactor",
+                    "create-checkpoint",
+                    "--name",
+                    "cp",
+                    "--checkpoints-dir",
+                ])
+                .arg(&store);
+            if rooted {
+                command.arg("--root").arg(&dir);
+            }
+            command.arg("core.lisp").assert().failure();
+            assert!(!store.parent().expect("store parent").exists());
+        }
+    }
+}
+
+#[test]
+fn oversized_checkpoint_is_refused_before_publication() {
+    let dir = workspace_with_source("checkpoint-size-limit");
+    let store = dir.join("checkpoints");
+    paredit()
+        .current_dir(&dir)
+        .args([
+            "--max-input-bytes",
+            "128",
+            "refactor",
+            "create-checkpoint",
+            "--name",
+            "cp",
+            "--checkpoints-dir",
+        ])
+        .arg(&store)
+        .arg("core.lisp")
+        .assert()
+        .failure();
+    assert!(!store.join("cp.json").exists());
+    paredit()
+        .current_dir(&dir)
+        .args([
+            "refactor",
+            "create-checkpoint",
+            "--name",
+            "cp",
+            "--checkpoints-dir",
+        ])
+        .arg(&store)
+        .arg("core.lisp")
+        .assert()
+        .success();
+    let saved = fs::read(store.join("cp.json")).expect("read original checkpoint");
+    paredit()
+        .current_dir(&dir)
+        .args([
+            "--max-input-bytes",
+            "128",
+            "refactor",
+            "create-checkpoint",
+            "--name",
+            "cp",
+            "--force",
+            "--checkpoints-dir",
+        ])
+        .arg(&store)
+        .arg("core.lisp")
+        .assert()
+        .failure();
+    assert_eq!(
+        fs::read(store.join("cp.json")).expect("read checkpoint"),
+        saved
+    );
+}
+
+#[test]
+fn checkpoint_store_outside_refactor_root_is_refused() {
+    let dir = workspace_with_source("checkpoint-store-root");
+    let root = dir.join("root");
+    fs::create_dir(&root).expect("create root");
+    fs::write(root.join("core.lisp"), ORIGINAL).expect("write source");
+    let outside = dir.join("outside");
+    paredit()
+        .current_dir(&dir)
+        .args(["refactor", "create-checkpoint", "--name", "cp", "--root"])
+        .arg(&root)
+        .arg("--checkpoints-dir")
+        .arg(&outside)
+        .arg("core.lisp")
+        .assert()
+        .failure();
+    assert!(!outside.exists());
+}
+
+#[test]
+fn rooted_checkpoint_can_restore_and_does_not_replace_without_force() {
+    let dir = workspace_with_source("checkpoint-store-inside-root");
+    let store = dir.join("checkpoints");
+    let create = || {
+        let mut command = paredit();
+        command
+            .current_dir(&dir)
+            .args(["refactor", "create-checkpoint", "--name", "cp", "--root"])
+            .arg(&dir)
+            .arg("--checkpoints-dir")
+            .arg(&store)
+            .arg("core.lisp");
+        command
+    };
+    create().assert().success();
+    let original = fs::read(store.join("cp.json")).expect("checkpoint");
+    create().assert().failure();
+    assert_eq!(
+        fs::read(store.join("cp.json")).expect("checkpoint"),
+        original
+    );
+    fs::write(dir.join("core.lisp"), "(changed)\n").expect("change source");
+    paredit()
+        .current_dir(&dir)
+        .args(["refactor", "restore-checkpoint", "--name", "cp", "--root"])
+        .arg(&dir)
+        .arg("--checkpoints-dir")
+        .arg(&store)
+        .args(["--write", "--force"])
+        .assert()
+        .success();
+    assert_eq!(read(&dir, "core.lisp"), ORIGINAL);
+}
+
+#[cfg(unix)]
+#[test]
+fn rooted_checkpoint_store_rejects_symlink_escape() {
+    use std::os::unix::fs::symlink;
+    let dir = workspace_with_source("checkpoint-store-symlink");
+    let root = dir.join("root");
+    let outside = dir.join("outside");
+    fs::create_dir(&root).expect("root");
+    fs::create_dir(&outside).expect("outside");
+    fs::write(root.join("core.lisp"), ORIGINAL).expect("source");
+    symlink(&outside, root.join("link")).expect("symlink");
+    paredit()
+        .current_dir(&dir)
+        .args(["refactor", "create-checkpoint", "--name", "cp", "--root"])
+        .arg(&root)
+        .arg("--checkpoints-dir")
+        .arg(root.join("link/checkpoints"))
+        .arg("core.lisp")
+        .assert()
+        .failure();
+    assert!(!outside.join("checkpoints").exists());
+}
+
+#[test]
+fn rooted_checkpoint_store_obeys_authority_root_before_creation() {
+    let dir = workspace_with_source("checkpoint-authority-root");
+    let authority = dir.join("authority");
+    fs::create_dir(&authority).expect("authority root");
+    fs::write(authority.join("inside.lisp"), ORIGINAL).expect("source");
+    let outside = dir.join("outside");
+    paredit()
+        .current_dir(&dir)
+        .env("PAREDIT_ROOT", &authority)
+        .args(["refactor", "create-checkpoint", "--name", "cp", "--root"])
+        .arg(&dir)
+        .arg("--checkpoints-dir")
+        .arg(&outside)
+        .arg(authority.join("inside.lisp"))
+        .assert()
+        .failure();
+    assert!(!outside.exists());
+}
+
+#[test]
+fn checkpoint_listing_does_not_disclose_names_outside_authority_root() {
+    let dir = workspace_with_source("checkpoint-list-authority");
+    let root = dir.join("root");
+    let outside = dir.join("outside");
+    fs::create_dir(&root).expect("root");
+    fs::create_dir(&outside).expect("outside");
+    fs::write(outside.join("private-name.json"), "{}\n").expect("outside entry");
+    for action in ["list-checkpoints", "restore-checkpoint"] {
+        let mut command = paredit();
+        command
+            .current_dir(&dir)
+            .env("PAREDIT_ROOT", &root)
+            .args(["refactor", action, "--checkpoints-dir"])
+            .arg(&outside);
+        if action == "restore-checkpoint" {
+            command.args(["--name", "missing"]);
+        }
+        let output = command.output().expect("run");
+        assert!(!output.status.success());
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("private-name"));
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("private-name"));
+    }
+}
+
+#[test]
+fn force_restores_multiple_drifted_files() {
+    let dir = workspace_with_source("checkpoint-force-multiple");
+    fs::write(dir.join("other.lisp"), "(original)\n").expect("write other");
+    paredit()
+        .current_dir(&dir)
+        .args([
+            "refactor",
+            "create-checkpoint",
+            "--name",
+            "cp",
+            "core.lisp",
+            "other.lisp",
+        ])
+        .assert()
+        .success();
+    fs::write(dir.join("core.lisp"), "(changed)\n").expect("change core");
+    fs::write(dir.join("other.lisp"), "(changed)\n").expect("change other");
+    paredit()
+        .current_dir(&dir)
+        .args([
+            "refactor",
+            "restore-checkpoint",
+            "--name",
+            "cp",
+            "--force",
+            "--write",
+        ])
+        .assert()
+        .success();
+    assert_eq!(read(&dir, "core.lisp"), ORIGINAL);
+    assert_eq!(read(&dir, "other.lisp"), "(original)\n");
+}
+
+#[test]
+fn legacy_checkpoint_refuses_force_without_a_snapshot() {
+    let dir = workspace_with_source("checkpoint-force-legacy");
+    paredit()
+        .current_dir(&dir)
+        .args(["refactor", "create-checkpoint", "--name", "cp", "core.lisp"])
+        .assert()
+        .success();
+    let path = dir.join(".paredit/checkpoints/cp.json");
+    let mut value: Value = serde_json::from_slice(&fs::read(&path).expect("read checkpoint"))
+        .expect("parse checkpoint");
+    value["schema_version"] = 1.into();
+    value.as_object_mut().expect("object").remove("snapshots");
+    fs::write(
+        path,
+        serde_json::to_vec(&value).expect("serialize checkpoint"),
+    )
+    .expect("write checkpoint");
+    paredit()
+        .current_dir(&dir)
+        .args([
+            "refactor",
+            "restore-checkpoint",
+            "--name",
+            "cp",
+            "--force",
+            "--write",
+        ])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("no saved snapshots"));
+    assert_eq!(read(&dir, "core.lisp"), ORIGINAL);
+}
+
 fn workspace_with_source(label: &str) -> PathBuf {
     let dir = fresh_temp_dir(label);
     fs::write(dir.join("core.lisp"), ORIGINAL).expect("write source");

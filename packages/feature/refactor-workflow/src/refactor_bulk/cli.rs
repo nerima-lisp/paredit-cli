@@ -69,7 +69,7 @@ pub fn refactor_bulk(args: RefactorBulkArgs) -> CommandResult {
         "rewritten": plan.rewritten,
     });
     match args.output {
-        OutputFormat::Json => println!("{}", serde_json::to_string_pretty(&report)?),
+        OutputFormat::Json => println!("{}", paredit_core_cli::runtime::report_json(&report)?),
         OutputFormat::Text => println!("{}", terminal_safe(&plan.rewritten)),
     }
     Ok(())

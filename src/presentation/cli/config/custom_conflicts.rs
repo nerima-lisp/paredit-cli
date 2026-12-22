@@ -82,17 +82,31 @@ pub(super) fn conflicts(loaded: &Loaded) -> Vec<Diagnostic> {
 /// diagnostic order — the same ordering `inspect lint`'s own rule loader uses,
 /// for the same reason.
 fn rule_files(directory: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(directory) else {
-        return Vec::new();
-    };
-    let mut paths: Vec<PathBuf> = entries
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|extension| extension == "lisp")
-        })
-        .collect();
+    let mut paths: Vec<PathBuf> =
+        if let Some(root) = &paredit_core_safety::authority::current().root_guard {
+            let Ok(anchored) = root.open_directory(directory) else {
+                return Vec::new();
+            };
+            let Ok(entries) = anchored.entries() else {
+                return Vec::new();
+            };
+            entries
+                .filter_map(Result::ok)
+                .map(|entry| directory.join(entry.file_name()))
+                .collect()
+        } else {
+            let Ok(entries) = std::fs::read_dir(directory) else {
+                return Vec::new();
+            };
+            entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.path())
+                .collect()
+        };
+    paths.retain(|path| {
+        path.extension()
+            .is_some_and(|extension| extension == "lisp")
+    });
     paths.sort();
     paths
 }

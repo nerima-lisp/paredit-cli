@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use super::args::NamingReportArgs;
 use super::render::print_naming_report;
-use crate::naming_report::usecase::{
+use crate::naming_report::domain::{
     NamingReportPolicyOptions, build_naming_report, evaluate_naming_report_policy,
 };
 use paredit_core_workspace::workspace::{WorkspaceDiscoveryOptions, discover_workspace_files};

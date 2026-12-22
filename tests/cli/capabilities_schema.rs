@@ -187,6 +187,28 @@ fn cli_capabilities_schema_validates_the_catalog_it_describes() {
 }
 
 #[test]
+fn filtered_catalogs_validate_against_their_published_schema() {
+    for version in ["1", "3", "4"] {
+        let schema = schema(version);
+        for filters in [
+            vec![],
+            vec!["--namespace", "refactor"],
+            vec!["--namespace", "refactor", "--command", "rename-function"],
+            vec!["--query", "rename"],
+            vec!["--exclude-global-args"],
+            vec!["--summary"],
+        ] {
+            let mut args = vec!["inspect", "capabilities", "--schema-version", version];
+            args.extend(filters);
+            let document = emit(&args);
+            let mut errors = Vec::new();
+            validate(&document, &schema, &schema, "$", &mut errors);
+            assert!(errors.is_empty(), "{args:?}: {}", errors.join("\n"));
+        }
+    }
+}
+
+#[test]
 fn cli_capabilities_schema_is_draft_2020_12_and_names_its_version() {
     let schema = schema("2");
     assert_eq!(

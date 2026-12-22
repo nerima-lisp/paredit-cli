@@ -1,4 +1,4 @@
-use crate::package_boundary_report::usecase::{PackageBoundaryPolicy, PackageBoundaryReportFile};
+use crate::package_boundary_report::domain::{PackageBoundaryPolicy, PackageBoundaryReportFile};
 use paredit_core_cli::CliResult;
 use paredit_core_cli::args::OutputFormat;
 

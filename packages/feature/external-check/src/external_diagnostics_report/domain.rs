@@ -1,7 +1,7 @@
 //! One implementation diagnostic, placed in the tree and compared to a baseline.
 
-use paredit_core_cli::report::Finding;
 use paredit_core_safety::external::sbcl::{Diagnostic, Severity};
+use paredit_core_syntax::report_types::Finding;
 use paredit_core_syntax::sexpr::{ByteOffset, ByteSpan, ExpressionPath, SyntaxTree};
 use serde_json::{Value, json};
 
@@ -141,7 +141,7 @@ mod tests {
     /// stated as the line a human reads off a diagnostic, which is what they
     /// are about.
     fn line_at(tree: &SyntaxTree, context: Option<&str>) -> usize {
-        paredit_core_cli::report::line_of(
+        paredit_core_syntax::report_types::line_of(
             tree.source(),
             locate_context(tree, context).start().get(),
         )

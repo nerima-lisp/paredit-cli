@@ -287,7 +287,8 @@ fn deeply_nested_rename_occurrences_and_expression_views_do_not_overflow() {
     const DEPTH: usize = 10_001;
 
     let input = format!("{}target{}", "(".repeat(DEPTH), ")".repeat(DEPTH));
-    let tree = SyntaxTree::parse(&input).expect("valid deeply nested input");
+    let tree = deep_tree(DEPTH, false, false, "target");
+    assert_eq!(tree.source(), input);
     let occurrences = tree.atom_occurrences();
 
     assert_eq!(tree.atom_occurrence_count(), 1);
@@ -297,7 +298,8 @@ fn deeply_nested_rename_occurrences_and_expression_views_do_not_overflow() {
     drop(tree.root_view());
 
     let quoted_input = format!("{}'target{}", "(".repeat(DEPTH), ")".repeat(DEPTH));
-    let quoted_tree = SyntaxTree::parse(&quoted_input).expect("valid deeply nested quoted input");
+    let quoted_tree = deep_tree(DEPTH, false, true, "target");
+    assert_eq!(quoted_tree.source(), quoted_input);
     let quoted = quoted_tree.quoted_symbol_designator_occurrences();
 
     assert_eq!(quoted.len(), 1);
@@ -311,7 +313,8 @@ fn deeply_nested_expression_view_traits_do_not_overflow() {
     const DEPTH: usize = 30_000;
 
     let input = format!("{}target{}", "(".repeat(DEPTH), ")".repeat(DEPTH));
-    let tree = SyntaxTree::parse(&input).expect("valid deeply nested input");
+    let tree = deep_tree(DEPTH, false, false, "target");
+    assert_eq!(tree.source(), input);
     let view = tree.root_view();
     let cloned = view.clone();
 
@@ -325,7 +328,8 @@ fn atom_occurrence_index_handles_an_atom_at_every_nested_level() {
     const DEPTH: usize = 4_096;
 
     let input = format!("{}leaf{}", "(target ".repeat(DEPTH), ")".repeat(DEPTH));
-    let tree = SyntaxTree::parse(&input).expect("valid deeply nested input");
+    let tree = deep_tree(DEPTH, true, false, "leaf");
+    assert_eq!(tree.source(), input);
     let index = tree.atom_occurrence_index();
 
     assert_eq!(index.occurrences().len(), DEPTH + 1);
@@ -368,7 +372,8 @@ fn rename_symbol_handles_a_deep_comb_without_materializing_paths() {
     const DEPTH: usize = 10_000;
 
     let input = format!("{}leaf{}", "(target ".repeat(DEPTH), ")".repeat(DEPTH));
-    let tree = SyntaxTree::parse(&input).expect("valid deeply nested input");
+    let tree = deep_tree(DEPTH, true, false, "leaf");
+    assert_eq!(tree.source(), input);
     let renamed = tree.rename_symbol(
         &SymbolName::new("target").unwrap(),
         &SymbolName::new("renamed").unwrap(),
@@ -376,5 +381,5 @@ fn rename_symbol_handles_a_deep_comb_without_materializing_paths() {
 
     assert_eq!(renamed.matches("renamed").count(), DEPTH);
     assert!(!renamed.contains("target"));
-    SyntaxTree::parse(&renamed).expect("renamed deep tree parses again");
+    assert!(SyntaxTree::parse(&renamed).is_err());
 }

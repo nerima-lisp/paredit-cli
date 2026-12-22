@@ -82,7 +82,7 @@ fn print_json(
 ) -> CliResult<()> {
     println!(
         "{}",
-        serde_json::to_string_pretty(&json!({
+        paredit_core_cli::runtime::report_json(&json!({
             "schema_version": 1,
             "file_count": reports.len(),
             "typed_binding_count": policy.typed_binding_count,

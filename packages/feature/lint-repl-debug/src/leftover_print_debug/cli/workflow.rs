@@ -2,11 +2,12 @@ use paredit_core_cli::CommandResult;
 
 use crate::leftover_print_debug::cli::args::LeftoverPrintDebugReportArgs;
 use crate::leftover_print_debug::cli::render::print_leftover_print_debug_report;
-use crate::leftover_print_debug::usecase::{
+use crate::leftover_print_debug::domain::{
     LeftoverPrintDebugPolicyOptions, collect_leftover_print_debug,
     evaluate_leftover_print_debug_policy, summarize_leftover_print_debug,
 };
-use paredit_core_cli::shared::{expand_input_files, read_input_dialect_and_tree};
+use paredit_core_cli::report::analyze_files_ordered;
+use paredit_core_cli::shared::expand_input_files;
 
 pub fn leftover_print_debug_report(args: LeftoverPrintDebugReportArgs) -> CommandResult {
     let files = expand_input_files(&args.files, args.dialect)?;
@@ -14,10 +15,12 @@ pub fn leftover_print_debug_report(args: LeftoverPrintDebugReportArgs) -> Comman
     let mut scanned_form_count = 0;
     let mut violations = Vec::new();
 
-    for file in &files {
-        let (_, dialect, tree) = read_input_dialect_and_tree(Some(file.clone()), args.dialect)?;
-        let (file_form_count, file_violations) =
-            collect_leftover_print_debug(file, dialect, &tree)?;
+    let results = analyze_files_ordered(&files, args.dialect, |file, dialect, tree, _| {
+        collect_leftover_print_debug(file, dialect, tree)
+            .map_err(paredit_core_cli::CommandFailure::from)
+    });
+    for result in results {
+        let (file_form_count, file_violations) = result?;
         scanned_form_count += file_form_count;
         violations.extend(file_violations);
     }

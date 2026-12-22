@@ -1,4 +1,4 @@
-use crate::unused_local_callable_report::usecase::{
+use crate::unused_local_callable_report::domain::{
     UnusedLocalCallablePolicy, UnusedLocalCallableReportFile,
 };
 use paredit_core_cli::CliResult;

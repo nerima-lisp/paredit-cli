@@ -18,6 +18,7 @@ paredit-core-semantics = { path = "../semantics" }
 thiserror.workspace = true
 
 [dev-dependencies]
+paredit-core-syntax = { path = "../syntax", features = ["test-support"] }
 proptest.workspace = true
 
 # Mandatory: without it this package silently opts out of the workspace lint

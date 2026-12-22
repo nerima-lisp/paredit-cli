@@ -75,6 +75,12 @@ pub enum StructureError {
     #[error("cannot barf from an empty list")]
     BarfFromEmptyList,
 
+    #[error("cannot splice a list carrying a reader prefix")]
+    SpliceReaderPrefix,
+
+    #[error("cannot delete part of an escaped token")]
+    DeleteWouldBreakEscape,
+
     // --- split ---
     #[error("split requires an expression directly inside a list")]
     SplitNotDirectlyInList,

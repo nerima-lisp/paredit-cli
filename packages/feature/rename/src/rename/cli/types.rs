@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use crate::rename::usecase::{
+use crate::rename::domain::{
     RenameFunctionOccurrence, ReplaceFunctionCallSite, UnwrapFunctionCallSite, WrapFunctionCallSite,
 };
 use paredit_core_syntax::dialect::Dialect;

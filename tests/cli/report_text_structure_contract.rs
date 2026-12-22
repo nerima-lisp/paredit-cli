@@ -57,10 +57,6 @@
 //!   `outline`/`agent-report`/`dialect`)
 //! * `src/presentation/cli/config/render.rs` (`config check`/`show`/`schema`/
 //!   `init`)
-//! * `src/presentation/cli/dependency_report/render.rs` (`inspect
-//!   dependencies`)
-//! * `src/presentation/cli/emacs_lisp_file_report/render.rs` (`inspect
-//!   emacs-lisp-file`)
 //! * `src/presentation/cli/semantic_coverage_report/render/text.rs` (`inspect
 //!   semantic-coverage`)
 //!
@@ -91,8 +87,6 @@ const REPORT_RENDER_SOURCES: &[&str] = &[
     "src/presentation/cli/lint_report/render.rs",
     "src/presentation/cli/analysis_report/render.rs",
     "src/presentation/cli/config/render.rs",
-    "src/presentation/cli/dependency_report/render.rs",
-    "src/presentation/cli/emacs_lisp_file_report/render.rs",
     "src/presentation/cli/semantic_coverage_report/render/text.rs",
 ];
 
@@ -258,6 +252,20 @@ fn every_scanned_source_is_a_real_nonempty_file() {
         assert!(
             !source.trim().is_empty(),
             "{path} is empty; the scan is reading the wrong file"
+        );
+    }
+}
+
+#[test]
+fn moved_report_renderers_remain_in_the_feature_scan() {
+    let sources = feature_renderer_sources();
+    for expected in [
+        "packages/feature/project-analysis/src/dependency_report/cli/render.rs",
+        "packages/feature/emacs-lisp/src/file_report/cli/render.rs",
+    ] {
+        assert!(
+            sources.iter().any(|source| source == expected),
+            "missing {expected}"
         );
     }
 }

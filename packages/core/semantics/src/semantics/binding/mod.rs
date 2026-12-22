@@ -17,6 +17,7 @@ pub mod policy;
 pub mod service;
 
 pub use model::{
-    Binding, BindingId, BindingKind, BindingTable, OpacityCause, OpacityCauseKind, ScopeId,
+    Binding, BindingId, BindingKind, BindingTable, OpacityCause, OpacityCauseKind,
+    ReferenceClassification, ReferenceNamespace, ScopeId,
 };
 pub use service::build_binding_table;

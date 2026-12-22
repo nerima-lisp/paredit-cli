@@ -111,12 +111,22 @@ pub fn read_ring(path: &Path) -> CliResult<KillRing> {
 
 /// Writes the ring back, creating the containing directory if it is missing.
 pub fn write_ring(path: &Path, ring: &KillRing) -> CliResult<()> {
+    crate::runtime::check_effect(paredit_core_safety::authority::CommandEffect::ArtifactWrite)?;
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() && !parent.exists() {
-            std::fs::create_dir_all(parent).map_err(CliError::io(format!(
-                "failed to create kill ring directory {}",
-                parent.display()
-            )))?;
+            if let Some(root) = &paredit_core_safety::authority::current().root_guard {
+                root.create_directory_all(parent).map_err(|error| {
+                    crate::error::FeatureRefusal::message(
+                        crate::diagnosis::ErrorCode::RefusalWriteTarget,
+                        format!("refusal.write-target: {error}"),
+                    )
+                })?;
+            } else {
+                std::fs::create_dir_all(parent).map_err(CliError::io(format!(
+                    "failed to create kill ring directory {}",
+                    parent.display()
+                )))?;
+            }
         }
     }
 

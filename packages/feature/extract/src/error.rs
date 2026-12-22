@@ -41,10 +41,19 @@ pub enum ExtractionScopeError {
     #[error("extract-local-function cannot move {head} across a function boundary")]
     CrossesFunctionBoundary { head: String },
 
+    #[error("extract-function cannot move {head} across a function boundary")]
+    FunctionCrossesFunctionBoundary { head: String },
+
     #[error(
         "extract-local-function cannot move assignment to free variable '{name}' into a local function"
     )]
     MutatesFreeVariable { name: String },
+
+    #[error("extract-function cannot move assignment to free variable '{name}' into a function")]
+    FunctionMutatesFreeVariable { name: String },
+
+    #[error("extract-function cannot move the mutating form {head} into a function")]
+    FunctionMutatingForm { head: String },
 }
 
 /// The path or selection does not identify something extractable.
