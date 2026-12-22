@@ -259,7 +259,7 @@ pub fn run() -> ExitCode {
         eprintln!("Error: authority was already initialized");
         return ExitCode::FAILURE;
     }
-    let (cli, effective_invocation) = bootstrap();
+    let (cli, effective_invocation) = bootstrap(preliminary.subcommand_name());
     if let Command::Inspect {
         changed_only: true,
         command,
@@ -687,7 +687,7 @@ fn compact_json_requested(argv: &[String]) -> bool {
             .is_ok_and(|value| matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true"))
 }
 
-fn bootstrap() -> (Cli, Vec<String>) {
+fn bootstrap(surface: Option<&str>) -> (Cli, Vec<String>) {
     use clap::CommandFactory;
 
     let argv: Vec<String> = std::env::args().collect();
@@ -713,16 +713,11 @@ fn bootstrap() -> (Cli, Vec<String>) {
         Ok(loaded) => loaded,
         Err(error) => {
             let flags = argv::long_flags_present(&argv);
-            let surface = Cli::command()
-                .ignore_errors(true)
-                .try_get_matches_from(&argv)
-                .ok()
-                .and_then(|matches| matches.subcommand_name().map(str::to_owned));
             let runtime = paredit_core_cli::runtime::RuntimeSettings {
                 compact_json: compact_json_requested(&argv),
-                omit_rewritten: surface.as_deref() == Some("refactor")
+                omit_rewritten: surface == Some("refactor")
                     && flags.iter().any(|flag| flag == "omit-rewritten"),
-                changed_only: matches!(surface.as_deref(), Some("refactor" | "inspect"))
+                changed_only: matches!(surface, Some("refactor" | "inspect"))
                     && flags.iter().any(|flag| flag == "changed-only"),
                 dry_run: is_dry_run(&argv),
                 ..Default::default()
@@ -746,15 +741,10 @@ fn bootstrap() -> (Cli, Vec<String>) {
     let mut runtime = config::runtime::resolve(&loaded.settings);
     let raw: Vec<String> = std::env::args().collect();
     runtime.compact_json |= compact_json_requested(&raw);
-    let surface = Cli::command()
-        .ignore_errors(true)
-        .try_get_matches_from(&raw)
-        .ok()
-        .and_then(|matches| matches.subcommand_name().map(str::to_owned));
-    let is_refactor = surface.as_deref() == Some("refactor");
+    let is_refactor = surface == Some("refactor");
     let flags = argv::long_flags_present(&raw);
     runtime.omit_rewritten = is_refactor && flags.iter().any(|flag| flag == "omit-rewritten");
-    runtime.changed_only = matches!(surface.as_deref(), Some("refactor" | "inspect"))
+    runtime.changed_only = matches!(surface, Some("refactor" | "inspect"))
         && flags.iter().any(|flag| flag == "changed-only");
     runtime.dry_run = is_dry_run(&raw);
     runtime.progress = raw.iter().any(|token| token == "--progress");
