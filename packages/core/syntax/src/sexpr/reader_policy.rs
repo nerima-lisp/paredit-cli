@@ -825,6 +825,16 @@ impl DialectReaderPolicy {
         matches!(self.dialect, Dialect::Lfe)
     }
 
+    /// Whether `prefix` still reads as the same reader macro with `following`
+    /// written directly against it. Clojure's `~` does not before `@`.
+    pub(super) fn prefix_joins(self, prefix: &str, following: &str) -> bool {
+        let joined = [prefix, following].concat();
+        matches!(
+            self.classify_reader_macro(joined.as_bytes(), 0),
+            Some(ReaderMacro::Prefix { width, .. }) if width == prefix.len()
+        )
+    }
+
     pub(super) fn classify_reader_macro(self, bytes: &[u8], pos: usize) -> Option<ReaderMacro> {
         let byte = *bytes.get(pos)?;
         let next = bytes.get(pos + 1).copied();

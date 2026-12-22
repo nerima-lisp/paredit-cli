@@ -3206,3 +3206,47 @@ fn formatting_does_not_move_a_bang_dispatch_into_shebang_position() {
         }
     }
 }
+
+/// Whitespace between two reader prefixes, or between a prefix and its list,
+/// stays where writing them together would read as a different macro:
+/// Clojure's `~ @(a)` is unquote of a deref, `~@(a)` is unquote-splicing.
+#[test]
+fn reader_prefixes_stay_apart_when_joining_them_would_change_the_reading() {
+    let wide = "a".repeat(90);
+    for (dialect, head, separated, joined) in [
+        (Dialect::Clojure, "~ @", "~ @", "~@"),
+        (Dialect::Clojure, "~\n@", "~ @", "~@"),
+        (Dialect::Clojure, "' ~ @", "'~ @", "'~@"),
+        (Dialect::Carp, "% @", "% @", "%@"),
+    ] {
+        for body in ["(a)".to_owned(), format!("({wide} {wide})")] {
+            for source in [format!("{head}{body}"), format!("(x {head}{body})")] {
+                let formatter = Formatter::with_dialect(2, dialect);
+                let tree = SyntaxTree::parse_with_dialect(&source, dialect).expect("valid");
+                let once = formatter.format(&tree);
+                assert!(
+                    once.contains(&format!("{separated}(")) && !once.contains(joined),
+                    "{dialect:?}: {source:?} formatted as {once:?}"
+                );
+                let reparsed = SyntaxTree::parse_with_dialect(&once, dialect).expect("reparses");
+                assert_eq!(formatter.format(&reparsed), once, "{dialect:?}: {source:?}");
+            }
+        }
+    }
+}
+
+/// Where the reader takes the joined text the same way, the gap still goes.
+#[test]
+fn reader_prefixes_join_when_the_reading_is_unchanged() {
+    for (dialect, source, expected) in [
+        (Dialect::Clojure, "~ (a)", "~(a)\n"),
+        (Dialect::Clojure, "' ` (a)", "'`(a)\n"),
+        (Dialect::Clojure, "~@ (a)", "~@(a)\n"),
+        (Dialect::Clojure, "@ ~(a)", "@~(a)\n"),
+        (Dialect::CommonLisp, "' ,@ (a)", "',@(a)\n"),
+    ] {
+        let tree = SyntaxTree::parse_with_dialect(source, dialect).expect("valid");
+        let formatted = Formatter::with_dialect(2, dialect).format(&tree);
+        assert_eq!(formatted, expected, "{dialect:?}: {source:?}");
+    }
+}

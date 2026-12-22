@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::styles::ListStyle;
@@ -1195,9 +1197,7 @@ impl Formatter {
                                     output.push_char(' ', max_width)?;
                                 }
                             } else {
-                                for span in node.reader_prefix_spans() {
-                                    output.push_str(span.slice(&tree.source), max_width)?;
-                                }
+                                output.push_str(&self.reader_prefix_text(tree, node), max_width)?;
                             }
                             let delimiter = self.list_delimiter(node);
                             output.push_char(delimiter.open(), max_width)?;
@@ -1286,9 +1286,37 @@ impl Formatter {
         node: &Node,
         output: &mut String,
     ) {
-        for span in node.reader_prefix_spans() {
-            output.push_str(span.slice(&tree.source));
+        output.push_str(&self.reader_prefix_text(tree, node));
+    }
+
+    /// The reader prefixes of the list `node`, as written before its opening
+    /// delimiter. Whatever separated two of them in the source is dropped,
+    /// down to one space where the reader would otherwise take them as one.
+    fn reader_prefix_text<'a>(&self, tree: &'a SyntaxTree, node: &Node) -> Cow<'a, str> {
+        let spans = node.reader_prefix_spans();
+        let (Some(first), Some(open)) = (spans.first(), node.open) else {
+            return Cow::Borrowed("");
+        };
+        let ends = |index: usize| spans.get(index + 1).map_or(open, |next| next.start());
+        if spans
+            .iter()
+            .enumerate()
+            .all(|(index, span)| span.end() == ends(index))
+        {
+            return Cow::Borrowed(&tree.source[first.start().get()..open.get()]);
         }
+        let policy = DialectReaderPolicy::new(self.dialect);
+        let delimiter = self.list_delimiter(node).open();
+        let mut text = String::from(delimiter);
+        for (index, span) in spans.iter().enumerate().rev() {
+            let prefix = span.slice(&tree.source);
+            if span.end() != ends(index) && !policy.prefix_joins(prefix, &text) {
+                text.insert(0, ' ');
+            }
+            text.insert_str(0, prefix);
+        }
+        text.pop();
+        Cow::Owned(text)
     }
 
     /// Whether `node` carries reader-prefix text that only
@@ -1331,7 +1359,7 @@ impl Formatter {
     /// or borrowed unchanged when `text` is not a numeric literal this
     /// formatter's dialect recognises. See `formatter::numeric_literal` for
     /// the grammar and the dialect gating.
-    fn numeric_literal_text<'a>(&self, text: &'a str) -> std::borrow::Cow<'a, str> {
+    fn numeric_literal_text<'a>(&self, text: &'a str) -> Cow<'a, str> {
         super::numeric_literal::numeric_literal_text(text, self.dialect, self.numeric_literal_case)
     }
 
