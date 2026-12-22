@@ -1,6 +1,34 @@
 use super::*;
 use crate::dialect::Dialect;
 
+/// The `format_idempotence` fuzz properties, plus the root form count, in
+/// every dialect that accepts `source`.
+fn assert_format_stable(source: &str) {
+    let mut accepted = 0;
+    for dialect in Dialect::ALL {
+        let Ok(tree) = SyntaxTree::parse_with_dialect(source, dialect) else {
+            continue;
+        };
+        accepted += 1;
+        let formatter = Formatter::with_dialect(2, dialect);
+        let once = formatter.format(&tree);
+        let reparsed = SyntaxTree::parse_with_dialect(&once, dialect).unwrap_or_else(|error| {
+            panic!("{dialect:?}: {source:?} formatted to unparsable {once:?} ({error})")
+        });
+        assert_eq!(
+            reparsed.root_view().children.len(),
+            tree.root_view().children.len(),
+            "{dialect:?}: {source:?} formatted to {once:?}"
+        );
+        assert_eq!(
+            formatter.format(&reparsed),
+            once,
+            "{dialect:?}: formatting did not converge for {source:?}"
+        );
+    }
+    assert!(accepted > 0, "no dialect accepts {source:?}");
+}
+
 #[test]
 fn a_trailing_comment_stays_with_the_last_form_on_its_line() {
     for dialect in Dialect::ALL {
@@ -13,5 +41,13 @@ fn a_trailing_comment_stays_with_the_last_form_on_its_line() {
             "a\n\nb ; c\n",
             "{dialect:?}"
         );
+    }
+}
+#[test]
+fn whitespace_inside_a_datum_comment_is_not_trimmed() {
+    assert_format_stable("#;\u{b};##");
+    for blank in ['\u{b}', '\u{85}', '\u{a0}', '\u{2028}'] {
+        assert_format_stable(&format!("#;{blank}"));
+        assert_format_stable(&format!("#_{blank}"));
     }
 }

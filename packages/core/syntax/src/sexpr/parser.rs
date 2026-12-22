@@ -6,7 +6,7 @@ use super::reader_policy::{
     BarQuoting, DialectReaderPolicy, HereStringExtent, HyStringExtent, LongStringExtent,
     ReaderMacro,
 };
-use super::tree::{Comment, Node, NodeKind, ReaderPrefix, ReaderPrefixes, SyntaxTree};
+use super::tree::{Comment, CommentKind, Node, NodeKind, ReaderPrefix, ReaderPrefixes, SyntaxTree};
 use super::types::{ByteOffset, ByteSpan, Delimiter, NodeId};
 
 #[derive(Debug, Clone, Error, PartialEq, Eq)]
@@ -337,7 +337,7 @@ impl<'a> Parser<'a> {
             if self.pos.get() < self.bytes.len() && self.current_byte_is_block_comment() {
                 let start = self.pos;
                 self.skip_block_comment()?;
-                self.record_comment(start, self.pos);
+                self.record_comment(start, self.pos, CommentKind::Block);
                 continue;
             }
             if self.pos.get() < self.bytes.len() {
@@ -347,7 +347,7 @@ impl<'a> Parser<'a> {
                     while self.pos.get() < self.bytes.len() && self.current_byte() != b'\n' {
                         self.advance();
                     }
-                    self.record_comment(start, self.pos);
+                    self.record_comment(start, self.pos, CommentKind::Line);
                     continue;
                 }
             }
@@ -358,7 +358,7 @@ impl<'a> Parser<'a> {
 
     /// Records the byte range `[start, end)` as a comment, unless we are inside a
     /// `#;` datum comment whose enclosing span already covers it.
-    fn record_comment(&mut self, start: ByteOffset, end: ByteOffset) {
+    fn record_comment(&mut self, start: ByteOffset, end: ByteOffset, kind: CommentKind) {
         if self.suppress_depth > 0 || end.get() <= start.get() {
             return;
         }
@@ -367,6 +367,7 @@ impl<'a> Parser<'a> {
         self.comments.push(Comment {
             span: ByteSpan::new(start, end),
             text,
+            kind,
             own_line,
         });
     }
@@ -1013,7 +1014,7 @@ impl<'a> Parser<'a> {
         self.suppress_depth -= 1;
         result?;
         // Only the outermost datum comment records; nested `#;`/`#_` are folded in.
-        self.record_comment(start, self.pos);
+        self.record_comment(start, self.pos, CommentKind::Datum);
         Ok(())
     }
 

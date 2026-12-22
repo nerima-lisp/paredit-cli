@@ -5,7 +5,7 @@ use super::{Formatter, MAX_INLINE_WIDTH, NumericLiteralCase, ReaderPrefixStyle};
 use crate::dialect::Dialect;
 use crate::sexpr::quote_edit::canonical_quote_head;
 use crate::sexpr::reader_policy::DialectReaderPolicy;
-use crate::sexpr::tree::{Node, NodeKind, SyntaxTree};
+use crate::sexpr::tree::{Comment, CommentKind, Node, NodeKind, SyntaxTree};
 use crate::sexpr::types::Delimiter;
 use crate::sexpr::types::NodeId;
 
@@ -615,7 +615,7 @@ impl Formatter {
                     .iter()
                     .enumerate()
                     .map(|(index, &comment)| {
-                        let mut rendered = self.render_comment_text(&comments[comment].text, 0);
+                        let mut rendered = self.render_comment_text(&comments[comment], 0);
                         if let (Some(max), Some(&next)) =
                             (self.max_blank_lines, leading.get(index + 1))
                         {
@@ -643,7 +643,7 @@ impl Formatter {
                 let body_last_line_width = Self::last_line_width(&body);
 
                 let trailing =
-                    trailing.map(|comment| self.render_comment_text(&comments[comment].text, 0));
+                    trailing.map(|comment| self.render_comment_text(&comments[comment], 0));
 
                 RenderedItem::Form {
                     leading,
@@ -656,7 +656,7 @@ impl Formatter {
             TopLevelItem::Comments(indices) => RenderedItem::Comments(
                 indices
                     .iter()
-                    .map(|&comment| self.render_comment_text(&comments[comment].text, 0))
+                    .map(|&comment| self.render_comment_text(&comments[comment], 0))
                     .collect(),
             ),
         }
@@ -729,8 +729,11 @@ impl Formatter {
     /// an unrelated reason (an opaque reader form, or a top-level item kept
     /// exactly as written because it carries an interior comment) and stays
     /// untouched either way.
-    fn render_comment_text(&self, text: &str, depth: usize) -> String {
-        let trimmed = if self.trim_trailing_whitespace {
+    fn render_comment_text(&self, comment: &Comment, depth: usize) -> String {
+        let text = comment.text.as_str();
+        // A datum comment ends with its datum, whose last character can be one
+        // `trim_end` calls whitespace and the reader does not.
+        let trimmed = if self.trim_trailing_whitespace && comment.kind != CommentKind::Datum {
             text.trim_end()
         } else {
             text

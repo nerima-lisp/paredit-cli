@@ -140,6 +140,20 @@ impl ParsedSnapshot {
     }
 }
 
+/// Which reader construct produced a [`Comment`].
+///
+/// The text alone cannot tell: `#_` opens a datum comment in Clojure and a line
+/// comment in Janet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::sexpr) enum CommentKind {
+    /// Runs to the end of its line.
+    Line,
+    /// A delimited `#| ... |#` comment.
+    Block,
+    /// A discard prefix together with the whole datum it comments out.
+    Datum,
+}
+
 /// A comment captured verbatim during parsing together with the placement
 /// metadata the formatter needs to re-emit it without losing information.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,6 +163,7 @@ pub(in crate::sexpr) struct Comment {
     /// Exact comment text (`; ...`, `#| ... |#`, `#; <form>`, or `#_<form>`),
     /// trailing whitespace preserved as parsed.
     pub(in crate::sexpr) text: String,
+    pub(in crate::sexpr) kind: CommentKind,
     /// `true` when only whitespace precedes the comment on its source line, i.e.
     /// it stands on its own line rather than trailing code.
     pub(in crate::sexpr) own_line: bool,
