@@ -250,12 +250,41 @@ fn assert_writes_accepted(dialect: Dialect) {
     }
 }
 
-/// One test over [`DIALECTS`] so the covered set is derived from the single
-/// source of truth, not a hand-written parallel list that could silently drop
-/// a dialect.
-#[test]
-fn writes_are_accepted_for_every_owned_dialect() {
-    for dialect in DIALECTS {
-        assert_writes_accepted(dialect);
-    }
+/// One test per dialect, so the test runner can run them side by side. The
+/// assertions below refuse to compile if a dialect has no test here.
+macro_rules! write_tests {
+    ($($name:ident => $dialect:ident,)+) => {
+        const TESTED: &[Dialect] = &[$(Dialect::$dialect),+];
+
+        $(
+            #[test]
+            fn $name() {
+                assert_writes_accepted(Dialect::$dialect);
+            }
+        )+
+    };
 }
+
+write_tests! {
+    writes_are_accepted_for_common_lisp => CommonLisp,
+    writes_are_accepted_for_emacs_lisp => EmacsLisp,
+    writes_are_accepted_for_lfe => Lfe,
+    writes_are_accepted_for_scheme => Scheme,
+    writes_are_accepted_for_racket => Racket,
+    writes_are_accepted_for_clojure => Clojure,
+    writes_are_accepted_for_hy => Hy,
+    writes_are_accepted_for_carp => Carp,
+    writes_are_accepted_for_janet => Janet,
+    writes_are_accepted_for_fennel => Fennel,
+}
+
+const _: () = {
+    // Every dialect but `Unknown` is owned, and each has its test, in order.
+    assert!(DIALECTS.len() + 1 == Dialect::ALL.len());
+    assert!(TESTED.len() == DIALECTS.len());
+    let mut index = 0;
+    while index < TESTED.len() {
+        assert!(TESTED[index] as u8 == DIALECTS[index] as u8);
+        index += 1;
+    }
+};
