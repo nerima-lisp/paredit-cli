@@ -14,14 +14,23 @@ const fn span(start: usize, end: usize) -> ByteSpan {
 /// the comment bodies in order.
 ///
 /// Positions and layout are left out. A line comment is compared as the reader
-/// policy trims it; other comments are compared byte for byte.
+/// policy trims it; other comments are compared byte for byte. The newline
+/// that ends a Racket here string delimits it, and is left out as well.
 #[must_use]
 pub fn reading(tree: &SyntaxTree) -> Vec<String> {
     let root = tree.root_view();
     let mut pending = vec![&root];
     let mut reading = Vec::new();
+    let policy = DialectReaderPolicy::new(tree.dialect);
     while let Some(view) = pending.pop() {
-        let atom = view.text.as_deref().map(|text| &text[view.symbol_offset..]);
+        let atom = view.text.as_deref().map(|text| {
+            let atom = &text[view.symbol_offset..];
+            if policy.has_here_strings() && atom.starts_with("#<<") {
+                atom.strip_suffix('\n').unwrap_or(atom)
+            } else {
+                atom
+            }
+        });
         reading.push(format!(
             "{:?} {:?} {:?} {atom:?} {}",
             view.kind,
@@ -31,7 +40,6 @@ pub fn reading(tree: &SyntaxTree) -> Vec<String> {
         ));
         pending.extend(view.children.iter().rev());
     }
-    let policy = DialectReaderPolicy::new(tree.dialect);
     reading.extend(tree.comments.iter().map(|comment| {
         let text = if comment.kind == CommentKind::Line {
             policy.trim_line_comment(&comment.text)
