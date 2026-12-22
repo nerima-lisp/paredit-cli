@@ -3,6 +3,7 @@ use unicode_width::UnicodeWidthStr;
 use super::*;
 use crate::dialect::Dialect;
 use crate::sexpr::ReaderPrefixStyle;
+use crate::sexpr::test_support::reading;
 
 #[test]
 fn formats_short_atom_lists_inline() {
@@ -3230,6 +3231,7 @@ fn reader_prefixes_stay_apart_when_joining_them_would_change_the_reading() {
                 );
                 let reparsed = SyntaxTree::parse_with_dialect(&once, dialect).expect("reparses");
                 assert_eq!(formatter.format(&reparsed), once, "{dialect:?}: {source:?}");
+                assert_eq!(reading(&reparsed), reading(&tree), "{dialect:?}: {source:?}");
             }
         }
     }
@@ -3249,4 +3251,17 @@ fn reader_prefixes_join_when_the_reading_is_unchanged() {
         let formatted = Formatter::with_dialect(2, dialect).format(&tree);
         assert_eq!(formatted, expected, "{dialect:?}: {source:?}");
     }
+}
+
+/// The oracle the fuzz target relies on has to see the change that reparsing
+/// and idempotence both accept.
+#[test]
+fn reading_tells_apart_what_reparses_and_converges() {
+    let read = |source: &str| {
+        reading(&SyntaxTree::parse_with_dialect(source, Dialect::Clojure).expect("valid"))
+    };
+    assert_ne!(read("~ @(a)"), read("~@(a)"));
+    assert_ne!(read("(a b) c"), read("(a) b c"));
+    assert_ne!(read("a ; b"), read("a ; c"));
+    assert_eq!(read("(a  b) ; c  "), read("(a\n b) ; c"));
 }

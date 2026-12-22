@@ -18,7 +18,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-paredit-core-syntax = { path = "../packages/core/syntax" }
+paredit-core-syntax = { path = "../packages/core/syntax", features = ["test-support"] }
 
 [[bin]]
 name = "parse"

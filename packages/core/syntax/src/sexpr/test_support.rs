@@ -1,10 +1,46 @@
-//! Explicit construction of test trees without invoking the input parser.
+//! Explicit construction of test trees without invoking the input parser, and
+//! the comparison of what two trees say.
 
-use super::tree::{Node, NodeKind, ReaderPrefixes};
+use super::reader_policy::DialectReaderPolicy;
+use super::tree::{CommentKind, Node, NodeKind, ReaderPrefixes};
 use super::{ByteOffset, ByteSpan, Delimiter, NodeId, ReaderPrefix, SyntaxTree};
 
 const fn span(start: usize, end: usize) -> ByteSpan {
     ByteSpan::new(ByteOffset::new(start), ByteOffset::new(end))
+}
+
+/// What a formatter must not change about `tree`: every expression in preorder
+/// with its delimiter, reader prefixes, atom text and child count, followed by
+/// the comment bodies in order.
+///
+/// Positions and layout are left out. A line comment is compared as the reader
+/// policy trims it; other comments are compared byte for byte.
+#[must_use]
+pub fn reading(tree: &SyntaxTree) -> Vec<String> {
+    let root = tree.root_view();
+    let mut pending = vec![&root];
+    let mut reading = Vec::new();
+    while let Some(view) = pending.pop() {
+        let atom = view.text.as_deref().map(|text| &text[view.symbol_offset..]);
+        reading.push(format!(
+            "{:?} {:?} {:?} {atom:?} {}",
+            view.kind,
+            view.delimiter,
+            view.reader_prefixes,
+            view.children.len()
+        ));
+        pending.extend(view.children.iter().rev());
+    }
+    let policy = DialectReaderPolicy::new(tree.dialect);
+    reading.extend(tree.comments.iter().map(|comment| {
+        let text = if comment.kind == CommentKind::Line {
+            policy.trim_line_comment(&comment.text)
+        } else {
+            &comment.text
+        };
+        format!("comment {text:?}")
+    }));
+    reading
 }
 
 /// Builds a tree from explicit list and atom operations.

@@ -1,4 +1,5 @@
-//! `format(format(x)) == format(x)`, for every dialect.
+//! `format(format(x)) == format(x)`, and `format(x)` reads as `x` does, for
+//! every dialect.
 //!
 //! A formatter without this property produces diffs that never converge: `edit
 //! format --write` in a pre-commit hook would change the file on every commit,
@@ -11,6 +12,7 @@
 
 use libfuzzer_sys::fuzz_target;
 use paredit_core_syntax::dialect::Dialect;
+use paredit_core_syntax::sexpr::test_support::reading;
 use paredit_core_syntax::sexpr::{Formatter, SyntaxTree};
 
 /// Every dialect, including [`Dialect::Unknown`].
@@ -42,6 +44,11 @@ fuzz_target!(|data: &[u8]| {
         let reparsed = SyntaxTree::parse_with_dialect(&once, dialect).unwrap_or_else(|error| {
             panic!("{dialect:?}: formatted output does not reparse ({error}) for {source:?}")
         });
+        assert_eq!(
+            reading(&tree),
+            reading(&reparsed),
+            "{dialect:?}: formatting changed the reading of {source:?}"
+        );
 
         let twice = formatter.format(&reparsed);
         assert_eq!(
