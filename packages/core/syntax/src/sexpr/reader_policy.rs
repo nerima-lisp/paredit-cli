@@ -1525,6 +1525,15 @@ impl DialectReaderPolicy {
         if byte != b'#' {
             return None;
         }
+        // `read-extension-#!` requires an ASCII language name here; `#! ` and
+        // `#!/` are consumed earlier as line comments.
+        if next == Some(b'!')
+            && !third.is_some_and(|byte| {
+                byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'+' | b'_')
+            })
+        {
+            return Some(ReaderMacro::UnsupportedDispatch { width: 2 });
+        }
         // `#0=`/`#0#` first: `read-vector-or-graph` collects the digit run
         // before it decides, and `#3(` below shares that run.
         if let Some(dispatch) = classify_numeric_dispatch(bytes, pos, false) {

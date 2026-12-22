@@ -17,9 +17,9 @@
 //!   for `paredit-feature-`, `[dev-dependencies]` included, so a cross-feature
 //!   dev dependency trips a contract this package may not edit. A local
 //!   reimplementation of the shipped *shape* is what the repository permits.
-//! - **`cost-control-wrong-order`** is this rule with the two halves of
-//!   `check()` swapped: it reaches `root_view()` and runs the ancestry descent
-//!   **before** the cheap head-and-argument test, instead of after. It exists to
+//! - **`cost-control-wrong-order`** models this rule in the wrong order: it
+//!   reaches `root_view()` and runs the ancestry descent **before** a simplified
+//!   head-and-argument test that stands in for `examine()`. It exists to
 //!   put a number on the ordering rule. It explicitly materializes the whole
 //!   root, unlike the current shared ancestry lookup.
 //!
@@ -288,9 +288,10 @@ thread_local! {
     };
 }
 
-// Keep the real catalogue's heads, scope and check order. Only each delegated
-// check is timed; parsing, dispatch and counter updates are outside this CPU
-// interval. Clock-read and delegation overhead remain in every control.
+// Keep the real catalogue's heads, scope and per-rule checks; the wrong-order
+// control runs in its own pass. Only each delegated check is timed; parsing,
+// dispatch and counter updates are outside this CPU interval. Clock-read and
+// delegation overhead remain in every control.
 #[derive(Debug)]
 struct CpuTimedRule(usize);
 

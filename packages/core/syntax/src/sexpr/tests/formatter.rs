@@ -3163,3 +3163,46 @@ fn nested_cond_clause_honors_indent_override() {
         assert_eq!(actual, expected, "{dialect:?}");
     }
 }
+
+#[test]
+fn final_newline_is_not_added_after_an_atom_that_already_ends_in_one() {
+    for (dialect, input) in [
+        (Dialect::EmacsLisp, "?=?"),
+        (Dialect::EmacsLisp, "?a?\\C-"),
+        (Dialect::EmacsLisp, "?\n"),
+        (Dialect::Racket, "#<<\n"),
+        (Dialect::Racket, "#<<\nabc\n"),
+        (Dialect::Racket, "#<<E\nx\nE"),
+        (Dialect::Racket, "#<<E\nx\nE\n"),
+    ] {
+        let formatter = Formatter::with_dialect(2, dialect);
+        let tree = SyntaxTree::parse_with_dialect(input, dialect).expect("valid fixture");
+        let once = formatter.format(&tree);
+        let reparsed = SyntaxTree::parse_with_dialect(&once, dialect).expect("reparses");
+        assert_eq!(formatter.format(&reparsed), once, "{dialect:?} {input:?}");
+        assert!(once.ends_with('\n'), "{dialect:?} {input:?}: {once:?}");
+    }
+}
+
+/// Emacs Lisp, Common Lisp and Hy read `#!` as a shebang only at offset 0, so
+/// stripping what preceded it would turn code into a comment.
+#[test]
+fn formatting_does_not_move_a_bang_dispatch_into_shebang_position() {
+    for dialect in Dialect::ALL {
+        for input in [" #!\r\0\0\0|\n", " #!x", "\n#!/usr/bin/env hy\n(print 1)\n"] {
+            let Ok(tree) = SyntaxTree::parse_with_dialect(input, dialect) else {
+                continue;
+            };
+            for formatter in [Formatter::with_dialect(2, dialect), Formatter::new(2)] {
+                let once = formatter.format(&tree);
+                let reparsed = SyntaxTree::parse_with_dialect(&once, dialect).expect("reparses");
+                assert_eq!(
+                    reparsed.root_view().children.len(),
+                    tree.root_view().children.len(),
+                    "{dialect:?} {input:?} -> {once:?}"
+                );
+                assert_eq!(formatter.format(&reparsed), once, "{dialect:?} {input:?}");
+            }
+        }
+    }
+}

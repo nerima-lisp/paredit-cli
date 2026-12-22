@@ -4204,3 +4204,24 @@ fn nesting_limit_rejects_excessive_public_input() {
     let input = format!("{}x{}", "(".repeat(1024), ")".repeat(1024));
     assert!(SyntaxTree::parse(&input).is_ok());
 }
+
+/// `read-extension-#!` accepts only a language name directly after `#!`
+/// (`#! ` and `#!/` are line comments). A bare `#!` kept as an atom turns into
+/// a comment once the formatter puts a space after it.
+#[test]
+fn racket_refuses_a_bang_dispatch_without_a_language_name() {
+    for input in [
+        "#!",
+        "#!\n",
+        "#!\tx",
+        "#!(x)",
+        "(#!(x) y)",
+        "#!\"a\"",
+        "#!(x) (+ x 1)#| c |# s",
+    ] {
+        assert!(
+            SyntaxTree::parse_with_dialect(input, Dialect::Racket).is_err(),
+            "{input:?}"
+        );
+    }
+}

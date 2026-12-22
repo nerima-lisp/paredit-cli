@@ -4,6 +4,7 @@ use super::styles::ListStyle;
 use super::{Formatter, MAX_INLINE_WIDTH, NumericLiteralCase, ReaderPrefixStyle};
 use crate::dialect::Dialect;
 use crate::sexpr::quote_edit::canonical_quote_head;
+use crate::sexpr::reader_policy::DialectReaderPolicy;
 use crate::sexpr::tree::{Node, NodeKind, SyntaxTree};
 use crate::sexpr::types::Delimiter;
 use crate::sexpr::types::NodeId;
@@ -303,7 +304,16 @@ impl Formatter {
             }
             item.render(columns[position], &mut output);
         }
-        if self.insert_final_newline {
+        // A `#!` that is code further in is a shebang comment at offset 0.
+        if matches!(&rendered[0], RenderedItem::Form { leading, .. } if leading.is_empty())
+            && output.starts_with("#!")
+            && DialectReaderPolicy::new(tree.dialect)
+                .line_comment_width(output.as_bytes(), 0)
+                .is_some()
+        {
+            output.insert(0, '\n');
+        }
+        if self.insert_final_newline && !output.ends_with('\n') {
             output.push('\n');
         }
         output
