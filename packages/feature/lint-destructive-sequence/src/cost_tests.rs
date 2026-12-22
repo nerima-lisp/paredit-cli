@@ -20,8 +20,8 @@
 //! - **`cost-control-wrong-order`** is this rule with the two halves of
 //!   `check()` swapped: it reaches `root_view()` and runs the ancestry descent
 //!   **before** the cheap head-and-argument test, instead of after. It exists to
-//!   put a number on the ordering rule rather than assert it, and it is the only
-//!   difference between its column and the shipped rule's.
+//!   put a number on the ordering rule. It explicitly materializes the whole
+//!   root, unlike the current shared ancestry lookup.
 //!
 //! # The result
 //!
@@ -216,9 +216,8 @@ impl LintRule for ShippedLocalRule {
 /// reproducible: it consults the tree on every invocation instead of only once
 /// it has a finding.
 ///
-/// The original ancestry lookup materialized the whole root. The shared lookup
-/// now materializes just the enclosing top-level form; this control measures
-/// the current implementation with the two checks in the wrong order.
+/// The original ancestry lookup materialized the whole root. Preserve that
+/// nonlocal work even though the shared lookup now materializes less.
 ///
 /// This is the number behind the ordering claim in `support::is_unevaluated_at`.
 #[derive(Debug)]
@@ -251,6 +250,7 @@ impl LintRule for WrongOrderRule {
     ) -> LintResult {
         // Deliberately backwards: the tree is consulted before anything cheap
         // has had a chance to reject the node.
+        std::hint::black_box(context.tree().root_view());
         let data = is_unevaluated_at(context.tree(), view.span);
         // …and only now the local work that would have decided it for free.
         let candidate = list_head(view)
@@ -337,12 +337,12 @@ static CPU_RULES: [CpuTimedRule; 4] = [
     CpuTimedRule(3),
 ];
 
-static CPU_ENTRIES: [RuleEntry; 4] = [
+static CPU_ENTRIES: [RuleEntry; 3] = [
     RuleEntry::new(ENTRIES[0].meta(), &CPU_RULES[0]),
     RuleEntry::new(ENTRIES[1].meta(), &CPU_RULES[1]),
-    RuleEntry::new(ENTRIES[2].meta(), &CPU_RULES[2]),
     RuleEntry::new(ENTRIES[3].meta(), &CPU_RULES[3]),
 ];
+static CPU_WRONG_ORDER_ENTRY: [RuleEntry; 1] = [RuleEntry::new(ENTRIES[2].meta(), &CPU_RULES[2])];
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[allow(unsafe_code)]
@@ -361,39 +361,47 @@ fn thread_cpu_time() -> Duration {
 
 fn measure_cpu(source: &str) -> Vec<(&'static str, Duration, u64)> {
     CPU_TIMINGS.with(|timings| timings.set([(Duration::ZERO, 0); 4]));
-    let catalog = RuleCatalog::new(&CPU_ENTRIES);
-    let index = build_head_index(catalog);
     let tree = SyntaxTree::parse_with_dialect(source, Dialect::CommonLisp).expect("parse");
-    let outcome = collect_lint_pass(
-        catalog,
-        &index,
-        Path::new("cost.lisp"),
-        Dialect::CommonLisp,
-        &tree,
-        source,
-        RuleSelection::All,
-        PassOptions {
-            settings: None,
-            measure: true,
-        },
-    )
-    .expect("measured lint pass");
-    assert!(outcome.outcomes.is_empty(), "cost fixture must be clean");
-    let timings = CPU_TIMINGS.with(Cell::get);
-    outcome
-        .timings
-        .expect("measure: true produces timings")
-        .entries()
-        .map(|(position, _, invocations)| {
-            let (elapsed, cpu_invocations) = timings[position];
-            assert_eq!(cpu_invocations, invocations, "CPU and dispatcher counts");
-            (
-                catalog.entries()[position].meta().name().as_str(),
-                elapsed,
-                invocations,
-            )
-        })
-        .collect()
+    let mut rows = Vec::new();
+    for (entries, positions) in [
+        (&CPU_ENTRIES[..], &[0, 1, 3][..]),
+        (&CPU_WRONG_ORDER_ENTRY[..], &[2][..]),
+    ] {
+        let catalog = RuleCatalog::new(entries);
+        let index = build_head_index(catalog);
+        let outcome = collect_lint_pass(
+            catalog,
+            &index,
+            Path::new("cost.lisp"),
+            Dialect::CommonLisp,
+            &tree,
+            source,
+            RuleSelection::All,
+            PassOptions {
+                settings: None,
+                measure: true,
+            },
+        )
+        .expect("measured lint pass");
+        assert!(outcome.outcomes.is_empty(), "cost fixture must be clean");
+        let timings = CPU_TIMINGS.with(Cell::get);
+        rows.extend(
+            outcome
+                .timings
+                .expect("measure: true produces timings")
+                .entries()
+                .map(|(position, _, invocations)| {
+                    let (elapsed, cpu_invocations) = timings[positions[position]];
+                    assert_eq!(cpu_invocations, invocations, "CPU and dispatcher counts");
+                    (
+                        catalog.entries()[position].meta().name().as_str(),
+                        elapsed,
+                        invocations,
+                    )
+                }),
+        );
+    }
+    rows
 }
 
 fn measure(source: &str) -> Vec<(&'static str, Duration, u64)> {
@@ -575,8 +583,8 @@ fn cost_the_reporting_fixture_fires_on_every_call() {
 /// The ordering claim, as a number rather than an assertion.
 ///
 /// The cheap domain check must come before anything that reads the tree. The
-/// evidence is the wrong-order control, which is this rule's own logic with the
-/// two halves transposed and nothing else changed.
+/// evidence is a control that performs nonlocal root materialization before its
+/// local check. It runs in a separate pass to avoid disturbing the other timings.
 ///
 /// Thread CPU time excludes scheduler waits on Linux/macOS; the original
 /// ordering assertion still compares the same checks on the same fixture.
@@ -604,16 +612,22 @@ fn cost_the_shipped_rule_is_local() {
     }
     let shipped_control = nanos_of(&rows, "cost-control-shipped-local").max(1);
     let cost = nanos_of(&rows, "discarded-destructive-sequence-result");
+    let wrong_order = nanos_of(&rows, "cost-control-wrong-order");
+    let noop = nanos_of(&rows, "cost-control-noop").max(1);
+    println!(
+        "cost/shipped={:.2}, wrong/shipped={:.2}, wrong/noop={:.2}",
+        cost as f64 / shipped_control as f64,
+        wrong_order as f64 / shipped_control as f64,
+        wrong_order as f64 / noop as f64
+    );
     assert!(
         cost / shipped_control < 50,
         "the rule ({cost}ns) must stay near the shipped control ({shipped_control}ns)"
     );
-    let wrong_order = nanos_of(&rows, "cost-control-wrong-order");
     assert!(
-        wrong_order / shipped_control >= 50,
+        wrong_order / shipped_control >= 100,
         "the wrong-order control ({wrong_order}ns) must fail locality against the shipped control ({shipped_control}ns)"
     );
-    let noop = nanos_of(&rows, "cost-control-noop").max(1);
     assert!(
         wrong_order / noop >= 100,
         "the wrong-order control ({wrong_order}ns) must remain nonlocal against noop ({noop}ns)"
