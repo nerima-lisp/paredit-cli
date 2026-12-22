@@ -315,10 +315,26 @@ impl Formatter {
         {
             output.insert(0, '\n');
         }
-        if self.insert_final_newline && !output.ends_with('\n') {
+        if !output.ends_with('\n') && self.wants_final_newline(tree, &output) {
             output.push('\n');
         }
         output
+    }
+
+    /// Whether `output`, the whole rendered document, gets a newline appended.
+    /// The configured choice yields to the reader where the newline, or its
+    /// absence, would change what the document reads as.
+    fn wants_final_newline(&self, tree: &SyntaxTree, output: &str) -> bool {
+        let policy = DialectReaderPolicy::new(tree.dialect);
+        let comment_needs_it = tree.comments.last().is_some_and(|comment| {
+            comment.kind == CommentKind::Line
+                && output.ends_with(comment.text.as_str())
+                && policy.line_comment_needs_newline(&comment.text)
+        });
+        if comment_needs_it {
+            return true;
+        }
+        self.insert_final_newline
     }
 
     /// The separator text between two adjacent top-level items: `"\n"` for

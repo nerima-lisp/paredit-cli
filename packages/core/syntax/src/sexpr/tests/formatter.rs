@@ -3185,6 +3185,28 @@ fn final_newline_is_not_added_after_an_atom_that_already_ends_in_one() {
     }
 }
 
+/// `#lang` is a directive only with whitespace after it, so its newline stays
+/// when no final newline was asked for.
+#[test]
+fn a_bare_lang_directive_keeps_the_newline_that_makes_it_one() {
+    for dialect in [Dialect::Scheme, Dialect::Racket] {
+        for (input, expected) in [
+            ("#lang\n", "#lang\n"),
+            ("(a)\n#lang\n", "(a)\n\n#lang\n"),
+            ("#lang \n", "#lang "),
+            ("#lang racket\n", "#lang racket"),
+        ] {
+            let formatter = Formatter::with_dialect(2, dialect).with_insert_final_newline(false);
+            let tree = SyntaxTree::parse_with_dialect(input, dialect).expect("valid fixture");
+            let once = formatter.format(&tree);
+            assert_eq!(once, expected, "{dialect:?}: {input:?}");
+            let reparsed = SyntaxTree::parse_with_dialect(&once, dialect).expect("reparses");
+            assert_eq!(reading(&reparsed), reading(&tree), "{dialect:?}: {input:?}");
+            assert_eq!(formatter.format(&reparsed), once, "{dialect:?}: {input:?}");
+        }
+    }
+}
+
 /// Emacs Lisp, Common Lisp and Hy read `#!` as a shebang only at offset 0, so
 /// stripping what preceded it would turn code into a comment.
 #[test]

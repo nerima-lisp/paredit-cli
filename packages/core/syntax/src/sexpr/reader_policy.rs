@@ -162,6 +162,12 @@ impl DialectReaderPolicy {
         }
     }
 
+    /// Whether `comment`, a whole line comment, is read as one only with the
+    /// newline after it, as a bare `#lang` is.
+    pub(super) fn line_comment_needs_newline(self, comment: &str) -> bool {
+        self.line_comment_len(comment.as_bytes(), 0) != Some(comment.len())
+    }
+
     /// The one byte that starts a line comment wherever it appears, and so
     /// also ends the token before it.
     const fn line_comment_delimiter(self) -> u8 {
