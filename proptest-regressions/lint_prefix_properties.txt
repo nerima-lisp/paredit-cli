@@ -5,3 +5,5 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 468801c045357ca1bac9999980f61394adf85331e3bccc0c73e5795e469617a1
+cc b33216b641794430024bf5b67442d6c910462b789c1bcd23233acd777dfb4e23 # shrinks to "`#('0)\n"
+# Regression input: "(,(+ ; note\n a))\n" (checked directly by prefix_preservation)

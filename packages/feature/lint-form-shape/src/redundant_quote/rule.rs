@@ -4,7 +4,7 @@
 use paredit_core_lint_engine::LintResult;
 
 use crate::redundant_quote::domain::examine_quote;
-use crate::support::is_enclosing_hard_quoted_at;
+use crate::support::{is_enclosed_by_hash_literal, is_enclosing_hard_quoted_at};
 use paredit_core_lint_engine::engine::{RuleContext, RuleSink};
 use paredit_core_lint_engine::model::{
     Fixability, HeadFilter, RuleCategory, RuleFix, RuleMeta, Severity,
@@ -49,7 +49,9 @@ impl LintRule for Rule {
             // What settles `'5` → `5` is whether something else quotes it —
             // inside `'(a '5)` the inner `'` is a datum, in `(f '5)` it is
             // redundant sugar. Asked once per finding.
-            if is_enclosing_hard_quoted_at(context.tree(), span) {
+            if is_enclosing_hard_quoted_at(context.tree(), span)
+                || is_enclosed_by_hash_literal(context.tree(), span)
+            {
                 continue;
             }
             // The replacement is the quoted datum's own source, which the

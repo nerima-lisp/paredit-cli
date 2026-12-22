@@ -295,6 +295,28 @@ pub fn is_enclosing_hard_quoted_at(tree: &SyntaxTree, target: ByteSpan) -> bool 
     enclosing_quote_state_at(tree, target).is_hard_quoted()
 }
 
+#[must_use]
+pub fn is_enclosed_by_hash_literal(tree: &SyntaxTree, target: ByteSpan) -> bool {
+    let Some(index) = root_child_index_containing(tree, target) else {
+        return false;
+    };
+    let Some(top_level) = root_child_view(tree, index) else {
+        return false;
+    };
+    let mut view = &top_level;
+    while view.span != target {
+        if view.reader_prefixes.contains(&ReaderPrefix::HashLiteral) {
+            return true;
+        }
+        let Some(child) = child_containing(view, target) else {
+            return false;
+        };
+        view = child;
+    }
+    false
+}
+
+
 /// The quote state established by everything *above* `target`, with `target`'s
 /// own reader prefixes deliberately not applied.
 ///
