@@ -3187,14 +3187,7 @@ fn final_newline_is_not_added_after_an_atom_that_already_ends_in_one() {
 /// newline written after it, so the document has to end without one.
 #[test]
 fn final_newline_is_not_added_where_the_last_atom_would_take_it() {
-    for input in [
-        "?=?",
-        "?a?",
-        "?\t?",
-        "?a?\\C-",
-        "?\\C-",
-        "(x)\n?\\^",
-    ] {
+    for input in ["?=?", "?a?", "?\t?", "?a?\\C-", "?\\C-", "(x)\n?\\^"] {
         let dialect = Dialect::EmacsLisp;
         let formatter = Formatter::with_dialect(2, dialect);
         let tree = SyntaxTree::parse_with_dialect(input, dialect).expect("valid fixture");
@@ -3274,7 +3267,11 @@ fn reader_prefixes_stay_apart_when_joining_them_would_change_the_reading() {
                 );
                 let reparsed = SyntaxTree::parse_with_dialect(&once, dialect).expect("reparses");
                 assert_eq!(formatter.format(&reparsed), once, "{dialect:?}: {source:?}");
-                assert_eq!(reading(&reparsed), reading(&tree), "{dialect:?}: {source:?}");
+                assert_eq!(
+                    reading(&reparsed),
+                    reading(&tree),
+                    "{dialect:?}: {source:?}"
+                );
             }
         }
     }
