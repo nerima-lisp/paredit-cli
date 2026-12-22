@@ -326,13 +326,16 @@ impl Formatter {
     /// absence, would change what the document reads as.
     fn wants_final_newline(&self, tree: &SyntaxTree, output: &str) -> bool {
         let policy = DialectReaderPolicy::new(tree.dialect);
-        let comment_needs_it = tree.comments.last().is_some_and(|comment| {
-            comment.kind == CommentKind::Line
-                && output.ends_with(comment.text.as_str())
-                && policy.line_comment_needs_newline(&comment.text)
+        let last_comment = tree.comments.last().filter(|comment| {
+            comment.kind == CommentKind::Line && output.ends_with(comment.text.as_str())
         });
-        if comment_needs_it {
-            return true;
+        if let Some(comment) = last_comment {
+            if policy.line_comment_needs_newline(&comment.text) {
+                return true;
+            }
+            if policy.line_comment_takes_newline(&comment.text) {
+                return false;
+            }
         }
         if !self.insert_final_newline {
             return false;

@@ -3308,3 +3308,19 @@ fn reading_tells_apart_what_reparses_and_converges() {
     assert_ne!(read("a ; b"), read("a ; c"));
     assert_eq!(read("(a  b) ; c  "), read("(a\n b) ; c"));
 }
+
+/// A Racket `#!` comment ending in `\` continues over a newline written after
+/// it, so a document ending in one has to end without a newline.
+#[test]
+fn final_newline_is_not_added_where_the_last_comment_would_take_it() {
+    for input in ["#! \\", "a #!/x\\", "(a)\n#!/x\\"] {
+        let dialect = Dialect::Racket;
+        let formatter = Formatter::with_dialect(2, dialect);
+        let tree = SyntaxTree::parse_with_dialect(input, dialect).expect("valid fixture");
+        let once = formatter.format(&tree);
+        let reparsed = SyntaxTree::parse_with_dialect(&once, dialect).expect("reparses");
+        assert_eq!(reading(&reparsed), reading(&tree), "{input:?}: {once:?}");
+        assert_eq!(formatter.format(&reparsed), once, "{input:?}");
+        assert!(!once.ends_with('\n'), "{input:?}: {once:?}");
+    }
+}

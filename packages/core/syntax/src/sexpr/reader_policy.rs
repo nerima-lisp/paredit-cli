@@ -168,6 +168,12 @@ impl DialectReaderPolicy {
         self.line_comment_len(comment.as_bytes(), 0) != Some(comment.len())
     }
 
+    /// Whether `comment`, a whole line comment, reaches over a newline written
+    /// after it, as a Racket `#!` comment ending in `\` does.
+    pub(super) fn line_comment_takes_newline(self, comment: &str) -> bool {
+        self.line_comment_len(format!("{comment}\n").as_bytes(), 0) != Some(comment.len())
+    }
+
     /// The one byte that starts a line comment wherever it appears, and so
     /// also ends the token before it.
     const fn line_comment_delimiter(self) -> u8 {
