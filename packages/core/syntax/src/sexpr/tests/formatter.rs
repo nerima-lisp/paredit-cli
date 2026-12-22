@@ -3310,7 +3310,7 @@ fn reading_tells_apart_what_reparses_and_converges() {
 /// it, so a document ending in one has to end without a newline.
 #[test]
 fn final_newline_is_not_added_where_the_last_comment_would_take_it() {
-    for input in ["#! \\", "a #!/x\\", "(a)\n#!/x\\"] {
+    for input in ["#! \\", "#! x\\", "a #!/x\\", "(a)\n#!/x\\"] {
         let dialect = Dialect::Racket;
         let formatter = Formatter::with_dialect(2, dialect);
         let tree = SyntaxTree::parse_with_dialect(input, dialect).expect("valid fixture");
