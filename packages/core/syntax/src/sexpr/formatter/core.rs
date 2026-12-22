@@ -334,7 +334,24 @@ impl Formatter {
         if comment_needs_it {
             return true;
         }
-        self.insert_final_newline
+        if !self.insert_final_newline {
+            return false;
+        }
+        if !policy.newline_can_be_atom_payload() {
+            return true;
+        }
+        // A list ends with its closing delimiter; only an atom can reach on
+        // into a newline.
+        let Some(last) = tree.root_children().last().map(|id| tree.node(*id)) else {
+            return true;
+        };
+        let atom = last.span.slice(&tree.source);
+        last.kind != NodeKind::Atom
+            || !output.ends_with(atom)
+            || SyntaxTree::parse_with_dialect(&format!("{atom}\n"), tree.dialect)
+                .ok()
+                .and_then(|alone| alone.root_child_span(0))
+                .is_some_and(|span| span.end().get() <= atom.len())
     }
 
     /// The separator text between two adjacent top-level items: `"\n"` for

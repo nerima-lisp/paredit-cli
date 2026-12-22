@@ -3168,8 +3168,6 @@ fn nested_cond_clause_honors_indent_override() {
 #[test]
 fn final_newline_is_not_added_after_an_atom_that_already_ends_in_one() {
     for (dialect, input) in [
-        (Dialect::EmacsLisp, "?=?"),
-        (Dialect::EmacsLisp, "?a?\\C-"),
         (Dialect::EmacsLisp, "?\n"),
         (Dialect::Racket, "#<<\n"),
         (Dialect::Racket, "#<<\nabc\n"),
@@ -3182,6 +3180,29 @@ fn final_newline_is_not_added_after_an_atom_that_already_ends_in_one() {
         let reparsed = SyntaxTree::parse_with_dialect(&once, dialect).expect("reparses");
         assert_eq!(formatter.format(&reparsed), once, "{dialect:?} {input:?}");
         assert!(once.ends_with('\n'), "{dialect:?} {input:?}: {once:?}");
+    }
+}
+
+/// An Emacs Lisp literal that is still waiting for its character takes a
+/// newline written after it, so the document has to end without one.
+#[test]
+fn final_newline_is_not_added_where_the_last_atom_would_take_it() {
+    for input in [
+        "?=?",
+        "?a?",
+        "?\t?",
+        "?a?\\C-",
+        "?\\C-",
+        "(x)\n?\\^",
+    ] {
+        let dialect = Dialect::EmacsLisp;
+        let formatter = Formatter::with_dialect(2, dialect);
+        let tree = SyntaxTree::parse_with_dialect(input, dialect).expect("valid fixture");
+        let once = formatter.format(&tree);
+        let reparsed = SyntaxTree::parse_with_dialect(&once, dialect).expect("reparses");
+        assert_eq!(reading(&reparsed), reading(&tree), "{input:?}: {once:?}");
+        assert_eq!(formatter.format(&reparsed), once, "{input:?}");
+        assert!(!once.ends_with('\n'), "{input:?}: {once:?}");
     }
 }
 

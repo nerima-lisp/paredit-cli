@@ -831,6 +831,13 @@ impl DialectReaderPolicy {
         matches!(self.dialect, Dialect::Lfe)
     }
 
+    /// Whether a newline written after an atom can become part of its value, as
+    /// after the Emacs Lisp literal `?\C-`. The newline that ends a Racket here
+    /// string is inside its token but not its value.
+    pub(super) const fn newline_can_be_atom_payload(self) -> bool {
+        matches!(self.dialect, Dialect::EmacsLisp)
+    }
+
     /// Whether `prefix` still reads as the same reader macro with `following`
     /// written directly against it. Clojure's `~` does not before `@`.
     pub(super) fn prefix_joins(self, prefix: &str, following: &str) -> bool {
